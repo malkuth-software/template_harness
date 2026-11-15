@@ -125,7 +125,7 @@ class LockTests(unittest.TestCase):
     def test_the_committed_lock_reads(self) -> None:
         lock: fetch_sdk.Lock = fetch_sdk.read_lock(fetch_sdk.LOCK_PATH)
         self.assertEqual(lock.repository, 'malkuth-software/gui_forms')
-        self.assertTrue(lock.tag.startswith('v0.2.'))
+        self.assertTrue(lock.tag.startswith('v1.0.'))
 
     def test_member_paths_stay_inside(self) -> None:
         self.assertTrue(fetch_sdk.safe_member('sdk/lib/x.a'))
