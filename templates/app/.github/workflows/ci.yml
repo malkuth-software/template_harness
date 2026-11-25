@@ -35,6 +35,7 @@ jobs:
       product_path: {{app}}
       paths: src tests
       lifetime_paths: src tests
+      retained_paths: src tests reference
   state-machines:
     uses: {{harness_repository}}/.github/workflows/harness-state-machines.yml@{{harness_commit}}
     with:

@@ -25,6 +25,18 @@ set_target_properties(greeter_tests PROPERTIES NO_SYSTEM_FROM_IMPORTED TRUE)
 add_test(NAME greeter_tests COMMAND greeter_tests)
 set_tests_properties(greeter_tests PROPERTIES TIMEOUT 30)
 
+# Pointer motion, scrolling and resizing lay out no more than they must,
+# over the form and over the reference control (reference/, the retained
+# custom control this app's agents copy; AGENTS.md "Building on GUI.Forms").
+add_executable(interaction_tests src/greeter.cpp reference/link_page.cpp reference/sample_document.cpp
+    tests/interaction_tests.cpp)
+target_compile_features(interaction_tests PRIVATE cxx_std_20)
+target_include_directories(interaction_tests PRIVATE src reference)
+target_link_libraries(interaction_tests PRIVATE GUIForms::Controls)
+set_target_properties(interaction_tests PROPERTIES NO_SYSTEM_FROM_IMPORTED TRUE)
+add_test(NAME interaction_tests COMMAND interaction_tests)
+set_tests_properties(interaction_tests PROPERTIES TIMEOUT 60)
+
 if(TARGET GUIForms::Application)
     add_executable({{app}} src/greeter.cpp src/main.cpp)
     target_compile_features({{app}} PRIVATE cxx_std_20)

@@ -1,7 +1,10 @@
 name: Harness house style
 # The house-style spelling check (harness/check_house_style.py) over a
 # product's first-party directories, and optionally the lifetime-rule check
-# (harness/check_lifetime_rules.py). Both fail on any finding. Paths are
+# (harness/check_lifetime_rules.py) and the retained-mode check
+# (harness/check_retained_mode.py: layout, paint and pointer hooks that ask
+# for layout, unguarded text flow, window coordinates taken for local ones).
+# All fail on any finding. Paths are
 # relative to the product checkout and separated by spaces:
 #
 #   jobs:
@@ -26,6 +29,10 @@ on:
         required: true
       lifetime_paths:
         description: Directories and files for the lifetime-rule check; empty skips it
+        type: string
+        default: ''
+      retained_paths:
+        description: Directories and files for the retained-mode check; empty skips it
         type: string
         default: ''
       harness_path:
@@ -87,3 +94,11 @@ jobs:
         run: |
           # shellcheck disable=SC2086
           python3 -B "$HARNESS_ROOT/harness/check_lifetime_rules.py" $CHECK_PATHS
+      - name: Check the retained-mode rules
+        if: inputs.retained_paths != ''
+        working-directory: ${{ inputs.product_path }}
+        env:
+          CHECK_PATHS: ${{ inputs.retained_paths }}
+        run: |
+          # shellcheck disable=SC2086
+          python3 -B "$HARNESS_ROOT/harness/check_retained_mode.py" $CHECK_PATHS

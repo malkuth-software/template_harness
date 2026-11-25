@@ -16,6 +16,23 @@ and new form. Provisional rows there may change without an entry.
   provenance.
 
 ### Added
+- `harness/check_retained_mode.py`: a review-aid scanner for GUI.Forms
+  control code, run in app CI through `harness-house-style.yml`'s new
+  optional `retained_paths` input. It reports layout hooks that request
+  layout unconditionally, paint hooks that invalidate or set state,
+  pointer-move handlers that invalidate layout, text flowed in `arrange` or
+  paint with no early-return cache check or guard, and `window_position`
+  stored under a local-coordinate name. `retained-mode: allow <rule>` in a
+  comment suppresses one line. Tests: `harness/test_retained_mode.py`.
+- `templates/app/`: a "Building on GUI.Forms" section in `AGENTS.md` and
+  `CLAUDE.md`; `reference/`, a copy of GUI.Forms `examples/link_page` (a
+  retained custom control) for agents to emulate; `tests/interaction_tests.cpp`
+  (pointer motion over the form and the reference control lays out nothing;
+  scroll and resize flow no more than they must), which needs a GUI.Forms SDK
+  with `ScrollableControl::painted_content_extent` and
+  `measure_pointer_motion`; and `retained_paths: src tests reference` in CI.
+  `templates/notes/planning/BRIEF.md` gains Performance and Interaction
+  sections.
 - `new_app.sh`/`new_app.ps1` and `harness/new_app.py`: one command to a
   harnessed GUI.Forms app (`docs/new_app.md`). It validates the name and
   derives the names (`docs/adopting.md` §2, checked against every project

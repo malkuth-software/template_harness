@@ -38,7 +38,8 @@ python3 -B -m unittest discover -s {{app}} -p "test_*.py"
 
 | Path | What |
 |---|---|
-| `src/`, `tests/` | the app's form, its entry point and the form's test |
+| `src/`, `tests/` | the app's form, its entry point, the form's test and the interaction checks |
+| `reference/` | the reference custom control agents copy (a copy of GUI.Forms `examples/link_page`) |
 | `CMakeLists.txt`, `ci_build.py`, `fetch_sdk.py`, `gui_forms.lock` | the build against the pinned GUI.Forms SDK |
 | `harness.lock` | the harness pin; the plugins load from the sibling `../template_harness/claude` at this pin |
 | `.github/workflows/ci.yml` | CI through the harness's reusable workflows at the same commit |

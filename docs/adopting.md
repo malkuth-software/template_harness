@@ -36,7 +36,7 @@ The harness provides:
   `prune_cache_releases.py` and `cache_manifest.py`.
 - **Build helpers:** `ci_build_steps.py` (`configure_tree`,
   `sanitizer_options`), `change_selection.py` and `native_tests.py`.
-- **Checkers:** `check_house_style.py`, `check_lifetime_rules.py`,
+- **Checkers:** `check_house_style.py`, `check_lifetime_rules.py`, `check_retained_mode.py`,
   `check_state_machines.py`, `check_loop_branches.py`, `check_const_restrict.py` and
   `check_copies.py`.
 - **The AST reader:** `clang_ast.py` reads a translation unit from its
@@ -274,7 +274,9 @@ There are two ways to run the harness in CI.
   directory. It then runs your build command from the workspace root and
   saves the caches on a push.
 - `harness-house-style.yml`: inputs `product_path`, `paths`, and
-  optionally `lifetime_paths`.
+  optionally `lifetime_paths` and `retained_paths` (the retained-mode
+  check: layout, paint and pointer hooks that ask for layout, text flowed
+  without a cache check, window coordinates taken for local ones).
 - `harness-state-machines.yml`: inputs `product_path`, `project`,
   `configure_command` (a Ninja tree with compile commands) and
   `build_dir`. It checks what a change can affect, and the whole tree on a

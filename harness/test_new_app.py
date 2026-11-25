@@ -213,9 +213,10 @@ class TemplateTests(unittest.TestCase):
     def test_the_rendered_sources_pass_the_house_checkers(self) -> None:
         app: Path = self.render('app')
         checker: str
-        for checker in ('check_house_style.py', 'check_lifetime_rules.py'):
+        for checker in ('check_house_style.py', 'check_lifetime_rules.py', 'check_retained_mode.py'):
             completed: subprocess.CompletedProcess[str] = subprocess.run(
-                [sys.executable, '-B', str(harness_testing.HARNESS / checker), str(app / 'src'), str(app / 'tests')],
+                [sys.executable, '-B', str(harness_testing.HARNESS / checker), str(app / 'src'), str(app / 'tests'),
+                 str(app / 'reference')],
                 capture_output=True, text=True, check=False, timeout=120)
             self.assertEqual(completed.returncode, 0, checker + ': ' + completed.stdout + completed.stderr)
 

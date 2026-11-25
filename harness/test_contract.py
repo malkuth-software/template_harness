@@ -31,6 +31,7 @@ CONTRACT_FILES: tuple[str, ...] = (
     'harness/ci_cache.py',
     'harness/check_house_style.py',
     'harness/check_lifetime_rules.py',
+    'harness/check_retained_mode.py',
     'harness/cmake/llvm22.cmake',
     'checkpoint/checkpoint.py',
     'bootstrap.sh',
