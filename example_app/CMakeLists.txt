@@ -10,7 +10,7 @@ project(GUIFormsExampleApp LANGUAGES CXX)
 # the native host, present when the SDK was built with one; it already holds
 # the retained engine, so no program here links both (the SDK's one linking
 # rule).
-find_package(GUIForms 0.2 CONFIG REQUIRED COMPONENTS Controls OPTIONAL_COMPONENTS Application)
+find_package(GUIForms 1.0 CONFIG REQUIRED COMPONENTS Controls OPTIONAL_COMPONENTS Application)
 
 enable_testing()
 
@@ -24,6 +24,19 @@ target_link_libraries(greeter_tests PRIVATE GUIForms::Controls)
 set_target_properties(greeter_tests PROPERTIES NO_SYSTEM_FROM_IMPORTED TRUE)
 add_test(NAME greeter_tests COMMAND greeter_tests)
 set_tests_properties(greeter_tests PROPERTIES TIMEOUT 30)
+
+# Pointer motion, scrolling and resizing lay out no more than they must,
+# over the form and over the reference control (reference/, the retained
+# custom control the app template ships; its AGENTS.md, "Building on
+# GUI.Forms").
+add_executable(interaction_tests src/greeter.cpp reference/link_page.cpp reference/sample_document.cpp
+    tests/interaction_tests.cpp)
+target_compile_features(interaction_tests PRIVATE cxx_std_20)
+target_include_directories(interaction_tests PRIVATE src reference)
+target_link_libraries(interaction_tests PRIVATE GUIForms::Controls)
+set_target_properties(interaction_tests PROPERTIES NO_SYSTEM_FROM_IMPORTED TRUE)
+add_test(NAME interaction_tests COMMAND interaction_tests)
+set_tests_properties(interaction_tests PROPERTIES TIMEOUT 60)
 
 if(TARGET GUIForms::Application)
     add_executable(example_app src/greeter.cpp src/main.cpp)

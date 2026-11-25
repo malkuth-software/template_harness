@@ -41,7 +41,7 @@ jobs:
       harness_path: template_harness
       paths: example_app/src example_app/tests
       lifetime_paths: example_app/src example_app/tests
-      retained_paths: example_app/src example_app/tests
+      retained_paths: example_app/src example_app/tests example_app/reference
   state-machines:
     uses: ./.github/workflows/harness-state-machines.yml
     with:

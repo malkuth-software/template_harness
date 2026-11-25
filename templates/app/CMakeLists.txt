@@ -10,7 +10,7 @@ project({{App}} LANGUAGES CXX)
 # the native host, present when the SDK was built with one; it already holds
 # the retained engine, so no program here links both (the SDK's one linking
 # rule).
-find_package(GUIForms 0.2 CONFIG REQUIRED COMPONENTS Controls OPTIONAL_COMPONENTS Application)
+find_package(GUIForms 1.0 CONFIG REQUIRED COMPONENTS Controls OPTIONAL_COMPONENTS Application)
 
 enable_testing()
 

@@ -1,5 +1,5 @@
 # The GUI.Forms SDK the example app builds against (owner decision 4: a
-# pinned v0.2.N release). GUI.Forms releases its SDK as source, for any
+# pinned release). GUI.Forms releases its SDK as source, for any
 # target: gui-forms-sdk-<version>-source.tar.gz, holding
 # gui-forms-sdk-<version>/ (the release tree, its pinned third-party sources
 # and SDK_MANIFEST.json), with its digest in the release's SHA256SUMS.txt.
@@ -16,10 +16,14 @@ schema = 2
 
 [release]
 repository = "malkuth-software/gui_forms"
-tag = "v0.2.1308"
+# PLACEHOLDER for the integrator: the first GUI.Forms release carrying
+# ScrollableControl::painted_content_extent and measure_pointer_motion
+# (gui_forms claude/layout-liveness), which the reference control and
+# tests/interaction_tests.cpp need. When that release exists, run
+# `python3 fetch_sdk.py pin <tag>`: it writes the tag and the [source]
+# table; then delete this comment. Until then a fetch stops for want of
+# [source].
+tag = "v1.0.5"
 # The source archive's name; pin substitutes the release's version.
 source_asset = "gui-forms-sdk-{version}-source.tar.gz"
 
-[source]
-name = "gui-forms-sdk-0.2.1308-source.tar.gz"
-sha256 = "5901371ff1dca728c89d1a05ee555a4dfcabf281d628546e0fe7a2fac3f85170"
