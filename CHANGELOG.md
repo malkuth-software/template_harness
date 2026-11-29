@@ -6,6 +6,19 @@ and new form. Provisional rows there may change without an entry.
 
 ## Unreleased
 
+### Added
+- lld of the pinned release on macOS and Linux (owner, 2026-11-29: lld on
+  every platform). GUI.Forms' `[linux_packages.toolkit]` installs `lld-22`
+  from the same apt.llvm.org repository as `clang-22`; `harness-native.yml`
+  and `bootstrap.yml` install Homebrew's `lld@22` beside `llvm@22` (Homebrew
+  split lld out of its llvm formulae; `lld@22` is built from the same
+  22.1.8 source, SHA-256 `922f1817...`). `harness/compiler_identity.py`
+  finds `ld.lld` (Linux) or `ld64.lld` (macOS) beside clang, through
+  clang's symbolic link, or in the `lld@22` keg, requires LLD 22.1.8 there,
+  adds it to the identity and writes `linker=22.1.8` (`linker=none` without
+  one). With lld installed the identity changes, so caches keyed by it start
+  over once.
+
 ### Fixed
 - FranSushi plugin tests on Linux. sushirice's live watchdog tests found
   their fake compilers by the full path in `ps -o comm=`, which Linux gives

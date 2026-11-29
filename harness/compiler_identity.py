@@ -1,5 +1,18 @@
 #!/usr/bin/env python3
-"""Emit a compiler/SDK identity; source identity is a separate cache dimension."""
+"""Emit a compiler/SDK identity; source identity is a separate cache dimension.
+
+The identity covers the compiler and, on macOS and Linux, the linker: lld
+from the compiler's own LLVM release (ld64.lld on macOS, ld.lld on Linux),
+which a product's toolchain file names by path (GUI.Forms' cmake/llvm22.cmake;
+owner, 2026-11-29: lld on every platform). It is looked for where that file
+looks: beside clang, also through clang's symbolic link (apt.llvm.org's
+lld-22 in /usr/lib/llvm-22/bin, Alpine's lld22 in /usr/lib/llvm22/bin), and
+on macOS in Homebrew's lld@22 keg, which Homebrew keeps beside llvm@22 since
+it split lld out (built from the same 22.1.8 source). A linker found must be
+LLD 22.1.8; none found is recorded as such (linker=none), for products whose
+toolchain does not pin lld yet. Windows' lld-link is part of the published
+CLANG64 toolchain (windows_toolchain.json) and stays out of this identity.
+"""
 import hashlib
 import os
 from pathlib import Path
@@ -8,6 +21,50 @@ import re
 import shutil
 import subprocess
 from typing import TextIO
+
+VERSION: str = '22.1.8'
+# lld's program name for each host whose identity carries the linker.
+LINKER_NAMES: dict[str, str] = {'Darwin': 'ld64.lld', 'Linux': 'ld.lld'}
+# Homebrew's keg for lld of the pinned release, beside llvm@22's.
+HOMEBREW_LLD_KEG: str = 'lld@22'
+
+
+def linker_directories(compiler: Path, system: str) -> list[Path]:
+    """Where lld of the compiler's release may sit, first first, without repeats."""
+    resolved: Path = compiler.resolve()
+    directories: list[Path] = [compiler.parent, resolved.parent]
+    if system == 'Darwin':
+        # <prefix>/opt/llvm@22/bin/clang -> <prefix>/opt/lld@22/bin, and
+        # <prefix>/Cellar/llvm@22/<version>/bin/clang -> the same.
+        if len(compiler.parents) > 2:
+            directories.append(compiler.parents[2] / HOMEBREW_LLD_KEG / 'bin')
+        if len(resolved.parents) > 4:
+            directories.append(resolved.parents[4] / 'opt' / HOMEBREW_LLD_KEG / 'bin')
+    unique: list[Path] = []
+    directory: Path
+    for directory in directories:
+        if directory not in unique:
+            unique.append(directory)
+    return unique
+
+
+def find_linker(compiler: Path, system: str) -> Path | None:
+    """lld beside the compiler (linker_directories), or None; None too on a host without an entry in LINKER_NAMES."""
+    name: str | None = LINKER_NAMES.get(system)
+    if name is None:
+        return None
+    directory: Path
+    for directory in linker_directories(compiler, system):
+        candidate: Path = directory / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def linker_version(text: str) -> str | None:
+    """The release in lld's --version text ("LLD 22.1.8 ...", "Homebrew LLD 22.1.8 ..."), or None."""
+    match: re.Match[str] | None = re.search(r'\bLLD (\d+\.\d+\.\d+)\b', text)
+    return None if match is None else match.group(1)
 
 
 def main() -> None:
@@ -25,6 +82,16 @@ def main() -> None:
     command: list[str]
     for command in commands:
         values.append(subprocess.check_output(command, text=True))
+    linker: Path | None = find_linker(Path(compiler_path), platform.system())
+    linker_release: str = 'none'
+    if linker is not None:
+        linker_text: str = subprocess.check_output([str(linker), '--version'], text=True)
+        found: str | None = linker_version(linker_text)
+        if found != VERSION:
+            raise RuntimeError('Expected LLD ' + VERSION + ' at ' + str(linker) + '; got ' + linker_text)
+        linker_release = found
+        values.append(hashlib.sha256(linker.read_bytes()).hexdigest())
+        values.append(linker_text)
     text: str = '\n'.join(values)
     digest: str = hashlib.sha256(text.encode('utf-8')).hexdigest()
     environment_commands: list[list[str]] = [['cmake', '--version'], ['ninja', '--version']]
@@ -41,7 +108,8 @@ def main() -> None:
     stream: TextIO
     with destination.open('a', encoding='utf-8') as stream:
         stream.write('identity=' + digest + '\n')
-        stream.write('version=22.1.8\n')
+        stream.write('version=' + VERSION + '\n')
+        stream.write('linker=' + linker_release + '\n')
         stream.write('environment=' + environment + '\n')
 
 
