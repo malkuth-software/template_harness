@@ -19,6 +19,22 @@ and new form. Provisional rows there may change without an entry.
   one). With lld installed the identity changes, so caches keyed by it start
   over once.
 
+### Breaking changes
+- `harness/cmake/llvm22.cmake` links with lld of clang's release on macOS
+  and Linux (was: the system linker, Xcode's ld or /usr/bin/ld). It finds
+  `ld64.lld` or `ld.lld` beside clang, through clang's symbolic link, or in
+  Homebrew's `lld@22` keg, never on PATH (`HARNESS_LLD` names another),
+  requires its release to equal clang's, passes
+  `-fuse-ld=lld --ld-path=<lld>` on every link (and `-adhoc_codesign` on
+  macOS), and sets `CMAKE_LINKER` and, on CMake 3.29+, `CMAKE_LINKER_TYPE`.
+  The new `harness/cmake/llvm22-check-linker.cmake`, the toolchain's
+  `CMAKE_PROJECT_INCLUDE`, stops a configure whose links would run another
+  linker. A product installs lld beside clang: every project file's Linux
+  package lists now carry `lld-22`; a workflow that installs the toolchain
+  itself adds `lld@22` to its `brew install` and `lld-22` to its `apt-get
+  install` (old form: `brew install ... llvm@22`; new: `brew install ...
+  llvm@22 lld@22`).
+
 ### Fixed
 - FranSushi plugin tests on Linux. sushirice's live watchdog tests found
   their fake compilers by the full path in `ps -o comm=`, which Linux gives

@@ -70,12 +70,12 @@ class BooksProjectTests(unittest.TestCase):
                          'gui-forms-toolchain-windows-x64.json')
 
     def test_linux_package_profiles(self) -> None:
-        consumer: str = ('cmake ninja-build ccache clang-22 generate-ninja pkg-config '
+        consumer: str = ('cmake ninja-build ccache clang-22 lld-22 generate-ninja pkg-config '
                          'libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev '
                          'libatk1.0-dev libatk-bridge2.0-dev libasound2t64 xvfb xauth')
         self.assertEqual(' '.join(self.books.linux_packages['consumer']), consumer)
         self.assertEqual(' '.join(self.books.linux_packages['programs']), consumer + ' patchelf dpkg-dev')
-        self.assertEqual(' '.join(self.books.linux_packages['core']), 'cmake ninja-build ccache clang-22')
+        self.assertEqual(' '.join(self.books.linux_packages['core']), 'cmake ninja-build ccache clang-22 lld-22')
         self.assertEqual(sorted(self.books.linux_packages), ['consumer', 'core', 'programs'])
 
     def test_state_machine_scope(self) -> None:
