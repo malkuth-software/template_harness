@@ -95,6 +95,27 @@ and new form. Provisional rows there may change without an entry.
   leaving `<user>vm...`; it now replaces the longer name first.
 
 ### Changed
+- No CI job builds cold work inline that a cache job can bring (owner,
+  2026-11-30: every job, cold ones included, under the 30-minute budget).
+  `harness-native.yml` gains a `macos-runtime` job that builds the macOS
+  runtimes only when their cache key has none and saves them; `build`
+  restores them with `fail-on-cache-miss` and never builds them.
+  `bootstrap.yml` gains the same job, one per harness whose runtime
+  scripts a product's bootstrap runs (`bootstrap_proof.py` writes
+  `runtimes` and `runtime_count`, and each matrix entry names its pinned
+  `harness_repository` and `harness_commit`); the proof job restores the
+  runtime under `bootstrap-macos-runtime-v2-<digest of the two scripts>`
+  and never builds it (`build_macos_runtime` rebuilds it in that job).
+  The proof's warm compiler cache now follows the project file the
+  bootstrap reads (the pinned harness's), and `projects/file_manager.toml`
+  names `cache_asset_prefix = "file-manager-cache-"`: file_manager
+  publishes its compiler cache from its own CI, and its proof restores it
+  once its lock pins this change. A push to main that takes a pull
+  request's build (`main_cache_run`) also takes that run's installs when
+  main's scope lacks them: the pull request hands them on as
+  `.ci/handed-installs.tar.gz` in `harness-objects-<platform>`, and
+  `main-cache` saves them under build's installs key, so a lock bump builds
+  cold once, not twice.
 - No CI job's timeout is over 50 minutes (owner, 2026-11-30: "30 minutes is
   the budget. if it goes over 50 minutes this is a problem"). The example's
   and the app template's native jobs drop from 90 to 50 minutes and their

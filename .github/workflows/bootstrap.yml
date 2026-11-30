@@ -44,10 +44,16 @@ name: Bootstrap proof
 # by runs on main. They are the machine's package cache, not the workspace,
 # which still starts empty.
 #
-# The macOS runtime is kept in an Actions cache keyed by the harness's build
-# scripts; dispatch with build_macos_runtime to build it from source. The
-# build environment matches GUI.Forms' native CI: clang through ccache, with
-# ccache's directory where the restored cache puts it (<workspace>/.ccache).
+# The macOS runtime is built by the macos-runtime job, never by a proof job
+# (owner, 2026-11-30: every job, cold ones included, under the 30-minute
+# budget). The plan names, for each macOS job, the harness whose runtime
+# scripts the bootstrap will run (the product's harness.lock commit, or this
+# harness without a lock); macos-runtime builds the runtime with those
+# scripts when the cache keyed by their content has none, and saves it; the
+# proof job restores it under the same key or stops. Dispatch with
+# build_macos_runtime to build it from source again (saved under a key of
+# that run's own). The build took 1 to 2 minutes in example.yml's runs to
+# 2026-11-30.
 #
 # The proof is not repeated (owner, 2026-11-03: a cold toolkit build takes
 # about 40 minutes a job):
@@ -64,13 +70,17 @@ name: Bootstrap proof
 #   the run it carried. Only a tree that differs (main moved on while the
 #   pull request waited), or one no such run covered, runs again; so the
 #   main-only steps (the Ubuntu package cache save) run whenever main builds.
-# - A project that publishes no compiler cache (file_manager) keeps a warm
-#   one in an Actions cache, keyed by the product's pinned dependencies (its
-#   submodule commits, GUI.Forms for file_manager), the compiler and the OS,
-#   and saved only after the whole job passed. ccache keys every object by
-#   its preprocessed source and compiler, so a warm cache changes the time,
-#   never the result; the bootstrap itself still starts from an empty
-#   workspace. Dispatch with cold_build for a build without it.
+# - A project whose pinned project file names no published compiler cache
+#   (bootstrap_proof.py warm_cache: the bootstrap restores what the pinned
+#   harness's projects/<name>.toml names) keeps a warm one in an Actions
+#   cache, keyed by the product's pinned dependencies (its submodule
+#   commits), the compiler and the OS, and saved only after the whole job
+#   passed. ccache keys every object by its preprocessed source and
+#   compiler, so a warm cache changes the time, never the result; the
+#   bootstrap itself still starts from an empty workspace. Dispatch with
+#   cold_build for a build without it. Every product publishes its compiler
+#   cache, file_manager since 2026-11-30, so this is only the bridge until a
+#   product's lock pins a project file that names it.
 on:
   push:
     branches: [main]
@@ -82,7 +92,7 @@ on:
         type: string
         default: ''
       build_macos_runtime:
-        description: Build the macOS LLVM runtime from source instead of restoring it from the Actions cache
+        description: Build the macOS LLVM runtime from source again (in the macos-runtime job) instead of restoring the cached one
         type: boolean
         default: false
       cold_build:
@@ -103,6 +113,8 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       count: ${{ steps.plan.outputs.count }}
+      runtimes: ${{ steps.plan.outputs.runtimes }}
+      runtime_count: ${{ steps.plan.outputs.runtime_count }}
     steps:
       # The whole history, so the plan can compare the base with this commit.
       - uses: actions/checkout@v4
@@ -128,10 +140,85 @@ jobs:
           # shellcheck disable=SC2086
           python3 -B harness/bootstrap_proof.py matrix --projects projects --output "$GITHUB_OUTPUT" \
             --summary "$GITHUB_STEP_SUMMARY" "$@" --only $ONLY
+  # The macOS runtime each macOS proof job restores, one job per harness
+  # whose runtime scripts a product's bootstrap runs (the plan's runtimes).
+  # The key is the content of those two scripts, as the proof job reads them
+  # from the harness its bootstrap pinned.
+  macos-runtime:
+    name: macos-runtime (${{ matrix.harness_commit || 'this harness' }})
+    needs: plan
+    if: needs.plan.outputs.runtime_count != '0' && needs.plan.outputs.runtime_count != ''
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.runtimes) }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      CC: clang
+      CXX: clang++
+      OBJCXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+      - uses: actions/checkout@v4
+        if: matrix.harness_commit != ''
+        with:
+          repository: ${{ matrix.harness_repository }}
+          ref: ${{ matrix.harness_commit }}
+          path: pinned
+      - name: Name the runtime cache
+        id: key
+        env:
+          PINNED: ${{ matrix.harness_commit != '' }}
+          REBUILD: ${{ inputs.build_macos_runtime == true }}
+        run: |
+          scripts=harness/harness
+          if [ "$PINNED" = true ]; then scripts=pinned/harness; fi
+          digest=$(cat "$scripts/build_macos_runtimes.py" "$scripts/macos_runtime_manifest.py" | shasum -a 256 | cut -c1-16)
+          key="bootstrap-macos-runtime-v2-$digest"
+          if [ "$REBUILD" = true ]; then key="$key-run$GITHUB_RUN_ID"; fi
+          echo "scripts=$scripts" >> "$GITHUB_OUTPUT"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "macOS runtime $key"
+      - uses: actions/cache/restore@v4
+        id: runtime
+        with:
+          path: ws/.build/toolchain/llvm-22.1.8-macos14
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      - name: Install the macOS build tools
+        if: steps.runtime.outputs.cache-hit != 'true'
+        env:
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          brew install cmake ninja llvm@22 lld@22
+          echo "$(brew --prefix llvm@22)/bin" >> "$GITHUB_PATH"
+      # The command the bootstrap prints (restore_local.py's runtime step),
+      # with the prefix where the proof job's workspace keeps it.
+      - name: Build the macOS runtime
+        id: build
+        if: steps.runtime.outputs.cache-hit != 'true'
+        env:
+          SCRIPTS: ${{ steps.key.outputs.scripts }}
+        run: |
+          prefix="$GITHUB_WORKSPACE/ws/.build/toolchain/llvm-22.1.8-macos14"
+          python3 -B "$SCRIPTS/build_macos_runtimes.py" --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$prefix"
+          python3 -B "$SCRIPTS/macos_runtime_manifest.py" "$prefix"
+      - uses: actions/cache/save@v4
+        if: steps.build.outcome == 'success'
+        with:
+          path: ws/.build/toolchain/llvm-22.1.8-macos14
+          key: ${{ steps.key.outputs.key }}
   bootstrap:
     name: bootstrap (${{ matrix.project }}, ${{ matrix.runner }})
-    needs: plan
-    if: needs.plan.outputs.count != '0'
+    needs: [plan, macos-runtime]
+    # A failed macos-runtime stops only the macOS jobs, at their runtime restore.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.count != '0' }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -139,9 +226,9 @@ jobs:
     # The CI budget's limit (docs/ci.md): a job over 50 minutes is a problem.
     # With the warm compiler cache (or the product's published one) and the
     # cached macOS runtime, a job took 14 to 44 minutes in the 40 runs to
-    # 2026-11-30 (file_manager on macOS the longest). A dispatch with
-    # cold_build or build_macos_runtime is the cold case and may not fit;
-    # docs/ci.md says how it is handled.
+    # 2026-11-30 (file_manager on macOS the longest, without a published
+    # cache). The runtime is never built here (macos-runtime builds it), and
+    # file_manager publishes its compiler cache; docs/ci.md has the cold case.
     timeout-minutes: 50
     defaults:
       run:
@@ -344,23 +431,30 @@ jobs:
           echo "$variable" >> "$GITHUB_ENV"
           echo "$command"
           echo "$variable"
-      - uses: actions/cache/restore@v4
-        id: runtime-cache
-        if: runner.os == 'macOS' && inputs.build_macos_runtime != true
-        with:
-          path: ws/.build/toolchain/llvm-22.1.8-macos14
-          key: bootstrap-macos-runtime-v1-${{ hashFiles('ws/template_harness/harness/build_macos_runtimes.py', 'ws/template_harness/harness/macos_runtime_manifest.py', 'harness/harness/build_macos_runtimes.py', 'harness/harness/macos_runtime_manifest.py') }}
-      - name: Build the macOS runtime as the first bootstrap named
-        id: runtime-build
-        if: runner.os == 'macOS' && steps.runtime-cache.outputs.cache-hit != 'true'
+      # Built by macos-runtime under this key, from the scripts of the harness
+      # this bootstrap pinned (ws/template_harness), or of this harness
+      # without a lock. A miss stops the job: the runtime is never built here.
+      - name: Name the macOS runtime cache
+        id: runtime-key
+        if: runner.os == 'macOS'
         env:
+          PINNED: ${{ matrix.harness_commit != '' }}
+          REBUILD: ${{ inputs.build_macos_runtime == true }}
           RUNTIME_COMMAND: ${{ steps.runtime-step.outputs.command }}
-        run: sh harness/.github/scripts/proof_step.sh macos-runtime sh -c "$RUNTIME_COMMAND"
-      - uses: actions/cache/save@v4
-        if: steps.runtime-build.outcome == 'success'
+        run: |
+          scripts=harness/harness
+          if [ "$PINNED" = true ]; then scripts=ws/template_harness/harness; fi
+          digest=$(cat "$scripts/build_macos_runtimes.py" "$scripts/macos_runtime_manifest.py" | shasum -a 256 | cut -c1-16)
+          key="bootstrap-macos-runtime-v2-$digest"
+          if [ "$REBUILD" = true ]; then key="$key-run$GITHUB_RUN_ID"; fi
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "macOS runtime $key, for the first bootstrap's step: $RUNTIME_COMMAND"
+      - uses: actions/cache/restore@v4
+        if: runner.os == 'macOS'
         with:
           path: ws/.build/toolchain/llvm-22.1.8-macos14
-          key: bootstrap-macos-runtime-v1-${{ hashFiles('ws/template_harness/harness/build_macos_runtimes.py', 'ws/template_harness/harness/macos_runtime_manifest.py', 'harness/harness/build_macos_runtimes.py', 'harness/harness/macos_runtime_manifest.py') }}
+          key: ${{ steps.runtime-key.outputs.key }}
+          fail-on-cache-miss: true
       # The warm compiler cache of a project that publishes none (the header
       # says why it cannot change a result). Named after the first bootstrap
       # cloned the product and installed the compiler: the product's pinned

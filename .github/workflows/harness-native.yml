@@ -30,7 +30,8 @@ name: Harness native build
 # - macOS: Homebrew's llvm@22 and lld@22 (ld64.lld of the same release, in
 #   its own keg, which a toolchain file finds beside llvm@22's; not put on
 #   PATH), and the macOS 14 minimum runtimes built by
-#   harness/build_macos_runtimes.py into .build/toolchain/ (cached), whose
+#   harness/build_macos_runtimes.py into .build/toolchain/ (cached; the
+#   macos-runtime job builds them, build only restores them), whose
 #   prefix is <env_prefix>_LLVM_RUNTIME, the variable harness/cmake/llvm22.cmake
 #   reads.
 # - Linux: the project file's [linux_packages.<linux_profile>] packages and
@@ -57,9 +58,15 @@ name: Harness native build
 # artifact harness-objects-<platform>; and, on a push to main it found
 # covered, main_cache_run naming that run. Then main-cache saves that cache
 # into main's cache scope (the one pull requests restore from) under the key
-# build would have saved, and build is skipped; when main's scope lacks the
-# installs the pull request used (a lock it changed), or anything is
-# missing, build runs as before. Without these inputs nothing changes.
+# build would have saved, and build is skipped. When main's scope lacks the
+# installs the pull request used (a lock it changed), the pull request hands
+# those on too (tar, in the same artifact), and main-cache saves them into
+# main's scope first, so a lock bump builds cold once, not twice; when
+# anything is missing, build runs as before. Without these inputs nothing
+# changes.
+#
+# The macOS runtimes are built only by the macos-runtime job, when their
+# cache key has no cache yet; build restores them and never builds them.
 on:
   workflow_call:
     inputs:
@@ -187,27 +194,150 @@ jobs:
           path: ${{ inputs.install_cache_paths }}
           key: ${{ steps.keys.outputs.installs }}
           lookup-only: true
+      # Main's scope lacks the installs (a lock the pull request changed): the
+      # pull request handed them on when it saw that, packed with tar. Unpacked
+      # where build keeps them, under HARNESS_CACHE (.harness-cache/).
+      - name: Unpack the installs the pull request handed on
+        id: handed-installs
+        if: steps.keys.outputs.installs != '' && inputs.install_cache_paths != '' && steps.main-installs.outputs.cache-hit != 'true'
+        continue-on-error: true
+        run: |
+          if grep -qx 'installs_handed=true' .ci/handed.keys 2>/dev/null && [ -f .ci/handed-installs.tar.gz ]; then
+            tar -xzf .ci/handed-installs.tar.gz
+            if [ -n "$(ls -A .harness-cache 2>/dev/null)" ]; then
+              echo "present=true" >> "$GITHUB_OUTPUT"
+              echo "The pull request handed on its installs; main's scope takes them"
+              exit 0
+            fi
+          fi
+          echo "present=false" >> "$GITHUB_OUTPUT"
+          echo "The pull request handed on no installs"
+      # The handed installs go into main's scope under the key build restores,
+      # and count only once a lookup finds them there.
+      - uses: actions/cache/save@v4
+        if: steps.keys.outputs.objects != '' && steps.handed-installs.outputs.present == 'true'
+        continue-on-error: true
+        with:
+          path: ${{ inputs.install_cache_paths }}
+          key: ${{ steps.keys.outputs.installs }}
+      - uses: actions/cache/restore@v4
+        id: saved-installs
+        if: steps.keys.outputs.objects != '' && steps.handed-installs.outputs.present == 'true'
+        with:
+          path: ${{ inputs.install_cache_paths }}
+          key: ${{ steps.keys.outputs.installs }}
+          lookup-only: true
       - name: Decide whether this push takes the pull request's build
         id: decide
         env:
           OBJECTS: ${{ steps.keys.outputs.objects }}
-          INSTALLS_CACHED: ${{ inputs.install_cache_paths == '' || steps.main-installs.outputs.cache-hit == 'true' }}
+          INSTALLS_CACHED: ${{ inputs.install_cache_paths == '' || steps.main-installs.outputs.cache-hit == 'true' || steps.saved-installs.outputs.cache-hit == 'true' }}
         run: |
           if [ -n "$OBJECTS" ] && [ -d .ccache ] && [ "$INSTALLS_CACHED" = true ]; then
             echo "handed=true" >> "$GITHUB_OUTPUT"
             echo "The merged pull request's run built this tree: main's scope takes its compiler cache"
           else
             echo "handed=false" >> "$GITHUB_OUTPUT"
-            echo "No usable cache from that run, or main's scope lacks its installs: building"
+            echo "No usable cache from that run, or main's scope lacks its installs and none were handed on: building"
           fi
       - uses: actions/cache/save@v4
         if: steps.decide.outputs.handed == 'true'
         with:
           path: .ccache
           key: ${{ steps.keys.outputs.objects }}${{ github.sha }}
-  build:
+  # The macOS 14 runtimes in a job of their own (owner, 2026-11-30: every job,
+  # cold ones included, under the 30-minute budget): built here only when
+  # their cache key (the compiler identity and the harness's runtime scripts)
+  # has no cache yet, and saved under the key build restores. build never
+  # builds them; it restores them or stops. The build itself took 1 to 2
+  # minutes in this repository's runs to 2026-11-30.
+  macos-runtime:
     needs: main-cache
-    if: ${{ !cancelled() && needs.main-cache.outputs.handed != 'true' }}
+    if: ${{ !cancelled() && startsWith(inputs.platform, 'macos-') && inputs.macos_runtimes && needs.main-cache.outputs.handed != 'true' }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    env:
+      HARNESS_WORKSPACE: ${{ github.workspace }}
+      HARNESS_PROJECT: ${{ github.workspace }}/${{ inputs.project }}
+      HARNESS_ROOT: ${{ github.workspace }}/${{ inputs.harness_path }}
+      CC: clang
+      CXX: clang++
+      OBJCXX: clang++
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ${{ inputs.product_path }}
+      # As in build: the harness commit the product pins.
+      - name: Read the harness pin
+        id: pin
+        if: inputs.harness_path != inputs.product_path
+        env:
+          LOCK: ${{ inputs.product_path }}/${{ inputs.harness_lock }}
+        run: |
+          python3 - "$LOCK" <<'EOF'
+          import os, sys, tomllib
+          with open(sys.argv[1], 'rb') as handle:
+              pin = tomllib.load(handle)['harness']
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('repository=' + pin['repository'] + '\n')
+              output.write('commit=' + pin['commit'] + '\n')
+          EOF
+      - uses: actions/checkout@v4
+        if: inputs.harness_path != inputs.product_path
+        with:
+          repository: ${{ steps.pin.outputs.repository }}
+          ref: ${{ steps.pin.outputs.commit }}
+          path: ${{ inputs.harness_path }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read the project's names
+        id: project
+        run: |
+          python3 - <<'EOF'
+          import os, sys
+          sys.path.insert(0, os.path.join(os.environ['HARNESS_ROOT'], 'harness'))
+          import project
+          product = project.current()
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('name=' + product.name + '\n')
+          EOF
+      # build's toolchain, so the compiler identity in the key is the one build computes.
+      - name: Install macOS dependencies
+        env:
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          brew install cmake ninja ccache llvm@22 lld@22
+          echo "$(brew --prefix llvm@22)/bin" >> "$GITHUB_PATH"
+      - name: Identify and verify the LLVM release compiler
+        id: compiler
+        run: python "$HARNESS_ROOT/harness/compiler_identity.py"
+      - uses: actions/cache/restore@v4
+        id: runtime
+        with:
+          path: .build/toolchain/llvm-22.1.8-macos14
+          key: ${{ steps.project.outputs.name }}-runtimes-v1-${{ inputs.platform }}-${{ steps.compiler.outputs.identity }}-${{ hashFiles(format('{0}/harness/build_macos_runtimes.py', inputs.harness_path), format('{0}/harness/macos_runtime_manifest.py', inputs.harness_path)) }}
+          lookup-only: true
+      - name: Build minimum-compatible macOS runtimes
+        id: build-runtime
+        if: steps.runtime.outputs.cache-hit != 'true'
+        run: |
+          runtime="$PWD/.build/toolchain/llvm-22.1.8-macos14"
+          python "$HARNESS_ROOT/harness/build_macos_runtimes.py" --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$runtime" --jobs 4
+          python "$HARNESS_ROOT/harness/macos_runtime_manifest.py" "$runtime"
+          python "$HARNESS_ROOT/harness/audit_macos_minimum.py" "$runtime/lib"
+      - uses: actions/cache/save@v4
+        if: steps.build-runtime.outcome == 'success'
+        with:
+          path: .build/toolchain/llvm-22.1.8-macos14
+          key: ${{ steps.runtime.outputs.cache-primary-key }}
+  build:
+    needs: [main-cache, macos-runtime]
+    if: ${{ !cancelled() && needs.main-cache.outputs.handed != 'true' && needs.macos-runtime.result != 'failure' }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     env:
@@ -364,12 +494,14 @@ jobs:
             python "$HARNESS_ROOT/harness/build_linux_runtimes.py" --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$runtime" --jobs 4
           fi
           python "$HARNESS_ROOT/harness/linux_runtime_manifest.py" "$runtime"
-      - uses: actions/cache@v4
+      # Built and saved by macos-runtime under this key; never built here.
+      - uses: actions/cache/restore@v4
         if: runner.os == 'macOS' && inputs.macos_runtimes
         with:
           path: .build/toolchain/llvm-22.1.8-macos14
           key: ${{ steps.project.outputs.name }}-runtimes-v1-${{ inputs.platform }}-${{ steps.compiler.outputs.identity }}-${{ hashFiles(format('{0}/harness/build_macos_runtimes.py', inputs.harness_path), format('{0}/harness/macos_runtime_manifest.py', inputs.harness_path)) }}
-      - name: Build minimum-compatible macOS runtimes
+          fail-on-cache-miss: true
+      - name: Verify the minimum-compatible macOS runtimes
         if: runner.os == 'macOS' && inputs.macos_runtimes
         shell: bash
         env:
@@ -377,9 +509,6 @@ jobs:
         run: |
           variable="${ENV_PREFIX}_LLVM_RUNTIME"
           runtime="${!variable}"
-          if [ ! -f "$runtime/runtime-manifest.json" ]; then
-            python "$HARNESS_ROOT/harness/build_macos_runtimes.py" --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$runtime" --jobs 4
-          fi
           python "$HARNESS_ROOT/harness/macos_runtime_manifest.py" "$runtime"
           python "$HARNESS_ROOT/harness/audit_macos_minimum.py" "$runtime/lib"
       # An install built from source is reused while its inputs and the
@@ -445,6 +574,50 @@ jobs:
           python "$HARNESS_ROOT/harness/ci_cache.py" evict --since "$HARNESS_JOB_START"
           mkdir -p .ci
           printf 'objects=%s\ninstalls=%s\n' "$OBJECTS_PREFIX" "$INSTALLS_KEY" > .ci/handed.keys
+      # The installs too, when main's scope lacks them (a lock this pull
+      # request changed), so the push to main saves them instead of building
+      # them a second time: one cold build per lock bump, not two. Packed with
+      # tar, which keeps symbolic links and modes an artifact would lose; the
+      # install_cache_paths lines are globs, "!" lines exclusions. A failed
+      # lookup hands them anyway.
+      - name: Hand this build's installs to main when main lacks them
+        id: hand-installs
+        if: steps.hand.outcome == 'success' && inputs.install_cache_paths != ''
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALL_PATHS: ${{ inputs.install_cache_paths }}
+          INSTALLS_KEY: ${{ format('{0}-installs-v1-{1}-{2}-{3}', steps.project.outputs.name, inputs.platform, steps.compiler.outputs.identity, hashFiles(inputs.install_cache_key_files)) }}
+        run: |
+          found=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&key=$INSTALLS_KEY" \
+            --jq '[.actions_caches[] | select(.key == $ENV.INSTALLS_KEY)] | length' 2>/dev/null || echo unknown)
+          case "$found" in '' | *[!0-9]*) found=unknown ;; esac
+          if [ "$found" != unknown ] && [ "$found" -gt 0 ]; then
+            echo "Main's cache scope holds $INSTALLS_KEY; the installs are not handed on"
+            echo "installs_handed=false" >> .ci/handed.keys
+            exit 0
+          fi
+          shopt -s nullglob
+          set --
+          excludes=()
+          while IFS= read -r line; do
+            line="${line#"${line%%[![:space:]]*}"}"
+            line="${line%"${line##*[![:space:]]}"}"
+            case "$line" in
+              '') ;;
+              '!'*) excludes+=("--exclude=${line#!}") ;;
+              *) for match in $line; do set -- "$@" "$match"; done ;;
+            esac
+          done <<< "$INSTALL_PATHS"
+          if [ "$#" -eq 0 ]; then
+            echo "No installs on disk to hand on"
+            echo "installs_handed=false" >> .ci/handed.keys
+            exit 0
+          fi
+          tar -czf .ci/handed-installs.tar.gz "${excludes[@]}" "$@"
+          echo "installs_handed=true" >> .ci/handed.keys
+          echo "Main's cache scope lacks $INSTALLS_KEY ($found): handing on $*"
       - uses: actions/upload-artifact@v4
         if: steps.hand.outcome == 'success'
         continue-on-error: true
@@ -453,6 +626,7 @@ jobs:
           path: |
             .ccache
             .ci/handed.keys
+            .ci/handed-installs.tar.gz
           include-hidden-files: true
           compression-level: 0
           retention-days: 7

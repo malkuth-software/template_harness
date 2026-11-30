@@ -24,9 +24,15 @@ than this file's (one its default branch has moved past, such as GUI.Forms'
 ci_build.py --tests) waits for its lock to move (pinned_smoke_reason). It reads GitHub through gh, so
 GH_TOKEN must be set. FILE receives "matrix=<JSON>" and "count=<jobs>" lines
 (GITHUB_OUTPUT); the summary is Markdown (GITHUB_STEP_SUMMARY). Each entry
-says whether the job keeps a warm compiler cache (warm_cache): only for a
-project that publishes no compiler cache of its own, whose smoke build would
-otherwise compile its toolkit from nothing on every run.
+names the harness the bootstrap will pin (harness_repository and
+harness_commit, from the product's harness.lock; empty without one) and says
+whether the job keeps a warm compiler cache (warm_cache): only when the
+project file the bootstrap reads (the pinned harness's, or this one without
+a lock) names no published compiler cache, so its smoke build would
+otherwise compile its toolkit from nothing on every run. FILE also receives
+"runtimes=<JSON>" and "runtime_count=<jobs>": one macos-runtime job per
+distinct pinned harness among the macOS entries, which builds the macOS
+runtime with that harness's scripts so no proof job builds it.
 
 The proof is not repeated (owner, 2026-11-03):
 - --changed-from BASE: when no path changed from BASE to HEAD is a bootstrap
@@ -363,6 +369,38 @@ def host_readiness(product: project.Project, host: Host, github: GitHub) -> str 
     return late
 
 
+def pinned_harness(product: project.Project, github: GitHub) -> lock.Lock | None:
+    """The harness the product's harness.lock pins on its default branch, or None (no lock, or unreadable)."""
+    branch: str | None = github.default_branch(product.repository)
+    text: str | None = None if branch is None else github.text(product.repository, lock.LOCK_NAME, branch)
+    if text is None:
+        return None
+    try:
+        pinned: lock.Lock = lock.parse(text, product.repository + ' ' + lock.LOCK_NAME)
+    except lock.LockError:
+        return None
+    return pinned
+
+
+def publishes_cache(product: project.Project, pinned: lock.Lock | None, github: GitHub) -> bool:
+    """Whether the project file the bootstrap reads names a published compiler cache (ci.cache_asset_prefix):
+    the pinned harness's projects/<name>.toml (bootstrap.pin_harness), or this one without a lock or when
+    the pinned harness has none for it. restore_local restores a cache only when that file names one."""
+    if pinned is None:
+        return product.cache_asset_prefix is not None
+    pinned_text: str | None = github.text(pinned.repository, 'projects/' + product.name + '.toml', pinned.commit)
+    if pinned_text is None:
+        return product.cache_asset_prefix is not None
+    try:
+        document: dict[str, object] = tomllib.loads(pinned_text)
+    except tomllib.TOMLDecodeError:
+        return product.cache_asset_prefix is not None
+    table: object = document.get('ci')
+    prefix: object = table.get('cache_asset_prefix') if type(table) is dict else None
+    published: bool = type(prefix) is str and prefix != ''
+    return published
+
+
 def matrix_entries(projects: list[project.Project], github: GitHub) -> tuple[list[dict[str, str]], list[str]]:
     """The ready projects' jobs, one per host, and one line per skipped project or host."""
     entries: list[dict[str, str]] = []
@@ -375,17 +413,36 @@ def matrix_entries(projects: list[project.Project], github: GitHub) -> tuple[lis
         if reason is not None:
             skipped.append(product.name + ': skipped, because ' + reason)
             continue
+        pinned: lock.Lock | None = pinned_harness(product, github)
+        warm: str = 'false' if publishes_cache(product, pinned, github) else 'true'
         host: Host
         for host in HOSTS:
             host_reason: str | None = host_readiness(product, host, github)
             if host_reason is not None:
                 skipped.append(product.name + ' on ' + host.runner + ': skipped, because ' + host_reason)
                 continue
-            warm: str = 'true' if product.cache_asset_prefix is None else 'false'
             entries.append({'project': product.name, 'runner': host.runner, 'platform': host.platform,
                             'checkout': product.source_dir, 'notes_branch': product.bootstrap.notes_branch,
-                            'warm_cache': warm})
+                            'warm_cache': warm,
+                            'harness_repository': '' if pinned is None else pinned.repository,
+                            'harness_commit': '' if pinned is None else pinned.commit})
     return entries, skipped
+
+
+def runtime_entries(entries: list[dict[str, str]]) -> list[dict[str, str]]:
+    """One macos-runtime job per distinct pinned harness among the macOS entries, in matrix order."""
+    runtimes: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    entry: dict[str, str]
+    for entry in entries:
+        if not entry['platform'].startswith('macos-'):
+            continue
+        harness: tuple[str, str] = (entry.get('harness_repository', ''), entry.get('harness_commit', ''))
+        if harness in seen:
+            continue
+        seen.add(harness)
+        runtimes.append({'runner': entry['runner'], 'harness_repository': harness[0], 'harness_commit': harness[1]})
+    return runtimes
 
 
 def bootstrap_input(path: str) -> bool:
@@ -496,7 +553,9 @@ def plan(args: argparse.Namespace, github: GitHub) -> int:
         summary.append('- ' + line)
         print('::notice title=Bootstrap proof::' + line, flush=True)
     summary.append('')
-    output: str = 'matrix=' + json.dumps({'include': entries}) + '\ncount=' + str(len(entries)) + '\n'
+    runtimes: list[dict[str, str]] = runtime_entries(entries)
+    output: str = ('matrix=' + json.dumps({'include': entries}) + '\ncount=' + str(len(entries))
+                   + '\nruntimes=' + json.dumps({'include': runtimes}) + '\nruntime_count=' + str(len(runtimes)) + '\n')
     with args.output.open('a', encoding='utf-8') as handle:
         handle.write(output)
     with args.summary.open('a', encoding='utf-8') as handle:

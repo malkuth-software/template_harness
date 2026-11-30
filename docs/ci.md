@@ -44,7 +44,9 @@ build command. Call it once per host, usually from a matrix.
 
 Per host it restores the Windows CLANG64 toolchain, or installs Homebrew
 `llvm@22` and `lld@22`, or the project's Ubuntu packages with
-apt.llvm.org's `clang-22`; builds or restores the C++ runtime; checks the
+apt.llvm.org's `clang-22`; restores the C++ runtime (on macOS the
+`macos-runtime` job builds it when its cache misses, so `build` never does;
+on Linux `build` builds it on a miss); checks the
 compiler (`harness/compiler_identity.py`); restores the install caches and
 the ccache directory; runs `build_command` with `HARNESS_CACHE` and
 `HARNESS_TOOLCHAIN_IDENTITY` set; and saves the ccache directory on a push.
@@ -160,8 +162,11 @@ push:
   condition is `!cancelled() && needs.coverage.outputs.covered != 'true'`);
 - `native` still runs, but its `main-cache` job saves the pull request's
   compiler cache into main's cache scope and its `build` job is skipped
-  (below). It builds as before when main's scope lacks the installs that
-  run used (a lock the pull request changed) or anything is missing.
+  (below). When main's scope lacks the installs that run used (a lock the
+  pull request changed), the pull request handed those on too and
+  `main-cache` saves them first, so a lock bump builds cold once, in the
+  pull request, not again on main. It builds as before when anything is
+  missing.
 
 `bootstrap.yml`'s push to main leaves out each project and platform whose
 job passed on the same tree in a pull request or merge group run that
@@ -182,15 +187,23 @@ two `harness-native.yml` inputs:
   that job compiled or hit (`harness/ci_cache.py evict`, timed from before
   any restore) and uploads it with `.ci/handed.keys` (the objects key
   prefix and the installs key it used) as `harness-objects-<platform>`,
-  kept 7 days. The hand-over is `continue-on-error`: it never fails a pull
-  request.
+  kept 7 days. When `install_cache_paths` is set and main's cache scope
+  has no entry under the installs key (the caches API, `actions: read`; a
+  failed lookup counts as none), it adds the installs as
+  `.ci/handed-installs.tar.gz` (tar keeps the symbolic links and modes an
+  artifact would lose; the paths' lines are globs, `!` lines exclusions)
+  and writes `installs_handed=true` into `.ci/handed.keys`. The hand-over
+  is `continue-on-error`: it never fails a pull request.
 - `main_cache_run: <run id>`, passed on a push to main the caller found
   covered (empty otherwise; `example.yml` passes
   `needs.coverage.outputs.producer-run`). The `main-cache` job downloads
-  that artifact, checks the keys' shape, checks (lookup only) that main's
-  scope holds the installs key, and saves `.ccache` under the key `build`
-  would have saved (the prefix and this commit). `build` needs `main-cache`
-  and runs unless it reports `handed=true`.
+  that artifact, checks the keys' shape and checks (lookup only) that
+  main's scope holds the installs key. When it does not and the pull
+  request handed the installs on, it unpacks them under `.harness-cache/`,
+  saves them under the installs key `build` restores, and counts them only
+  once a lookup finds them there. Then it saves `.ccache` under the key
+  `build` would have saved (the prefix and this commit). `build` needs
+  `main-cache` and runs unless it reports `handed=true`.
 
 The calling job must grant `actions: read` to download from another run;
 `main-cache` asks for no permissions itself, because a called job may not
@@ -251,9 +264,10 @@ fit:
 
 | Job | Timeout | Warm | Cold | What makes it fit |
 |---|---|---|---|---|
-| `native` (example, app template) | 50 | 1 to 3 min | 17 to 35 min | The install cache (GUI.Forms built from source, keyed by the lock and the compiler identity) and the ccache directory, restored from main's newest entry |
+| `native` (example, app template) | 50 | 1 to 3 min | 17 to 35 min | The install cache (GUI.Forms built from source, keyed by the lock and the compiler identity) and the ccache directory, restored from main's newest entry; on a covered push, both handed on by the pull request, so main never builds cold |
+| `macos-runtime` (`harness-native.yml`, `bootstrap.yml`) | 20 | under 1 min | about 3 to 5 min | Builds the macOS runtime only when its cache key has none (the build itself took 1 to 2 minutes), so `build` and the proof job only restore it |
 | `state-machines` (example, app template) | 40 | under 1 min | about 18 min | The same install cache; it configures but does not build |
-| `bootstrap` (`bootstrap.yml`) | 50 | 14 to 44 min | see below | The warm compiler cache (or the product's published one), the cached macOS runtime and Ubuntu packages, and a plan that runs it only when a bootstrap input changed |
+| `bootstrap` (`bootstrap.yml`) | 50 | 14 to 44 min | see below | The product's published compiler cache (or, until its lock pins a project file that names one, the warm one), the runtime `macos-runtime` built, the cached Ubuntu packages, and a plan that runs it only when a bootstrap input changed |
 
 Warm and cold are the job times of this repository's runs from 2026-11-09
 to 2026-11-30 (the bootstrap: its 40 most recent jobs). Cold is the first
@@ -261,23 +275,39 @@ run after the GUI.Forms lock or the compiler changes, when the install
 cache misses and GUI.Forms builds from source; it fits the 50 minutes, but
 not the 30, so a lock bump is one slow run and the next is warm again.
 
-**The cold case of the bootstrap proof.** Two dispatch options build what
-the caches otherwise bring: `build_macos_runtime` (the macOS LLVM runtime
-from source) and `cold_build` (a product that publishes no compiler cache,
-without its warm one: about 40 minutes of toolkit build alone, owner
-2026-11-03, before the bootstrap's own steps). Neither is measured to fit
-50 minutes, and neither gets a longer timeout. The proposed handling, not
-yet built, moves the cold work out of the proof:
+**The cold case of the bootstrap proof.** Two pieces of cold work used to
+sit inside a proof job, and both have moved out (owner, 2026-11-30: every
+job, cold ones included, under the 30-minute budget):
 
-- the macOS runtime is built by its own job, which saves the runtime cache
-  the proof restores, so the proof job never builds it;
-- a product's cold toolkit build is what its published compiler cache
-  exists for: a new product restores the published cache, as every product
-  that publishes one already does, and a product without one (file_manager)
-  publishes one rather than proving a cold build inside the proof.
+- **The macOS runtime is built by its own job.** `bootstrap.yml`'s plan
+  names, for each macOS job, the harness whose runtime scripts the
+  bootstrap will run (the product's `harness.lock` commit, or this harness
+  without a lock), and writes one `macos-runtime` job per distinct harness
+  (`bootstrap_proof.py` `runtimes`). That job builds the runtime with
+  those scripts only when the cache keyed by their content
+  (`bootstrap-macos-runtime-v2-<digest>`) has none, and saves it; the proof
+  job restores it under the same key with `fail-on-cache-miss`, and never
+  builds it. `build_macos_runtime` now rebuilds it in `macos-runtime`,
+  under a key of that run's own. `harness-native.yml` does the same for a
+  product's native build: its `macos-runtime` job builds and saves the
+  runtime on a cache miss, and `build` only restores it. The build itself
+  took 1 to 2 minutes in this repository's runs, so the job takes about 3
+  to 5 minutes cold (with Homebrew's toolchain) and well under one warm.
+- **file_manager publishes its compiler cache.** Its `native-builds.yml`
+  archives the build's working set, `file-manager-cache-<platform>.tar.gz`,
+  into the `build-<sha>` pre-release on every passing push to main, as
+  GUI.Forms does, and `projects/file_manager.toml` names
+  `cache_asset_prefix = "file-manager-cache-"`. A bootstrap restores it
+  (`restore_local.py cache`) once file_manager's lock pins a harness whose
+  project file names it; until then the plan sees that the pinned project
+  file names none (`warm_cache`) and the job keeps its warm Actions cache,
+  as before. The 44-minute file_manager macOS job was a build that
+  restored only GUI.Forms' published objects.
 
-Until that is built, a dispatch with either option that passes 50 minutes
-stops, and is a problem to fix by those means.
+`cold_build` stays a dispatch option for a product whose pinned project file
+names no published cache (SwiftEdit and PlaySuite, which restore
+GUI.Forms' objects); for them it is still the unmeasured cold case, and a
+dispatch with it that passes 50 minutes stops.
 
 When a checkpoint fails CI, turn its auto-merge off and cancel its
 remaining runs so they stop spending the budget, fix the cause locally,

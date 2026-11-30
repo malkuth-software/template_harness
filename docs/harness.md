@@ -157,6 +157,12 @@ would, then runs the full bootstrap, whose smoke build must pass, and the
 same again, which must change nothing. `harness/bootstrap_proof.py` plans
 the matrix and checks each run's output.
 
+No proof job builds what a cache brings: the macOS runtime is built by the
+workflow's `macos-runtime` job (one per harness a product pins) and only
+restored by the proof, and a product's toolkit objects come from its
+published compiler cache, or, until its pinned project file names one, from
+a warm Actions cache ([The CI budget](ci.md#the-ci-budget)).
+
 It is not repeated needlessly. A pull request or push runs it only when a
 bootstrap input changed (the entries, the bootstrap, pin and restore
 scripts, the toolchain and runtime definitions, the project files, the
