@@ -138,6 +138,9 @@ environment:
   checks a tree skip work an older run passed on the same tree. A receipt
   is trusted only from an older successful run of the product's own
   workflow, never a fork's.
+- `harness/ci_main_coverage.py` (`write`, `lookup`) lets a push to main skip
+  what the merged pull request's run already did on the same tree
+  ([Skipping the push to main](ci.md#skipping-the-push-to-main)).
 
 **Install caches.** `harness-native.yml` can cache installs a build makes
 under `HARNESS_CACHE` (`.harness-cache/` at the workspace root), such as a

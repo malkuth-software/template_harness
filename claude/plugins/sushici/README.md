@@ -2,8 +2,9 @@
 
 Hand a pull request's CI to a tiny model and get one answer back, the way SushiBuild does for a
 build. The caller prepares a batch directory and calls the `sushi-ci` supervisor (Haiku) once with
-the Agent tool, **in the foreground**, exactly as it calls `sushi-build`: a foreground subagent
-sends no interim notices and returns one block. The supervisor reads each job's typical duration
+the Agent tool, **in the background** (`run_in_background: true`), as it calls `sushi-build`: the
+caller is woken once, by the completion notification that carries the result block, never by the
+supervisor's rounds. The supervisor reads each job's typical duration
 from recent runs, holds every job to a timeout it derives from that, and checks job by job at
 intervals it picks itself. When a job fails it waits until every job of that head has finished,
 then fetches and classifies **every** failed job's log in one round. Known small classes are fixed
@@ -15,7 +16,7 @@ one `SUSHICI RESULT` block. The caller hears nothing in between.
 
 ```
 caller ──prepare──▶ <batch>/pr<N>/<repo> (worktree at the PR head) + PR lock
-       ──Agent tool, foreground──▶ sushi-ci (haiku), cwd = the caller's, every call --project <batch>
+       ──Agent tool, background──▶ sushi-ci (haiku), cwd = the caller's, every call --project <batch>
              │ durations → status → wait --max <its choice> --until-change → ...
              │ FAILING: wait on until every job of the head has finished
              │ FAILED: triage (fetch and classify every failed job, one plan for the round)
@@ -30,7 +31,9 @@ caller ──prepare──▶ <batch>/pr<N>/<repo> (worktree at the PR head) + P
 There are no CI watchers, polling hooks or background monitors. The only waiting is
 `sushici.py wait`, inside the supervisor's own Bash call (a Bash call lasts at most 10 minutes
 and Claude Code refuses a foreground `sleep`, so the wait lives in the script). `wait` prints one
-line per call; the supervisor's single foreground turn may run for hours.
+line per call; the supervisor's single turn may run for hours. The supervisor never calls gh or
+git itself: every GitHub read (PR, checks, runs, jobs, logs) is a `sushici.py` subcommand
+(`status`, `wait`, `triage`, `log`), so the caller allows one Bash rule and nothing else.
 
 ## Use
 
@@ -45,21 +48,18 @@ python3 $SC --project ~/Developer/work/sushici/b500 prepare \
 
 It prints a `start` block:
 
-- **`agent`** (the way to start it): call the Agent tool once with `subagent_type:
-  "sushici:sushi-ci"`, the printed `prompt`, no `model`, and never `run_in_background`. The
-  prompt names the batch and tells the supervisor to pass `--project <batch>` on every call.
-  The caller's session must have both plugins enabled (sushibuild for `sushi-fixer` and its hook,
-  sushici for the agent and its hook), from template_harness's `claude/` marketplace.
-- **`caller_allow`**: the Bash rules the caller's own settings need so the supervisor runs without
-  prompts (`python3 <sushici.py> *` and the gh reads). A subagent uses its parent's permissions.
-- **`cli`** (alternative, for a watch nobody waits on): `cd <batch> && claude --plugin-dir
-  <template_harness>/claude/plugins/sushibuild --plugin-dir <template_harness>/claude/plugins/sushici
-  --agent sushici:sushi-ci --model haiku "<prompt>"`, in its own terminal. The block stays in that
-  terminal and in `last-result.txt`.
-
-The desktop app's linked side session is no longer documented: a linked session's rounds still
-reach its parent, which is what the foreground call avoids, and it needed the app's marketplace
-switched to template_harness.
+- **`agent`** (the only way to start it): call the Agent tool once with `subagent_type:
+  "sushici:sushi-ci"`, the printed `prompt`, no `model`, and `run_in_background: true`. Never in
+  the foreground (it would hold the caller's turn) and never as a side session (its rounds would
+  reach the caller). The prompt names the batch and tells the supervisor to pass `--project
+  <batch>` on every call. The caller's session must have both plugins enabled (sushibuild for
+  `sushi-fixer` and its hook, sushici for the agent and its hook), from template_harness's
+  `claude/` marketplace.
+- **`caller_allow`**: the one rule the caller's settings need, `Bash(python3
+  *sushici/scripts/sushici.py *)`. A background subagent uses its parent's permissions and can
+  answer no prompt, so every command it runs is spelled `python3 <plugin>/scripts/sushici.py ...`
+  (unquoted) to match it, and the hook denies anything else cleanly instead of leaving it waiting.
+  No gh rule: `Bash(gh api repos/*)` would also allow API writes such as a merge PUT.
 
 SushiCI always calls template_harness's `sushibuild.py` (the plugin beside it, with `--project
 <batch>`), never an installed copy. `sushibuild_script` or `$SUSHIBUILD_SCRIPT` may name another
@@ -67,7 +67,7 @@ checkout of the same source.
 
 ## Isolation and permissions
 
-The batch keeps everything of a run apart from the caller, in either start mode:
+The batch keeps everything of a run apart from the caller:
 
 - **State and the fixer's lock** live in the batch. Every supervisor call passes `--project
   <batch>`; `fixlock` takes SushiBuild's lock through `sushibuild.py --project <batch> lock`, so the
@@ -80,37 +80,29 @@ The batch keeps everything of a run apart from the caller, in either start mode:
 - **The denials.** The owner's ruling: the supervisor may run only the variations needed to read
   or fix bugs, never merge; merging, forced or not, is for an integrator or coordinator alone.
 
-Which layer enforces what:
+Which layer enforces what, for the background supervisor:
 
-| Denied for the supervisor | Foreground Agent-tool start | `claude --agent` in the batch |
-|---|---|---|
-| `gh pr merge` in any form, `--auto`, `gh api` on merge or graphql paths | plugin hook | batch settings + plugin hook |
-| `gh run rerun`, `gh run cancel`, `gh workflow run` | plugin hook | batch settings + plugin hook |
-| `gh api` other than GET (`-X`/`--method` not GET, `-f`, `-F`, `--field`, `--raw-field`, `--input`) | plugin hook | batch settings + plugin hook |
-| any `git push` from Bash (forced, `:`/`+` refspec, `--delete`, `--mirror`, `--prune`, `--all`, or plain) | plugin hook | batch settings (the forcing and deleting forms) + plugin hook (all) |
-| `git branch -d`, `-D`, `--delete`; `git tag -d`; `git update-ref -d`; `git reset --hard` | plugin hook (every git verb but reads) | batch settings + plugin hook |
-| edits outside its state, `cd`, `sleep`, `gh run watch`, builds, other agents, a background fixer | plugin hook | plugin hook |
-| the push SushiCI itself makes | `sushici.py push`: plain `HEAD:refs/heads/<target>`, targets validated as branch names, no force; the hook never sees it (not a Bash tool call) | same |
+| For the supervisor | Enforced by |
+|---|---|
+| Bash only `python3 <plugin>/scripts/sushici.py --project <its batch> ...` (plus `sushibuild.py status` or `result`, and read-only text tools) | plugin hook (allow list); the caller's one rule lets these run without a prompt |
+| any direct `gh` (so no merge in any form, `--auto`, rerun, cancel, writing `gh api`) | plugin hook (gh is not on the list); the script has no merge, rerun or cancel subcommand |
+| any direct `git` (so no push, forced or plain, no branch, tag or ref deletion, no hard reset) | plugin hook (git is not on the list) |
+| edits outside its state, `cd`, `sleep`, builds, other agents, a background fixer | plugin hook |
+| the push SushiCI itself makes | `sushici.py push`: plain `HEAD:refs/heads/<target>`, targets validated as branch names, no force; the hook never sees it (not a Bash tool call) |
+| the fixer's edit | SushiBuild's hook (only the locked file); the caller's mode must accept edits in the batch, see Limits |
 
 - **Plugin hook** (`hooks/hooks.json`, `sushici.py hook`): keys on the agent type `sushi-ci`
-  (or, for a plain session, the `begin` record), so it applies wherever the supervisor runs. It
-  allows a short list (sushici.py on its own batch, gh reads, read-only git and text tools) and
-  denies everything else; the denials above are a subset. On `begin` it records the batch for
-  that agent (`~/.sushi/state/sushici/supervisors/`) and from then on refuses `sushici.py` calls
-  on any other batch.
-- **Batch settings** (`<batch>/.claude/settings.json`, written by `prepare`): Claude Code
-  permission rules. They load only for a session whose project directory is the batch, so only in
-  the `cli` start. Allowed: `python3` on `sushici.py` and template_harness's `sushibuild.py`;
-  `gh pr view|checks|diff`, `gh run view|list`, `gh api repos/...` reads; `git status|diff|log|show`,
-  and in the PR tree `fetch`, `add`, `commit`, `checkout` and `push origin HEAD:refs/heads/<each
-  push target>` (plain); `git -C <clone> worktree add ... <batch>/...`; `ssh m4mini ...`;
-  `rsync ... m4mini:/Volumes/Storage/sushici/...`. Denied (deny wins over allow): the forms in the
-  table. These match the command text Claude writes, so a form written differently is not matched;
-  project `allow` rules apply only after the folder is trusted, `deny` rules at once.
-- **Caller's settings**: in a foreground start the supervisor's Bash calls are judged by the
-  caller's permission rules and mode. Its denials still apply; its allows should cover only the
-  `caller_allow` list. The hook denies the rest whatever the caller allows.
-- **Playbook** (`agents/sushi-ci.md`): the rules in words, the third layer.
+  (or, for a plain session in the batch, the `begin` record). It allows the short list above and
+  denies everything else with a reason, so a background run never stalls on a prompt. On `begin`
+  it records the batch for that agent (`~/.sushi/state/sushici/supervisors/`) and from then on
+  refuses `sushici.py` calls on any other batch.
+- **Caller's settings**: the supervisor's Bash calls are judged by the caller's rules and mode;
+  `Bash(python3 *sushici/scripts/sushici.py *)` is all it needs. The caller's denials still apply.
+- **Batch settings** (`<batch>/.claude/settings.json`, written by `prepare`): a backstop for a
+  session someone opens in the batch directory by hand. They do not load for the background
+  supervisor. They deny merging, reruns, cancels, writing `gh api` calls, forced or deleting
+  pushes, hard resets and ref deletion.
+- **Playbook** (`agents/sushi-ci.md`): the rules in words.
 
 Read the result with the printed `result` command if the final message is not a well-formed block.
 
@@ -132,7 +124,7 @@ The PR tree mirrors CI's checkout layout (`<repo>` with its siblings beside it),
 use `../template_harness` work. SushiCI's state is separate from SushiBuild's, and it never
 touches the caller's own trees or `.sushi/`.
 
-**Why every call names the batch.** A foreground supervisor runs in the caller's directory, so
+**Why every call names the batch.** The supervisor runs in the caller's directory, so
 nothing may be found from the session's directory: the script takes `--project <batch>`, the hook
 takes the batch from the supervisor's `begin`, and SushiBuild's hook takes the fixer's lock from
 the directory above the file. The supervisor never `cd`s (its hook denies `cd`).
@@ -246,7 +238,7 @@ sushici.py status [--pr P] [--json]
 sushici.py wait [--pr P] [--max S] [--until-change] [--every S]
 sushici.py triage --pr P            # every failed job at the settled head -> one plan: fix | escalate | wait
 sushici.py classify LOG [--tree DIR]
-sushici.py log --pr P --job ID
+sushici.py log --pr P --job ID [--grep RE | --range A:B | --tail N]   # up to 200 lines
 sushici.py regen --pr P
 sushici.py fixlock --pr P --file F  # sushibuild.py lock in the batch root + the fixer prompt
 sushici.py fixunlock --pr P --file F --status applied|not-one-file|unclear
@@ -264,17 +256,15 @@ counts, and each job is ok, running, queued, failed, or overdue. Elapsed times u
 ## What it does on your machine (disclosure)
 
 - **One `PreToolUse` hook** on `Edit|Write|MultiEdit|NotebookEdit|Bash|Agent|Task`, in every
-  session where the plugin is enabled. It acts only on the supervisor: the `sushi-ci` agent
-  (started by the Agent tool or by `claude --agent`), or a plain session that ran `sushici.py
-  begin` in a batch directory (recorded in `supervisor.json`). For it, the hook **denies** edits
-  outside its batch's state directory; Bash other than `sushici.py --project <its batch>`, gh reads
-  and read-only git and text tools (so no `cd`, `sleep`, builds, `rm`, redirects into files,
-  `gh pr merge|close|edit|comment`, `--auto`, `gh run rerun|cancel|watch`, `gh workflow run`, gh api
-  other than GET or on merge/graphql paths, `git push|commit|reset|checkout|fetch`, `git branch`
-  other than listing); and Agent calls other than a foreground `sushi-fixer` while a lock is held
-  in its batch. It writes one small record per supervisor agent under
-  `~/.sushi/state/sushici/supervisors/`. SushiBuild's hook governs the fixer. Everyone else passes
-  untouched. The Bash check is best-effort pattern matching, not a sandbox.
+  session where the plugin is enabled. It acts only on the supervisor: the `sushi-ci` agent, or a
+  plain session that ran `sushici.py begin` in a batch directory (recorded in `supervisor.json`).
+  For it, the hook **denies** edits outside its batch's state directory; Bash other than
+  `sushici.py --project <its batch>`, `sushibuild.py status|result` and read-only text tools (so no
+  gh, git, `cd`, `sleep`, builds, `rm`, redirects into files); and Agent calls other than a
+  foreground `sushi-fixer` while a lock is held in its batch. It writes one small record per
+  supervisor agent under `~/.sushi/state/sushici/supervisors/`. SushiBuild's hook governs the
+  fixer. Everyone else passes untouched. The Bash check is best-effort pattern matching, not a
+  sandbox.
 - **Runs** `gh api` (reads, plus job logs), `git` in the PR trees (fetch, worktree add, add,
   commit, push without force), the regenerate commands that pass `regen_allow`, and your
   `gate_command`. It never reruns, cancels, merges or force-pushes.
@@ -285,16 +275,22 @@ counts, and each job is ok, running, queued, failed, or overdue. Elapsed times u
 ## Limits
 
 - `new_app` does not enable SushiCI in generated apps; the integrator loads it for its own
-  supervisor sessions.
-- That hooks receive `agent_type` for the supervisor (a subagent, or a `claude --agent` session)
-  is assumed; SushiBuild relies on the same for its fixer. The `begin` record covers a plain
+  supervisor runs.
+- That hooks receive `agent_type` for the background supervisor subagent is assumed; SushiBuild relies on the same for its fixer. The `begin` record covers a plain
   session in the batch. Without the sushici plugin enabled in the caller's session there is no
   `sushi-ci` agent to call at all.
 - The fixer's edits in the batch need template_harness's SushiBuild (the lock-above-the-file
   rule). An older installed SushiBuild denies them; the fixer then reports `unclear` and the PR
   escalates, so the failure is safe but nothing is fixed.
-- A foreground supervisor's Bash calls go through the caller's permission mode: without the
-  `caller_allow` rules the caller is prompted for each.
+- A background supervisor can answer no prompt. Without the caller's
+  `Bash(python3 *sushici/scripts/sushici.py *)` rule its calls cannot run. The rule matches a
+  path that contains `sushici/scripts/sushici.py`: a source checkout (`claude/plugins/sushici/...`)
+  does; an installed copy under a versioned cache directory (`.../sushici/<version>/scripts/...`)
+  does not, so load the plugins from template_harness's directory marketplace or widen the rule.
+- The one step outside the script is the fixer's Read and Edit of the locked file. Keep the batch
+  inside the caller's project directory and run the caller in a mode that accepts edits there;
+  otherwise the edit cannot be approved in the background, the fixer reports `unclear`, and the PR
+  escalates without a fix.
 - The gate on the M4 copies the tree without `.git`; a gate command that needs git history
   fails and escalates.
 - A fix pushes a new head; the old head's still-running jobs are not cancelled.

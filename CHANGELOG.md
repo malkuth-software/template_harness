@@ -7,6 +7,22 @@ and new form. Provisional rows there may change without an entry.
 ## Unreleased
 
 ### Added
+- A push to main skips what the merged pull request's run already did on
+  the same tree (owner, 2026-11-30: "it runs once on the actual merge and
+  once on the pr. so it is actually excess work"). `harness/ci_main_coverage.py`
+  (standalone; the same file is in stx and STXlib): `write` records a pull
+  request or merge group run's tree; `lookup`, on a push to main only, takes
+  it only from an older run of the same workflow in this repository whose
+  whole run completed with success (never a cancelled, failed or unfinished
+  run, a fork's, a push's, a schedule's or a dispatch's), whose named jobs
+  succeeded, which checked out this tree and still holds the named
+  artifacts. `example.yml` uses it: a covered push skips python-tests,
+  house-style and state-machines. `harness-native.yml` gains two optional
+  inputs, `hand_cache_to_main` (a passing pull request or merge group
+  uploads its evicted compiler cache and keys as `harness-objects-<platform>`)
+  and `main_cache_run` (a covered push saves that cache into main's scope
+  under build's key instead of building, unless main's scope lacks the
+  installs that run used); without them nothing changes.
 - A documentation site for adopting and using the harness, for Read the
   Docs: MkDocs (`mkdocs.yml`, the built-in `readthedocs` theme, `mkdocs==1.6.1`
   pinned in `docs/requirements.txt`) over plain Markdown in `docs/`, built
@@ -19,19 +35,21 @@ and new form. Provisional rows there may change without an entry.
   `mkdocs.yml` or `.readthedocs.yaml` change.
 - SushiCI (`claude/plugins/sushici`), a SushiBuild-style supervisor for
   GitHub CI (owner, 2026-11-30: "it can only be cheaper if it works like
-  sushibuild"). The caller prepares a batch directory and calls the Haiku
-  `sushi-ci` agent once with the Agent tool in the foreground, as it calls
-  sushi-build; every script call names the batch (`--project`), and the
-  plugin's hook enforces the denials (merge in any form, auto-merge, rerun,
-  cancel, non-GET `gh api`, pushes and branch deletion from Bash) because the
-  batch's settings do not load for a subagent. It sets per-job timeouts from
-  recent job durations, checks job by job on intervals it picks, waits for
-  every job of a failing head, classifies every failed job in one round,
-  fixes stale generated files and cert-err33-c stderr prints (through
-  SushiBuild's sushi-fixer), gates, commits, pushes, and returns one SUSHICI
-  RESULT block that lists every failed job of an escalated head. SushiBuild's
-  hook accepts a fixer lock held in a directory above the file, so the lock
-  stays in the batch. Not enabled by `new_app`.
+  sushibuild"). The caller prepares a batch directory and starts the Haiku
+  `sushi-ci` agent once with the Agent tool in the background (owner: in the
+  foreground it "constantly wakes the integrator"); its one wake is the
+  completion notification carrying the SUSHICI RESULT block. Every GitHub
+  read goes through `sushici.py` (status, wait, triage, log), so the caller
+  allows one rule, `Bash(python3 *sushici/scripts/sushici.py *)`; the
+  plugin's hook denies the supervisor any direct gh, git or other command,
+  cleanly, since a background run can answer no prompt. It sets per-job
+  timeouts from recent job durations, checks job by job on intervals it
+  picks, waits for every job of a failing head, classifies every failed job
+  in one round, fixes stale generated files and cert-err33-c stderr prints
+  (through SushiBuild's sushi-fixer), gates, commits, pushes, and returns one
+  block that lists every failed job of an escalated head. SushiBuild's hook
+  accepts a fixer lock held in a directory above the file, so the lock stays
+  in the batch. Not enabled by `new_app`.
 - lld of the pinned release on macOS and Linux (owner, 2026-11-29: lld on
   every platform). GUI.Forms' `[linux_packages.toolkit]` installs `lld-22`
   from the same apt.llvm.org repository as `clang-22`; `harness-native.yml`
@@ -87,6 +105,10 @@ and new form. Provisional rows there may change without an entry.
   the new `harness/test_ci_budget.py` fails on any timeout over 50 in the
   workflows or the app template. A product made from the template keeps
   its own `ci.yml` until it takes the change.
+- `bootstrap.yml`'s push to main (`bootstrap_proof.py --skip-passed`) now
+  leaves a job out only for a receipt from a pull request or merge group run
+  whose whole run completed with success (`ci_main_coverage.covering_receipt`);
+  before, any trusted run whose job passed counted, a cancelled one included.
 - GUI.Forms' Linux toolkit packages add clang-tidy-22, for the CERT
   clang-tidy gate GUI.Forms' `tools/ci_build.py` runs after the plain Linux
   x64 build (`tools/check_cert_tidy.py`, STXC A6 and A7).

@@ -15,8 +15,8 @@
     {
       "name": "sushici",
       "source": "./plugins/sushici",
-      "description": "Hand a pull request's CI to a Haiku supervisor subagent, called in the foreground. It sets per-job timeouts from recent runs, checks job by job on its own interval, classifies every failed job, sends known one-file fixes to SushiBuild's fixer in one round, gates, commits and pushes, and returns one result block: green with job times, or escalated with every failed job and its key log lines.",
-      "version": "0.2.0",
+      "description": "Hand a pull request's CI to a Haiku supervisor subagent, started in the background. It sets per-job timeouts from recent runs, checks job by job on its own interval, classifies every failed job, sends known one-file fixes to SushiBuild's fixer in one round, gates, commits and pushes, and returns one result block: green with job times, or escalated with every failed job and its key log lines.",
+      "version": "0.3.0",
       "license": "MIT"
     },
     {

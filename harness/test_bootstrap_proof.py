@@ -484,15 +484,17 @@ if __name__ == '__main__':
 
 
 class ReceiptLookup:
-    """Stands in for ci_tree_receipt.lookup: one passing run (11) for gui_forms on Windows."""
+    """Stands in for ci_main_coverage.covering_receipt: one passing run (11) for gui_forms on Windows."""
 
     def __init__(self, test: unittest.TestCase) -> None:
         self.test: unittest.TestCase = test
         self.looked_up: list[tuple[str, str, str | None]] = []
 
-    def lookup(self, github: object, kind: str, job: str, tree: str, current_run: int, workflow: str | None = None,
-               name: str | None = None) -> dict[str, object] | None:
-        self.looked_up.append((kind, job, workflow))
+    def lookup(self, github: object, kind: str, tree: str, current_run: int, workflow: str, jobs: list[str],
+               needed: list[str], name: str | None = None) -> dict[str, object] | None:
+        self.test.assertEqual(len(jobs), 1)
+        self.test.assertEqual(needed, [])
+        self.looked_up.append((kind, jobs[0], workflow))
         self.test.assertEqual((tree, current_run), ('t' * 40, 20))
         self.test.assertEqual(name, 'bootstrap-receipt-' + kind[len('bootstrap-'):] + '-' + tree)
         if kind == 'bootstrap-gui_forms-windows-x64':
@@ -571,7 +573,7 @@ class RepetitionTests(unittest.TestCase):
         arguments: argparse.Namespace = plan_arguments(harness_testing.REPOSITORY / 'projects', output, summary,
                                                        ['gui_forms'], skip_passed=True)
         receipts: ReceiptLookup = ReceiptLookup(self)
-        with mock.patch.object(bootstrap_proof.ci_tree_receipt, 'lookup', side_effect=receipts.lookup):
+        with mock.patch.object(bootstrap_proof.ci_main_coverage, 'covering_receipt', side_effect=receipts.lookup):
             with mock.patch.object(bootstrap_proof.ci_tree_receipt, 'git_field', return_value='t' * 40):
                 with contextlib.redirect_stdout(io.StringIO()):
                     bootstrap_proof.plan(arguments, self.ready())
@@ -588,11 +590,11 @@ class RepetitionTests(unittest.TestCase):
         entry: dict[str, str] = {'project': 'file_manager', 'runner': 'macos-15', 'platform': 'macos-arm64'}
         remaining: list[dict[str, str]]
         passed: list[str]
-        with mock.patch.object(bootstrap_proof.ci_tree_receipt, 'lookup',
+        with mock.patch.object(bootstrap_proof.ci_main_coverage, 'covering_receipt',
                                side_effect=subprocess.CalledProcessError(1, ['gh'])):
             with contextlib.redirect_stdout(io.StringIO()):
                 remaining, passed = bootstrap_proof.passed_entries(
-                    [entry], bootstrap_proof.ci_tree_receipt.GitHub('o/r'), 't' * 40, 20)
+                    [entry], bootstrap_proof.ci_main_coverage.GitHub('o/r'), 't' * 40, 20)
         self.assertEqual((remaining, passed), ([entry], []))
 
     def test_a_project_without_published_caches_keeps_a_warm_one(self) -> None:

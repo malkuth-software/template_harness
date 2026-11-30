@@ -57,10 +57,13 @@ name: Bootstrap proof
 #   project files, this workflow and its scripts). Otherwise the plan has no
 #   jobs and its summary says why. A dispatch always runs.
 # - The push to main leaves out each project and platform whose job already
-#   passed on the same tree in an older run (the pull request's): a passing
-#   job uploads bootstrap-receipt-<project>-<platform>-<tree>, and the plan
-#   names the run it carried. Only a tree that differs (main moved on while
-#   the pull request waited) runs again.
+#   passed on the same tree in an older pull request or merge group run that
+#   completed with success as a whole (harness/ci_main_coverage.py; never a
+#   cancelled, failed or unfinished run, owner 2026-11-30): a passing job
+#   uploads bootstrap-receipt-<project>-<platform>-<tree>, and the plan names
+#   the run it carried. Only a tree that differs (main moved on while the
+#   pull request waited), or one no such run covered, runs again; so the
+#   main-only steps (the Ubuntu package cache save) run whenever main builds.
 # - A project that publishes no compiler cache (file_manager) keeps a warm
 #   one in an Actions cache, keyed by the product's pinned dependencies (its
 #   submodule commits, GUI.Forms for file_manager), the compiler and the OS,

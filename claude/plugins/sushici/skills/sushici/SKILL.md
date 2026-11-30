@@ -23,23 +23,35 @@ Pick a fresh batch directory, then for each PR:
   Without a `gate_command`, every fix escalates.
 
 ## 2. Call it
-Use the Agent tool once, in the foreground, with the `start` block's `agent` fields:
+Use the Agent tool once, **in the background**, with the `start` block's `agent` fields:
 
 - `subagent_type`: `sushici:sushi-ci`
 - `description`: `SushiCI: <batch name>`
 - `prompt`: the printed `prompt` (it names the batch and says to pass `--project <batch>` on every
   call), plus anything the supervisor must know.
+- `run_in_background`: `true`. Never in the foreground (it would hold your turn) and never as a
+  side session (its rounds would reach you).
 - `model`: leave it out (the agent runs on Haiku).
-- Never `run_in_background`: a background start would wake you with its rounds' notices.
 
-Then wait for it. It reports once, when it finishes; its waiting lives in `sushici.py wait`
-(under 10 minutes per Bash call), so its single turn may run for hours. Do not push to the PR's
-branch while it runs: it escalates `HEAD-MOVED` if you do.
+Then carry on with other work, or end your turn. You are woken once, by the completion
+notification, which carries the SUSHICI RESULT block. Its waiting lives in `sushici.py wait`
+(under 10 minutes per Bash call), so it may run for hours. Do not push to the PR's branch while
+it runs: it escalates `HEAD-MOVED` if you do.
 
-**Permissions.** A subagent runs in your directory with your permissions, so the batch's
-`.claude/settings.json` does not load for it. The plugin's hook keeps it to its rules wherever it
-runs. To spare prompts, your own settings should allow the `caller_allow` rules `prepare` prints
-(`python3 <sushici.py> *` and the gh reads); never add merge, rerun, cancel or push rules for it.
+**Permissions.** A background subagent runs in your directory with your permissions and can
+answer no prompt, and the batch's `.claude/settings.json` does not load for it. Everything it runs
+is `python3 <plugin>/scripts/sushici.py ...` (GitHub reads included), so your settings need exactly
+one rule, the `caller_allow` line `prepare` prints:
+
+    Bash(python3 *sushici/scripts/sushici.py *)
+
+Never add rules for gh for it (an api rule would also allow API writes such as a merge PUT), nor
+merge, rerun, cancel or push rules. The plugin's hook denies everything else it tries, cleanly.
+
+The one thing outside the script is the fixer's edit of the locked file (Read and Edit by the
+`sushi-fixer` agent). Keep the batch directory inside your project directory and run in a mode
+that accepts edits there; otherwise the edit cannot be approved in the background, the fixer
+reports `unclear`, and the PR escalates without a fix.
 
 ## 3. What comes back
 One block, `=== SUSHICI RESULT ===` to `=== END SUSHICI ===`. If the reply has no well-formed
@@ -59,10 +71,3 @@ fields.
 The supervisor's work is visible while it runs, without reaching you: in the CLI `/tasks`, select
 the SushiCI task, Enter for its transcript (the fixer's runs nest under it); in the desktop app,
 the subagent view; on disk, `<batch>/.sushi/logs/sushici.log` and `<batch>/.sushi/state/sushici/`.
-
-## Alternative: a separate terminal session
-For a watch nobody waits on, run the `start` block's `cli` line in its own terminal instead. It
-starts `claude --agent sushici:sushi-ci` on Haiku in the batch directory with sushibuild and
-sushici from template_harness for that session only; there the batch's `.claude/settings.json`
-loads too (trust the folder so its allow rules apply). Its block stays in that terminal and in
-`last-result.txt`; read it with the `result` command.
