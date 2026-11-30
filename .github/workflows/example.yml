@@ -10,6 +10,12 @@ name: Example app
 # kept in an Actions cache keyed by the lock (which pins the archive digest)
 # and the compiler identity, with ccache under it. CI lets that build fetch
 # the network inputs the SDK manifest lists.
+#
+# Timeouts (the CI budget, docs/ci.md): a run takes 30 minutes, a job over
+# 50 is a problem. With the install cache warm a native job takes 1 to 3
+# minutes; a cold one (a new lock or compiler) builds GUI.Forms from source
+# in 17 to 35 minutes (runs of 2026-11-09 to 2026-11-30), so native has 50
+# and the state-machine gate, which only configures, 40.
 on:
   push:
     branches: [main]
@@ -21,8 +27,62 @@ concurrency:
   group: example-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
+  # The push to main repeats nothing the merged pull request's run did (owner,
+  # 2026-11-30: "it runs once on the actual merge and once on the pr. so it is
+  # actually excess work"). A pull request records the tree it checked out
+  # (harness/ci_main_coverage.py write); a push to main whose tree an older
+  # pull request or merge group run of this workflow built, when that whole
+  # run completed with success (never a cancelled, failed or unfinished one)
+  # and still holds each platform's compiler cache, skips the checks below,
+  # and native saves those caches into main's scope instead of building
+  # (harness-native.yml main-cache). Any other event, and any failed lookup,
+  # runs in full; the pull request's run stays the gate before a merge.
+  coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      covered: ${{ steps.lookup.outputs.covered }}
+      producer-run: ${{ steps.lookup.outputs.producer-run }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record the tree this run checks
+        id: record
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        continue-on-error: true
+        run: python3 -B harness/ci_main_coverage.py write --kind example --out .ci/tree-receipt
+      - uses: actions/upload-artifact@v4
+        if: steps.record.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: ${{ steps.record.outputs.artifact }}
+          path: .ci/tree-receipt/receipt.json
+          include-hidden-files: true
+          retention-days: 30
+      - name: Find the merged pull request's run of this tree
+        id: lookup
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 -B harness/ci_main_coverage.py lookup --kind example --workflow .github/workflows/example.yml
+          --job "python-tests"
+          --job "house-style / house-style"
+          --job "state-machines / state-machine-gate"
+          --job "native (windows-2022, windows-x64, msys2 {0}) / build"
+          --job "native (macos-15, macos-arm64, bash) / build"
+          --job "native (ubuntu-24.04, linux-x64, bash) / build"
+          --job "native (ubuntu-24.04-arm, linux-arm64, bash) / build"
+          --needs-artifact harness-objects-windows-x64
+          --needs-artifact harness-objects-macos-arm64
+          --needs-artifact harness-objects-linux-x64
+          --needs-artifact harness-objects-linux-arm64
   # The harness's tools and the example's SDK fetch, without the network.
   python-tests:
+    needs: coverage
+    if: ${{ !cancelled() && needs.coverage.outputs.covered != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -35,6 +95,8 @@ jobs:
           python3 -B -m unittest discover -s harness -p "test_*.py"
           python3 -B -m unittest discover -s example_app -p "test_*.py"
   house-style:
+    needs: coverage
+    if: ${{ !cancelled() && needs.coverage.outputs.covered != 'true' }}
     uses: ./.github/workflows/harness-house-style.yml
     with:
       product_path: template_harness
@@ -42,6 +104,8 @@ jobs:
       paths: example_app/src example_app/tests
       lifetime_paths: example_app/src example_app/tests
   state-machines:
+    needs: coverage
+    if: ${{ !cancelled() && needs.coverage.outputs.covered != 'true' }}
     uses: ./.github/workflows/harness-state-machines.yml
     with:
       product_path: template_harness
@@ -50,12 +114,20 @@ jobs:
       linux_profile: consumer
       configure_command: python3 template_harness/example_app/ci_build.py --configure-only --allow-network-inputs
       build_dir: .build/native-linux-x64/example-app
-      timeout_minutes: 90
+      timeout_minutes: 40
       install_cache_paths: |
         .harness-cache/gui-forms-[0-9]*
         !.harness-cache/*.work
       install_cache_key_files: template_harness/example_app/gui_forms.lock
+  # A covered push to main runs native's main-cache (main's compiler cache
+  # from the pull request's run) instead of its build; main still builds when
+  # main's scope lacks that run's installs.
   native:
+    needs: coverage
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      actions: read
     strategy:
       fail-fast: false
       matrix:
@@ -82,8 +154,10 @@ jobs:
       project: template_harness/projects/example_app.toml
       linux_profile: consumer
       build_command: python template_harness/example_app/ci_build.py --jobs 4 --allow-network-inputs
-      timeout_minutes: 90
+      timeout_minutes: 50
       install_cache_paths: |
         .harness-cache/gui-forms-[0-9]*
         !.harness-cache/*.work
       install_cache_key_files: template_harness/example_app/gui_forms.lock
+      hand_cache_to_main: true
+      main_cache_run: ${{ needs.coverage.outputs.producer-run }}
