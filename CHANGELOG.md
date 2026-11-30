@@ -7,6 +7,13 @@ and new form. Provisional rows there may change without an entry.
 ## Unreleased
 
 ### Added
+- `harness/win_syntax_check.py`: compiles the Windows (`x86_64-pc-windows-msvc`,
+  STXlib's own runtime) sources with Homebrew llvm@22's `clang++ -fsyntax-only`
+  on a Mac, from flags CMake exports (`stxlib`: STXlib configured through
+  GUI.Forms' toolchain; `ci-commands`: the Windows CI's `compile_commands.json`
+  or a CI log, with the CI's paths mapped to local checkouts); changed and
+  `_WIN32` files by default. Downloads nothing but the CI artifact, links
+  nothing. Page: `docs/windows-syntax-check.md`.
 - A documentation site for adopting and using the harness, for Read the
   Docs: MkDocs (`mkdocs.yml`, the built-in `readthedocs` theme, `mkdocs==1.6.1`
   pinned in `docs/requirements.txt`) over plain Markdown in `docs/`, built

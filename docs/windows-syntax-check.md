@@ -1,0 +1,106 @@
+# The Windows syntax check
+
+Coders don't compile, and the integrator builds on the M4's POSIX path only,
+so code under `_WIN32` used to reach a compiler only when GitHub CI ran the
+Windows job of a checkpoint pull request (gui_forms_tests #12: `_lock_file`
+undeclared). `harness/win_syntax_check.py` closes most of that gap on the
+M4 before each push: it runs the Windows compile lines through Homebrew's
+llvm@22 `clang++ -fsyntax-only` for `x86_64-pc-windows-msvc` on STXlib's own
+runtime headers, the target of GUI.Forms' `GUI_FORMS_MSVC_RUNTIME=OWN` build.
+It downloads nothing but the CI's own `compile_commands.json` (`--fetch`,
+read-only, through `gh`), and it links and runs nothing.
+
+## What it needs
+
+- Homebrew `llvm@22` 22.1.8 and `lld@22` (`/opt/homebrew/opt/llvm@22`,
+  `/opt/homebrew/opt/lld@22`; `--llvm`, `--lld` to change them), CMake and
+  Ninja for the `stxlib` mode, and `gh` signed in for `--fetch`.
+- An STXlib checkout with `tools/windows_libcxx/__config_site`, the Windows
+  libc++ build's `__config_site`. The script lays it over Homebrew's
+  `include/c++/v1` in a folder of symbolic links (`<work>/libcxx-overlay`).
+  The other libc++ headers are the same 22.1.8 files.
+- For gui_forms and gui_forms_tests, a Mac GUI.Forms build for the generated
+  `.inc` headers and the stx package's headers (`--generated
+  <build>/generated`; the stx headers default to `<build>/stx-package/stx/include`).
+
+Checkouts default to `--source` itself or its siblings named `stxlib` and
+`gui_forms`; `--source` defaults to the current repository. Scratch files go
+to `<source>/.build/win-syntax` (`--work`).
+
+## Before each push
+
+Run the line for each repository the batch touches, from the M4. Exit status
+0 means every selected file compiled; 1 means at least one failed, and the
+summary prints each failing file with its first error (full output under
+`<work>/logs`); 2 means a setup problem, and nothing was compiled.
+
+```sh
+H=<template_harness checkout>
+# STXlib: configures it for the Windows target through GUI.Forms' toolchain
+# and runs the exported compile commands.
+python3 -B $H/harness/win_syntax_check.py stxlib --source <stxlib> --gui-forms <gui_forms>
+
+# GUI.Forms: the commands of its newest Windows CI build.
+python3 -B $H/harness/win_syntax_check.py ci-commands --fetch --source <gui_forms> \
+    --stxlib <stxlib> --generated <Mac gui_forms build>/generated
+
+# gui_forms_tests: the same, with --gui-forms at the commit gui_forms.lock pins.
+python3 -B $H/harness/win_syntax_check.py ci-commands --fetch --source <gui_forms_tests> \
+    --gui-forms <gui_forms> --stxlib <stxlib> --generated <Mac gui_forms build>/generated
+```
+
+Use the STXlib checkout at the commit the batch's stx pin takes; the CI
+compiles against that STXlib's C and Windows API headers.
+
+By default the files run are the sources changed against `--base` (default
+`origin/main`; committed, staged, unstaged and untracked), the sources that
+include a changed header by `#include` name, directly or through other headers,
+and every source whose text contains `_WIN32` or whose path names Windows.
+`--all` runs every entry. A changed source that the CI's commands don't name,
+such as a file added since that run, takes the flags of the named file nearest
+it in the tree. The summary marks it `[flags of …]`.
+
+### Where the commands come from
+
+| Mode | Flags from |
+|---|---|
+| `stxlib` | CMake, on the M4: a cross wrapper (`CMAKE_SYSTEM_NAME Windows`, AMD64, llvm@22 and lld@22 as cache entries, so every try_compile sees them) includes GUI.Forms' `cmake/llvm22-windows-msvc.cmake` with `GUI_FORMS_MSVC_RUNTIME=OWN`, `GUI_FORMS_LIBCXX_PREFIX=<overlay>`, `CMAKE_EXPORT_COMPILE_COMMANDS=ON`, `CMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY` and `FETCHCONTENT_FULLY_DISCONNECTED=ON`. `-D NAME=VALUE` adds cache entries |
+| `ci-commands --fetch` | the newest unexpired `gui-forms-compile-commands-windows-x64` (gui_forms) or `gui-forms-tests-compile-commands-windows-x64` (gui_forms_tests) artifact (`--branch B` to restrict it to one branch's runs). The Windows jobs export and upload them, kept 7 days |
+| `ci-commands --compile-commands FILE` | that file |
+| `ci-commands --log FILE` | the compile lines of a CI log. Ninja prints a failed edge's command, so this works for a run that failed before the export existed, for example `gh run view <run> --repo malkuth-software/gui_forms_tests --log-failed > win.log` |
+
+The CI's paths map to local folders: `.ci/own-runtime/stxlib` to `--stxlib`;
+`.ci/own-runtime/libcxx` to the overlay; the CLANG64 `lib/clang/22/include` to
+llvm@22's resource folder; `stx-package/stx/include` to `--stx-include`; the
+build tree's `generated` folder (gui_forms' build, or a test cache's `build/`)
+to `--generated`; a test cache's `source/` to `--gui-forms`; and
+`<drive>:/a/<repo>/<repo>/<repo>` to that repository's checkout. A CI path
+that matches no rule is kept as it was, and the summary lists it.
+`--map 'REGEX=LOCAL'` adds a rule that is tried first.
+
+In every mode the compiler becomes llvm@22's `clang++` (or `clang` for C) and
+ccache is dropped. The script removes `-o`, `-c`, `-MD`, `-MT`, `-MF`, a
+precompiled header and a C++20 module map, then adds `-fsyntax-only` and
+`-Wno-unused-command-line-argument`. Every other flag stays, the CI's
+`-Wall -Wextra -Werror` and its `-Werror=` set among them, so a warning that
+fails CI fails here too.
+
+## What it doesn't cover
+
+- **Linking:** undefined symbols, missing import-library exports, and
+  duplicate definitions.
+- **Running tests:** behaviour, timeouts, and anything the Windows host does
+  at run time.
+- **STXlib's own MSYS2 CLANG64 CI leg:** STXlib's repository CI builds the
+  `x86_64-w64-windows-gnu` target with MinGW headers. STXlib's C library
+  guard (`stxlib_crt_common.h`) rejects that triple, and the GUI.Forms OWN
+  build compiles STXlib's sources through stx anyway.
+- **Code generated on Windows:** the generated headers and the stx package's
+  headers come from the Mac build. A header that a Windows build generates
+  differently is not checked.
+- **Exact `_MSC_VER`:** the check uses clang's default for the target. The CI
+  passes no `-fms-compatibility-version` either, and our headers only test
+  that `_MSC_VER` is defined.
+- **Stale commands:** `ci-commands` uses a CI run's flags. A CMake change since
+  that run, such as a new target, define or include folder, isn't seen until
+  CI exports again. A new file borrows its neighbour's flags.

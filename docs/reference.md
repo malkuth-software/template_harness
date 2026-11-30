@@ -135,6 +135,17 @@ audits Mach-O images under the roots. `--compiler` is required with
 `install_linux_ci_packages.sh <profile> <archive directory>`: installs one
 of the project's Ubuntu package profiles.
 
+### `harness/win_syntax_check.py`
+
+`win_syntax_check.py {stxlib,ci-commands} [--source DIR] [--stxlib DIR]
+[--gui-forms DIR] [--base REF] [--all] [--jobs N] [--timeout S] [--work DIR]
+[--llvm DIR] [--lld DIR]`. With `stxlib`, `-D NAME=VALUE` is repeatable.
+With `ci-commands`, give one of `--compile-commands FILE`,
+`--fetch [--branch B]` or `--log FILE`, and optionally `--generated DIR`,
+`--stx-include DIR` (repeatable) and `--map REGEX=LOCAL` (repeatable).
+Compiles the Windows sources with `-fsyntax-only` on a Mac; exit 0 clean,
+1 a file failed, 2 setup error ([The Windows syntax check](windows-syntax-check.md)).
+
 ### `harness/lockstep.py`
 
 Global option `--root DIR` (default: `HARNESS_LOCKSTEP_ROOT`, else

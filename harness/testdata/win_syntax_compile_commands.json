@@ -1,0 +1,20 @@
+[
+  {
+    "directory": "D:/a/gui_forms/gui_forms/.build/native-windows-x64/gui-forms",
+    "command": "D:\\a\\_temp\\msys64\\clang64\\bin\\clang++.exe --target=x86_64-pc-windows-msvc -DGUI_FORMS_REFERENCE_ARITHMETIC=1 -DNOMINMAX -DUNICODE -DWIN32_LEAN_AND_MEAN -DWINVER=0x0A00 -D_UNICODE -D_WIN32_WINNT=0x0A00 -ID:/a/gui_forms/gui_forms/gui_forms/src/host/windows -ID:/a/gui_forms/gui_forms/gui_forms/include -ID:/a/gui_forms/gui_forms/gui_forms/src/render/skia/raster -ID:/a/gui_forms/gui_forms/gui_forms/src/render/text/shaping -isystem D:/a/gui_forms/gui_forms/.ci/stx-package/stx/include -isystem \"D:/a/gui_forms/gui_forms/.ci/own-runtime/libcxx/include/c++/v1\" -nostdinc -isystem \"D:/a/_temp/msys64/clang64/lib/clang/22/include\" -isystem \"D:/a/gui_forms/gui_forms/.ci/own-runtime/stxlib/src/hosted/windows/crt/include\" -isystem \"D:/a/gui_forms/gui_forms/.ci/own-runtime/stxlib/src/hosted/windows/api/include\" -D_LIBCPP_NO_AUTO_LINK -O3 -DNDEBUG -std=c++20 -fvisibility-inlines-hidden -ffunction-sections -fdata-sections -ffp-contract=off -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2 -fcf-protection=full -Xclang -cfguard -Wall -Wextra -Werror \"-Wno-error=#warnings\" -Werror=dangling-assignment-gsl -Werror=dangling-gsl -Werror=self-assign -Werror=self-assign-field -MD -MT CMakeFiles/gui_forms_windows_host_objects.dir/src/surface/windows/input/windows_direct_manipulation.cpp.obj -MF CMakeFiles\\gui_forms_windows_host_objects.dir\\src\\surface\\windows\\input\\windows_direct_manipulation.cpp.obj.d -o CMakeFiles/gui_forms_windows_host_objects.dir/src/surface/windows/input/windows_direct_manipulation.cpp.obj -c D:/a/gui_forms/gui_forms/gui_forms/src/surface/windows/input/windows_direct_manipulation.cpp",
+    "file": "D:/a/gui_forms/gui_forms/gui_forms/src/surface/windows/input/windows_direct_manipulation.cpp",
+    "output": "CMakeFiles/gui_forms_windows_host_objects.dir/src/surface/windows/input/windows_direct_manipulation.cpp.obj"
+  },
+  {
+    "directory": "D:/a/gui_forms/gui_forms/.build/native-windows-x64/gui-forms",
+    "command": "D:\\a\\_temp\\msys64\\clang64\\bin\\clang++.exe --target=x86_64-pc-windows-msvc -DGUI_FORMS_REFERENCE_ARITHMETIC=1 -DNOMINMAX -DUNICODE -DWIN32_LEAN_AND_MEAN -DWINVER=0x0A00 -D_UNICODE -D_WIN32_WINNT=0x0A00 -ID:/a/gui_forms/gui_forms/gui_forms/src/host/windows -ID:/a/gui_forms/gui_forms/gui_forms/include -ID:/a/gui_forms/gui_forms/.build/native-windows-x64/gui-forms/generated -ID:/a/gui_forms/gui_forms/gui_forms/src/render/skia/raster -ID:/a/gui_forms/gui_forms/gui_forms/src/render/text/shaping -isystem D:/a/gui_forms/gui_forms/.ci/stx-package/stx/include -isystem \"D:/a/gui_forms/gui_forms/.ci/own-runtime/libcxx/include/c++/v1\" -nostdinc -isystem \"D:/a/_temp/msys64/clang64/lib/clang/22/include\" -isystem \"D:/a/gui_forms/gui_forms/.ci/own-runtime/stxlib/src/hosted/windows/crt/include\" -isystem \"D:/a/gui_forms/gui_forms/.ci/own-runtime/stxlib/src/hosted/windows/api/include\" -D_LIBCPP_NO_AUTO_LINK -O3 -DNDEBUG -std=c++20 -fvisibility-inlines-hidden -ffunction-sections -fdata-sections -ffp-contract=off -fstack-protector-strong -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=2 -fcf-protection=full -Xclang -cfguard -Wall -Wextra -Werror \"-Wno-error=#warnings\" -Werror=dangling-assignment-gsl -Werror=dangling-gsl -Werror=self-assign -Werror=self-assign-field -MD -MT CMakeFiles/gui_forms_windows_host_objects.dir/src/controls/button.cpp.obj -MF CMakeFiles\\gui_forms_windows_host_objects.dir\\src\\surface\\windows\\input\\windows_direct_manipulation.cpp.obj.d -o CMakeFiles/gui_forms_windows_host_objects.dir/src/controls/button.cpp.obj -c D:/a/gui_forms/gui_forms/gui_forms/src/controls/button.cpp",
+    "file": "D:/a/gui_forms/gui_forms/gui_forms/src/controls/button.cpp",
+    "output": "x.obj"
+  },
+  {
+    "directory": "D:/a/gui_forms/gui_forms/.build/native-windows-x64/gui-forms",
+    "command": "D:\\a\\_temp\\msys64\\clang64\\bin\\llvm-rc.exe -DUNICODE /fo x.res D:/a/gui_forms/gui_forms/gui_forms/src/host/windows/app.rc",
+    "file": "D:/a/gui_forms/gui_forms/gui_forms/src/host/windows/app.rc",
+    "output": "x.res"
+  }
+]

@@ -1,0 +1,334 @@
+"""win_syntax_check maps the Windows CI's paths to local checkouts, rewrites its
+compile lines to -fsyntax-only and selects the files to run.
+
+testdata/win_syntax_compile_commands.json: its first entry is the compile line
+gui_forms' Windows CI printed for windows_direct_manipulation.cpp
+(template_harness claude/plugins/sushici/tests/logs/gh_windows_compile_error.log,
+line 1805) in CMake's compile_commands form, without the ccache launcher as
+CMake writes it; the second is the same target's line for a portable source
+with the generated include folder added; the third a resource compiler line.
+"""
+from __future__ import annotations
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+import win_syntax_check as check
+
+SAMPLE: Path = Path(__file__).resolve().parent / 'testdata/win_syntax_compile_commands.json'
+WORKSPACE: str = 'D:/a/gui_forms/gui_forms'
+CLANG: str = '/opt/homebrew/opt/llvm@22/bin/clang'
+CLANGXX: str = '/opt/homebrew/opt/llvm@22/bin/clang++'
+
+
+def sample() -> list[dict[str, object]]:
+    return json.loads(SAMPLE.read_text(encoding='utf-8'))
+
+
+def locations(root: str = '/m4') -> dict[str, list[str]]:
+    return {'stxlib': [f'{root}/stxlib'], 'libcxx': [f'{root}/work/libcxx-overlay'],
+            'resource': ['/opt/homebrew/Cellar/llvm@22/22.1.8/lib/clang/22/include'],
+            'stx-include': [f'{root}/build/stx-package/stx/include'], 'generated': [f'{root}/build/generated'],
+            'repo:gui_forms': [f'{root}/gui_forms'], 'repo:gui_forms_tests': [f'{root}/gui_forms_tests']}
+
+
+def path_map(**overrides: list[str]) -> check.PathMap:
+    places: dict[str, list[str]] = locations()
+    places.update(overrides)
+    return check.PathMap(list(check.DEFAULT_RULES), places)
+
+
+class SplitTests(unittest.TestCase):
+    def test_backslashes_are_literal_outside_quotes(self) -> None:
+        self.assertEqual(check.split_windows_command(r'D:\a\clang++.exe -MF CMakeFiles\x.d'),
+                         [r'D:\a\clang++.exe', '-MF', r'CMakeFiles\x.d'])
+
+    def test_quotes_group_and_vanish(self) -> None:
+        self.assertEqual(check.split_windows_command('-isystem "D:/a b/v1" "-Wno-error=#warnings"'),
+                         ['-isystem', 'D:/a b/v1', '-Wno-error=#warnings'])
+
+    def test_escaped_quote(self) -> None:
+        self.assertEqual(check.split_windows_command(r'-DX=\"y\" a\\"b c"'), ['-DX="y"', r'a\b c'])
+
+    def test_recorded_line_splits_into_its_flags(self) -> None:
+        arguments: list[str] = check.entry_arguments(sample()[0], windows=True)
+        self.assertEqual(arguments[0], r'D:\a\_temp\msys64\clang64\bin\clang++.exe')
+        self.assertIn('D:/a/gui_forms/gui_forms/.ci/own-runtime/libcxx/include/c++/v1', arguments)
+        self.assertIn('-Wno-error=#warnings', arguments)
+
+
+class PathMapTests(unittest.TestCase):
+    def test_each_ci_prefix_maps_to_its_local_folder(self) -> None:
+        paths: check.PathMap = path_map()
+        cases: dict[str, str] = {
+            f'{WORKSPACE}/.ci/own-runtime/stxlib/src/hosted/windows/crt/include': '/m4/stxlib/src/hosted/windows/crt/include',
+            f'{WORKSPACE}/.ci/own-runtime/libcxx/include/c++/v1': '/m4/work/libcxx-overlay/include/c++/v1',
+            'D:/a/_temp/msys64/clang64/lib/clang/22/include': '/opt/homebrew/Cellar/llvm@22/22.1.8/lib/clang/22/include',
+            f'{WORKSPACE}/.ci/stx-package/stx/include': '/m4/build/stx-package/stx/include',
+            f'{WORKSPACE}/.build/native-windows-x64/gui-forms/generated': '/m4/build/generated',
+            f'{WORKSPACE}/gui_forms/src/host/windows': '/m4/gui_forms/src/host/windows',
+            'D:/a/gui_forms_tests/gui_forms_tests/gui_forms_tests/tests/fail_fast_tests.cpp':
+                '/m4/gui_forms_tests/tests/fail_fast_tests.cpp',
+            'D:/a/gui_forms_tests/gui_forms_tests/gui_forms_tests/.cache/test-cache/abc-windows-x64/source/include':
+                '/m4/gui_forms/include',
+            'D:/a/gui_forms_tests/gui_forms_tests/gui_forms_tests/.cache/test-cache/abc-windows-x64/build/generated/x.inc':
+                '/m4/build/generated/x.inc',
+            'D:/a/gui_forms_tests/gui_forms_tests/.ci/own-runtime/stxlib': '/m4/stxlib',
+        }
+        ci: str
+        local: str
+        for ci, local in cases.items():
+            with self.subTest(ci=ci):
+                self.assertEqual(paths.map(ci), [local])
+        self.assertEqual(paths.unmapped, set())
+
+    def test_backslashes_and_drive_case(self) -> None:
+        self.assertEqual(path_map().map(r'd:\a\gui_forms\gui_forms\gui_forms\src\x.cpp'), ['/m4/gui_forms/src/x.cpp'])
+
+    def test_posix_paths_are_not_mapped(self) -> None:
+        self.assertIsNone(path_map().map('/m4/stxlib/src/x.cpp'))
+        self.assertIsNone(path_map().map('-Wall'))
+
+    def test_unknown_ci_path_is_kept_and_recorded(self) -> None:
+        paths: check.PathMap = path_map()
+        self.assertEqual(paths.map(f'{WORKSPACE}/.build/native-windows-x64/gui-forms/other/x.h'),
+                         [f'{WORKSPACE}/.build/native-windows-x64/gui-forms/other/x.h'])
+        self.assertEqual(paths.unmapped, {f'{WORKSPACE}/.build/native-windows-x64/gui-forms'})
+
+    def test_missing_location_falls_through_to_unmapped(self) -> None:
+        paths: check.PathMap = path_map(generated=[])
+        paths.map(f'{WORKSPACE}/.build/native-windows-x64/gui-forms/generated')
+        self.assertTrue(paths.unmapped)
+
+    def test_user_rule_comes_first(self) -> None:
+        places: dict[str, list[str]] = locations()
+        places['user:0'] = ['/elsewhere']
+        paths: check.PathMap = check.PathMap([check.Rule(r'.*/own-runtime/stxlib', 'user:0')] + check.DEFAULT_RULES, places)
+        self.assertEqual(paths.map(f'{WORKSPACE}/.ci/own-runtime/stxlib/x'), ['/elsewhere/x'])
+
+
+class RewriteTests(unittest.TestCase):
+    def rewritten(self, index: int = 0, **overrides: list[str]) -> list[str]:
+        result: list[str] | None = check.rewrite_arguments(check.entry_arguments(sample()[index], windows=True),
+                                                           CLANG, CLANGXX, path_map(**overrides))
+        assert result is not None
+        return result
+
+    def test_compiler_swapped_and_outputs_dropped(self) -> None:
+        arguments: list[str] = self.rewritten()
+        self.assertEqual(arguments[0], CLANGXX)
+        flag: str
+        for flag in ('-o', '-c', '-MD', '-MT', '-MF'):
+            self.assertNotIn(flag, arguments)
+        self.assertFalse(any(argument.endswith('.obj') or argument.endswith('.obj.d') for argument in arguments))
+        self.assertEqual(arguments[-2:], ['-fsyntax-only', '-Wno-unused-command-line-argument'])
+
+    def test_ci_warning_flags_kept(self) -> None:
+        arguments: list[str] = self.rewritten()
+        flag: str
+        for flag in ('-Wall', '-Wextra', '-Werror', '-Wno-error=#warnings', '-Werror=dangling-gsl',
+                     '--target=x86_64-pc-windows-msvc', '-std=c++20', '-D_LIBCPP_NO_AUTO_LINK'):
+            self.assertIn(flag, arguments)
+
+    def test_include_order_maps_to_overlay_resource_crt_api(self) -> None:
+        arguments: list[str] = self.rewritten()
+        order: list[int] = [arguments.index(value) for value in (
+            '/m4/build/stx-package/stx/include', '/m4/work/libcxx-overlay/include/c++/v1', '-nostdinc',
+            '/opt/homebrew/Cellar/llvm@22/22.1.8/lib/clang/22/include', '/m4/stxlib/src/hosted/windows/crt/include',
+            '/m4/stxlib/src/hosted/windows/api/include')]
+        self.assertEqual(order, sorted(order))
+        self.assertIn('-I/m4/gui_forms/src/host/windows', arguments)
+        self.assertEqual(arguments[-3], '/m4/gui_forms/src/surface/windows/input/windows_direct_manipulation.cpp')
+        self.assertFalse(any(argument.startswith('D:') or '-ID:' in argument for argument in arguments))
+
+    def test_generated_folder_maps(self) -> None:
+        self.assertIn('-I/m4/build/generated', self.rewritten(1))
+
+    def test_several_stx_include_folders_repeat_the_flag(self) -> None:
+        arguments: list[str] = self.rewritten(**{'stx-include': ['/s/a/include', '/s/b/include']})
+        start: int = arguments.index('/s/a/include')
+        self.assertEqual(arguments[start - 1:start + 3], ['-isystem', '/s/a/include', '-isystem', '/s/b/include'])
+
+    def test_launcher_dropped_and_c_driver_kept_as_c(self) -> None:
+        result: list[str] | None = check.rewrite_arguments(
+            ['ccache', r'D:\x\clang.exe', '-c', f'{WORKSPACE}/gui_forms/src/a.c', '-o', 'a.obj'], CLANG, CLANGXX, path_map())
+        self.assertEqual(result, [CLANG, '/m4/gui_forms/src/a.c', *check.ADDED])
+
+    def test_resource_compiler_is_skipped(self) -> None:
+        self.assertIsNone(check.rewrite_arguments(check.entry_arguments(sample()[2], windows=True), CLANG, CLANGXX,
+                                                  path_map()))
+
+    def test_precompiled_header_and_module_map_dropped(self) -> None:
+        result: list[str] | None = check.rewrite_arguments(
+            [CLANGXX, '-Xclang', '-include-pch', '-Xclang', '/b/cmake_pch.hxx.pch', '-Xclang', '-include', '-Xclang',
+             '/b/cmake_pch.hxx', '@CMakeFiles/t.dir/a.cpp.obj.modmap', '-MMD', '-MFdeps.d', '-c', '/s/a.cpp'],
+            CLANG, CLANGXX, path_map())
+        self.assertEqual(result, [CLANGXX, '-Xclang', '-include', '-Xclang', '/b/cmake_pch.hxx', '/s/a.cpp', *check.ADDED])
+
+
+class LogTests(unittest.TestCase):
+    def test_compile_lines_found_in_a_ci_log(self) -> None:
+        text: str = ('2026-11-24T17:25:35.1888204Z FAILED: [code=1] x.obj \n'
+                     '2026-11-24T17:25:35.1917574Z ccache D:\\a\\_temp\\msys64\\clang64\\bin\\clang++.exe '
+                     '--target=x86_64-pc-windows-msvc -Wall -o x.obj -c D:/a/gui_forms_tests/gui_forms_tests/'
+                     'gui_forms_tests/tests/test_watchdog_tests.cpp\n'
+                     'tests (windows-x64)\tBuild\t2026-11-24T17:25:36Z [2/9] Building CXX object x.obj\n')
+        entries: list[dict[str, object]] = check.log_entries(text)
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(entries[0]['file'], 'D:/a/gui_forms_tests/gui_forms_tests/gui_forms_tests/tests/test_watchdog_tests.cpp')
+        self.assertEqual(entries[0]['arguments'][0], 'ccache')  # type: ignore[index]
+
+    def test_missing_sources_take_the_nearest_flags(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            source: Path = Path(directory).resolve() / 'gui_forms_tests'
+            (source / 'tests/support').mkdir(parents=True)
+            (source / 'tests/fail_fast_tests.cpp').write_text('int a;\n')
+            (source / 'tests/support/c_stream_lock.hpp').write_text('\n')
+            (source / 'tools').mkdir()
+            (source / 'tools/other.cpp').write_text('int b;\n')
+            logged: dict[str, object] = {'directory': '', 'file': 'D:/a/gui_forms_tests/gui_forms_tests/gui_forms_tests/tests/x.cpp',
+                                         'arguments': ['clang++.exe', '-DT', '-c', 'D:/a/gui_forms_tests/gui_forms_tests/gui_forms_tests/tests/x.cpp']}
+            paths: check.PathMap = path_map(**{'repo:gui_forms_tests': [source.as_posix()]})
+            extra: list[dict[str, object]] = check.missing_entries(
+                [logged], paths, source, {'tests/fail_fast_tests.cpp', 'tests/support/c_stream_lock.hpp', 'tools/other.cpp'})
+            self.assertEqual([entry['file'] for entry in extra], [(source / 'tests/fail_fast_tests.cpp').as_posix()])
+            self.assertEqual(extra[0]['arguments'], ['clang++.exe', '-DT', '-c', (source / 'tests/fail_fast_tests.cpp').as_posix()])
+            self.assertEqual(extra[0]['templated'], 'tests/x.cpp')
+
+
+class SelectionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
+        self.root: Path = Path(self.directory.name).resolve()
+        self.source: Path = self.root / 'gui_forms'
+        files: dict[str, str] = {
+            'src/controls/button.cpp': '#include "gui_forms/controls/button.hpp"\nint x;\n',
+            'src/surface/windows/input/windows_direct_manipulation.cpp': 'int y;\n',
+            'src/a.cpp': '#if defined(_WIN32)\n#endif\n',
+            'src/b.cpp': '#include "middle.hpp"\n',
+            'src/middle.hpp': '#include "gui_forms/leaf.hpp"\n',
+            'include/gui_forms/leaf.hpp': '\n',
+            'src/c.cpp': 'int z;\n',
+        }
+        relative: str
+        text: str
+        for relative, text in files.items():
+            (self.source / relative).parent.mkdir(parents=True, exist_ok=True)
+            (self.source / relative).write_text(text)
+        self.paths: check.PathMap = path_map(**{'repo:gui_forms': [self.source.as_posix()]})
+
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def entry(self, relative: str) -> dict[str, object]:
+        return {'directory': '', 'file': f'{WORKSPACE}/gui_forms/{relative}',
+                'arguments': ['clang++.exe', '-c', f'{WORKSPACE}/gui_forms/{relative}']}
+
+    def select(self, changed: set[str], every: bool = False) -> tuple[dict[str, str], list[str]]:
+        includes: dict[str, list[str]] = {
+            'src/b.cpp': ['middle.hpp'], 'src/middle.hpp': ['gui_forms/leaf.hpp'],
+            'src/controls/button.cpp': ['gui_forms/controls/button.hpp']}
+        entries: list[dict[str, object]] = [self.entry(name) for name in (
+            'src/controls/button.cpp', 'src/surface/windows/input/windows_direct_manipulation.cpp', 'src/a.cpp',
+            'src/b.cpp', 'src/c.cpp', 'src/gone.cpp')]
+        entries.append(sample()[2])
+        missing: list[str] = []
+        jobs: list[check.Job]
+        jobs, _ = check.select_jobs(entries, True, self.paths, CLANG, CLANGXX, self.source, changed,
+                                    check.include_closure(changed, includes), every, check.read_text, missing)
+        return {Path(job.file).relative_to(self.source).as_posix(): job.reason for job in jobs}, missing
+
+    def test_default_selection(self) -> None:
+        selected: dict[str, str]
+        missing: list[str]
+        selected, missing = self.select({'src/controls/button.cpp', 'include/gui_forms/leaf.hpp'})
+        self.assertEqual(selected, {'src/controls/button.cpp': 'changed',
+                                    'src/surface/windows/input/windows_direct_manipulation.cpp': 'Windows path',
+                                    'src/a.cpp': '_WIN32', 'src/b.cpp': 'includes a changed header'})
+        self.assertEqual(missing, [f'{self.source.as_posix()}/src/gone.cpp'])
+
+    def test_all_runs_every_present_source(self) -> None:
+        selected: dict[str, str] = self.select(set(), every=True)[0]
+        self.assertEqual(set(selected), {'src/controls/button.cpp', 'src/surface/windows/input/windows_direct_manipulation.cpp',
+                                         'src/a.cpp', 'src/b.cpp', 'src/c.cpp'})
+        self.assertEqual(set(selected.values()), {'all'})
+
+    def test_include_closure_is_transitive(self) -> None:
+        self.assertEqual(check.include_closure({'include/gui_forms/leaf.hpp'},
+                                               {'src/b.cpp': ['middle.hpp'], 'src/middle.hpp': ['gui_forms/leaf.hpp'],
+                                                'src/c.cpp': ['other/leaf.hpp']}),
+                         {'src/middle.hpp', 'src/b.cpp'})
+
+    def test_changed_files_from_git(self) -> None:
+        repository: Path = self.root / 'repo'
+        repository.mkdir()
+
+        def run(*arguments: str) -> None:
+            subprocess.run(['git', '-C', str(repository), *arguments], check=True, capture_output=True)
+        run('init', '-q', '-b', 'main')
+        run('config', 'user.email', 'test@example.invalid')
+        run('config', 'user.name', 'test')
+        (repository / 'kept.cpp').write_text('int a;\n')
+        (repository / 'edited.cpp').write_text('int b;\n')
+        run('add', '.')
+        run('commit', '-q', '-m', 'base')
+        run('branch', 'base')
+        (repository / 'committed.cpp').write_text('int c;\n')
+        run('add', 'committed.cpp')
+        run('commit', '-q', '-m', 'change')
+        (repository / 'edited.cpp').write_text('int b2;\n')
+        (repository / 'untracked.hpp').write_text('\n')
+        self.assertEqual(check.changed_files(repository, 'base'), {'committed.cpp', 'edited.cpp', 'untracked.hpp'})
+
+
+class SetupTests(unittest.TestCase):
+    def test_overlay_links_homebrew_and_copies_the_windows_config_site(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root: Path = Path(directory)
+            v1: Path = root / 'brew/include/c++/v1'
+            (v1 / '__algorithm').mkdir(parents=True)
+            (v1 / '__config').write_text('#  define _LIBCPP_VERSION 220108\n')
+            (v1 / '__config_site').write_text('#define _LIBCPP_PSTL_BACKEND_LIBDISPATCH\n')
+            (v1 / 'vector').write_text('\n')
+            site: Path = root / 'stxlib/tools/windows_libcxx/__config_site'
+            site.parent.mkdir(parents=True)
+            site.write_text('#define _LIBCPP_NO_VCRUNTIME\n')
+            prefix: Path = check.make_overlay(v1, site, root / 'overlay')
+            made: Path = prefix / 'include/c++/v1'
+            self.assertTrue((made / 'vector').is_symlink())
+            self.assertTrue((made / '__algorithm').is_symlink())
+            self.assertFalse((made / '__config_site').is_symlink())
+            self.assertEqual((made / '__config_site').read_text(), '#define _LIBCPP_NO_VCRUNTIME\n')
+            (v1 / '__config').write_text('#  define _LIBCPP_VERSION 210108\n')
+            with self.assertRaises(check.SetupError):
+                check.make_overlay(v1, site, root / 'overlay')
+
+    def test_cross_wrapper_names_windows_and_the_tools_before_the_toolchain(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path: Path = check.cross_wrapper(Path(directory) / 'w.cmake', Path('/g/cmake/llvm22-windows-msvc.cmake'),
+                                             Path('/opt/homebrew/opt/llvm@22'), Path('/opt/homebrew/opt/lld@22'))
+            lines: list[str] = path.read_text().splitlines()
+            self.assertIn('set(CMAKE_SYSTEM_NAME Windows)', lines)
+            self.assertIn('set(CMAKE_SYSTEM_PROCESSOR AMD64)', lines)
+            self.assertIn('set(_gf_lld_link "/opt/homebrew/opt/lld@22/bin/lld-link" CACHE FILEPATH "LLVM COFF linker")', lines)
+            self.assertEqual(lines[-1], 'include("/g/cmake/llvm22-windows-msvc.cmake")')
+
+    def test_stxlib_configure_exports_commands_and_links_nothing(self) -> None:
+        command: list[str] = check.stxlib_configure_command(Path('/s'), Path('/w/b'), Path('/w/x.cmake'), Path('/w/o'),
+                                                            ['STXLIB_TESTS=OFF'])
+        flag: str
+        for flag in ('-DCMAKE_EXPORT_COMPILE_COMMANDS=ON', '-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY',
+                     '-DFETCHCONTENT_FULLY_DISCONNECTED=ON', '-DGUI_FORMS_MSVC_RUNTIME=OWN',
+                     '-DGUI_FORMS_LIBCXX_PREFIX=/w/o', '-DCMAKE_TOOLCHAIN_FILE=/w/x.cmake', '-DSTXLIB_TESTS=OFF'):
+            self.assertIn(flag, command)
+
+    def test_first_error(self) -> None:
+        self.assertEqual(check.first_error("a.cpp:3:5: warning: x\na.cpp:9:1: error: use of undeclared identifier '_lock_file'\n"),
+                         "a.cpp:9:1: error: use of undeclared identifier '_lock_file'")
+        self.assertEqual(check.first_error(''), 'failed with no output')
+
+
+if __name__ == '__main__':
+    unittest.main()
