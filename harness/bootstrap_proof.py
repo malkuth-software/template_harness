@@ -33,12 +33,17 @@ The proof is not repeated (owner, 2026-11-03):
   input (BOOTSTRAP_INPUTS), there are no jobs, and the summary says so. A
   BASE git cannot compare (empty, all zeros, not fetched) runs every job.
 - --skip-passed (the push to main): a job whose project and platform already
-  passed on this checkout's tree in an older trusted bootstrap.yml run (the
-  pull request's) is left out, with a line naming that run. The receipts are
-  the artifacts bootstrap-receipt-<project>-<platform>-<tree> that `receipt`
-  writes at the end of a passing job, checked as ci_tree_receipt.lookup
-  checks GUI.Forms' (the producer run, its job's success, the digest, and
-  that the run checked this tree out). A failed lookup runs the job.
+  passed on this checkout's tree in an older bootstrap.yml run of a pull
+  request from this repository or of a merge group is left out, with a line
+  naming that run. The receipts are the artifacts
+  bootstrap-receipt-<project>-<platform>-<tree> that `receipt` writes at the
+  end of a passing job, checked by ci_main_coverage.covering_receipt (owner,
+  2026-11-30: the push repeats only what the merged pull request's run did
+  not do): that whole run completed with success (a cancelled, failed or
+  unfinished run never counts, whatever its jobs had finished), its job
+  succeeded, the digest matches, the receipt is full and its own, and the
+  run checked this tree out. A push's, a schedule's or a dispatch's run
+  never counts. A failed lookup runs the job.
 
 receipt: writes DIR/receipt.json for a passing job (the tree and commit of
 the harness checkout at --source) and its artifact name to GITHUB_OUTPUT.
@@ -85,6 +90,7 @@ import sys
 import tomllib
 import urllib.parse
 
+import ci_main_coverage
 import ci_tree_receipt
 import lock
 import project
@@ -146,6 +152,7 @@ BOOTSTRAP_INPUTS: tuple[str, ...] = (
     'harness/bootstrap.py', 'harness/bootstrap_proof.py', 'harness/lock.py', 'harness/project.py',
     'harness/restore_local.py', 'harness/windows_toolchain.py', 'harness/windows_toolchain.json',
     'harness/windows_toolchain_release.json', 'harness/ci_reuse.py', 'harness/ci_tree_receipt.py',
+    'harness/ci_main_coverage.py',
     'harness/install_linux_ci_packages.sh', 'harness/build_macos_runtimes.py',
     'harness/macos_runtime_manifest.py',
     'projects/*.toml',
@@ -419,7 +426,7 @@ def receipt_artifact(project_name: str, platform: str, tree: str) -> str:
     return name
 
 
-def passed_entries(entries: list[dict[str, str]], github: ci_tree_receipt.GitHub, tree: str,
+def passed_entries(entries: list[dict[str, str]], github: ci_main_coverage.GitHub, tree: str,
                    current_run: int) -> tuple[list[dict[str, str]], list[str]]:
     """The entries still to run, and one line per entry an older run already passed on this tree."""
     remaining: list[dict[str, str]] = []
@@ -428,9 +435,9 @@ def passed_entries(entries: list[dict[str, str]], github: ci_tree_receipt.GitHub
     for entry in entries:
         found: dict[str, object] | None = None
         try:
-            found = ci_tree_receipt.lookup(
-                github, receipt_kind(entry['project'], entry['platform']), job_name(entry), tree, current_run,
-                workflow=BOOTSTRAP_WORKFLOW, name=receipt_artifact(entry['project'], entry['platform'], tree))
+            found = ci_main_coverage.covering_receipt(
+                github, receipt_kind(entry['project'], entry['platform']), tree, current_run, BOOTSTRAP_WORKFLOW,
+                [job_name(entry)], [], name=receipt_artifact(entry['project'], entry['platform'], tree))
         except (subprocess.CalledProcessError, KeyError, ValueError, TypeError) as error:
             print('Receipt lookup failed for ' + job_name(entry) + ' (' + str(error) + '); running it', flush=True)
             found = None
@@ -473,7 +480,7 @@ def plan(args: argparse.Namespace, github: GitHub) -> int:
     if entries and args.skip_passed:
         tree: str = ci_tree_receipt.git_field('%T', source)
         passed: list[str]
-        entries, passed = passed_entries(entries, ci_tree_receipt.GitHub(args.repo), tree, args.run_id)
+        entries, passed = passed_entries(entries, ci_main_coverage.GitHub(args.repo), tree, args.run_id)
         skipped.extend(passed)
     # Each ready project's runners, in matrix order.
     runners: dict[str, list[str]] = {}

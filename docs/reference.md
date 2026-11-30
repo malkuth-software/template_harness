@@ -157,6 +157,7 @@ Global option `--root DIR` (default: `HARNESS_LOCKSTEP_ROOT`, else
 | `harness/ci_promote.py` | `{lookup,archive,seed,restore-seed} [--platform P]` |
 | `harness/ci_sanitizer_seed.py` | `{find,restore,pack} [--artifact-id N]` |
 | `harness/ci_tree_receipt.py` | `write --kind K --out DIR [--build-record FILE] [--carried-from RUN] [--coverage {nothing,selected,everything}]`; `lookup --kind K --job NAME [--repo OWNER/NAME]` |
+| `harness/ci_main_coverage.py` | `write --kind K --out DIR [--source DIR]`; `lookup --kind K --workflow .github/workflows/NAME.yml [--job NAME]... [--needs-artifact NAME]... [--source DIR] [--repo OWNER/NAME]` (outputs `covered`, `producer-run`; see [Skipping the push to main](ci.md#skipping-the-push-to-main)) |
 | `harness/publish_cache.py` | `--platform P` (required) |
 | `harness/prune_cache_releases.py` | `[--repo OWNER/NAME] [--keep N] [--pinned FILE] [--apply]` (deletes only with `--apply`) |
 | `harness/native_tests.py` | `select --manifest FILE --build-dir DIR` |

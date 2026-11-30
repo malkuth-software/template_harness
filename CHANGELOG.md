@@ -7,6 +7,22 @@ and new form. Provisional rows there may change without an entry.
 ## Unreleased
 
 ### Added
+- A push to main skips what the merged pull request's run already did on
+  the same tree (owner, 2026-11-30: "it runs once on the actual merge and
+  once on the pr. so it is actually excess work"). `harness/ci_main_coverage.py`
+  (standalone; the same file is in stx and STXlib): `write` records a pull
+  request or merge group run's tree; `lookup`, on a push to main only, takes
+  it only from an older run of the same workflow in this repository whose
+  whole run completed with success (never a cancelled, failed or unfinished
+  run, a fork's, a push's, a schedule's or a dispatch's), whose named jobs
+  succeeded, which checked out this tree and still holds the named
+  artifacts. `example.yml` uses it: a covered push skips python-tests,
+  house-style and state-machines. `harness-native.yml` gains two optional
+  inputs, `hand_cache_to_main` (a passing pull request or merge group
+  uploads its evicted compiler cache and keys as `harness-objects-<platform>`)
+  and `main_cache_run` (a covered push saves that cache into main's scope
+  under build's key instead of building, unless main's scope lacks the
+  installs that run used); without them nothing changes.
 - A documentation site for adopting and using the harness, for Read the
   Docs: MkDocs (`mkdocs.yml`, the built-in `readthedocs` theme, `mkdocs==1.6.1`
   pinned in `docs/requirements.txt`) over plain Markdown in `docs/`, built
@@ -79,6 +95,10 @@ and new form. Provisional rows there may change without an entry.
   leaving `<user>vm...`; it now replaces the longer name first.
 
 ### Changed
+- `bootstrap.yml`'s push to main (`bootstrap_proof.py --skip-passed`) now
+  leaves a job out only for a receipt from a pull request or merge group run
+  whose whole run completed with success (`ci_main_coverage.covering_receipt`);
+  before, any trusted run whose job passed counted, a cancelled one included.
 - GUI.Forms' Linux toolkit packages add clang-tidy-22, for the CERT
   clang-tidy gate GUI.Forms' `tools/ci_build.py` runs after the plain Linux
   x64 build (`tools/check_cert_tidy.py`, STXC A6 and A7).

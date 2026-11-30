@@ -53,9 +53,9 @@ tests = true
 # Every tool a product may run or import (the tests and helpers excepted).
 TOOLS: tuple[str, ...] = (
     'audit_macos_minimum', 'bootstrap', 'build_macos_runtimes', 'cache_manifest', 'change_selection',
-    'check_house_style', 'check_lifetime_rules', 'check_state_machines', 'ci_build_steps', 'ci_cache', 'ci_promote',
-    'ci_reuse', 'ci_sanitizer_seed', 'ci_tree_receipt', 'compiler_identity', 'lock', 'macos_runtime_manifest',
-    'native_tests', 'project', 'prune_cache_releases', 'publish_cache', 'restore_local', 'windows_toolchain')
+    'check_house_style', 'check_lifetime_rules', 'check_state_machines', 'ci_build_steps', 'ci_cache',
+    'ci_main_coverage', 'ci_promote', 'ci_reuse', 'ci_sanitizer_seed', 'ci_tree_receipt', 'compiler_identity', 'lock',
+    'macos_runtime_manifest', 'native_tests', 'project', 'prune_cache_releases', 'publish_cache', 'restore_local', 'windows_toolchain')
 
 
 class RootLayoutTests(unittest.TestCase):

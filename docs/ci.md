@@ -39,6 +39,8 @@ build command. Call it once per host, usually from a matrix.
 | `timeout_minutes` | `40` | The job's timeout |
 | `install_cache_paths` | empty | Installs under `HARNESS_CACHE` to cache, one path per line |
 | `install_cache_key_files` | empty | One `hashFiles` pattern naming those installs' inputs |
+| `hand_cache_to_main` | `false` | On a pull request or merge group that passes, upload the compiler cache and its keys as `harness-objects-<platform>` for the push to main that merges the same tree |
+| `main_cache_run` | empty | On a push to main the caller found covered: the run whose `harness-objects-<platform>` to save into main's cache scope instead of building. The calling job must grant `actions: read` |
 
 Per host it restores the Windows CLANG64 toolchain, or installs Homebrew
 `llvm@22` and `lld@22`, or the project's Ubuntu packages with
@@ -46,6 +48,8 @@ apt.llvm.org's `clang-22`; builds or restores the C++ runtime; checks the
 compiler (`harness/compiler_identity.py`); restores the install caches and
 the ccache directory; runs `build_command` with `HARNESS_CACHE` and
 `HARNESS_TOOLCHAIN_IDENTITY` set; and saves the ccache directory on a push.
+The last two inputs let a push to main skip the build its merged pull
+request already made ([Skipping the push to main](#skipping-the-push-to-main)).
 
 ### `harness-house-style.yml`
 
@@ -89,13 +93,134 @@ shows both forms and the cache keys to use.
 
 | Workflow | Runs on | What it does |
 |---|---|---|
-| `example.yml` | every pull request, push to main, dispatch | The harness's Python tests (`harness/`, `example_app/`), then house style, the state-machine gate and four native builds of `example_app/` through the reusable workflows: the harness as its own consumer |
+| `example.yml` | every pull request, push to main (skipped when the merged pull request's run covered the tree: [Skipping the push to main](#skipping-the-push-to-main)), dispatch | The harness's Python tests (`harness/`, `example_app/`), then house style, the state-machine gate and four native builds of `example_app/` through the reusable workflows: the harness as its own consumer |
 | `bootstrap.yml` | every pull request and push to main (its plan job runs nothing unless a bootstrap input changed), dispatch | The bootstrap proof ([The harness](harness.md#the-bootstrap-proof)) |
 | `plugins.yml` | changes under `claude/` | `claude plugin validate` on the marketplace and on each plugin |
 | `docs.yml` | changes under `docs/`, to `mkdocs.yml` or `.readthedocs.yaml` | `mkdocs build --strict` of this site |
 
 The FranSushi plugins' own tests run inside `example.yml`'s Python tests,
 through `harness/test_fransushi.py`.
+
+## Skipping the push to main
+
+A pull request merges only green, as a merge commit of a branch that is up
+to date with main, so the push to main that follows builds a tree the pull
+request's run (or a merge group's) already built and checked. Building it
+again was the same work twice (owner, 2026-11-30: "it runs once on the
+actual merge and once on the pr. so it is actually excess work").
+[`harness/ci_main_coverage.py`](https://github.com/malkuth-software/template_harness/blob/main/harness/ci_main_coverage.py)
+decides when the push may skip it. The same file is kept in stx and STXlib
+(`tools/`); it needs only Python, git and `gh`, so no repository depends on
+another for it.
+
+### Receipts
+
+A receipt is a small JSON file, `receipt.json`, that a pull request's or
+merge group's run writes with `ci_main_coverage.py write --kind K --out DIR`
+and uploads as the artifact `tree-<kind>-<tree>`. It names its kind, the
+tree and the commit the run checked out, the run's id, and that the run
+covered everything with work of its own (`coverage: everything`, no
+`carried_from`). It has the shape of `harness/ci_tree_receipt.py`'s
+receipts, so the bootstrap proof's receipts
+(`bootstrap-receipt-<project>-<platform>-<tree>`) are read the same way.
+
+### When a push to main skips
+
+`ci_main_coverage.py lookup` runs only on a push to main. It finds the
+receipt for main's tree and takes it only when all of these hold:
+
+- the producer is an older run of the same workflow in this repository, of
+  a pull request from a branch of it or of a merge group (never a fork's,
+  a push's, a schedule's or a dispatch's);
+- that **whole run completed with success**. A cancelled run (a pull
+  request merged or closed while its run was going), a failed run or one
+  still going never counts, whatever its jobs had finished;
+- every job named by `--job` succeeded there (a skipped job does not);
+- the artifact's digest matches and the receipt names this kind, this tree
+  and that run, with full coverage of its own;
+- the producer checked out this tree: its head, or a test merge commit of
+  its head;
+- every artifact named by `--needs-artifact` is still in that run and has
+  not expired.
+
+Then it writes the step outputs `covered=true` and `producer-run=<id>`.
+Anything else, including any event other than a push to main and any
+lookup that fails (`gh` errors, a missing artifact, a malformed receipt),
+writes `covered=false`: the push builds in full. A lookup never fails a
+job. The pull request's run stays the gate before a merge, and a scheduled
+run, where a workflow has one, stays the full backstop.
+
+### What runs on main
+
+In `example.yml`, the `coverage` job runs first: it writes the receipt on a
+pull request or merge group and looks it up on a push to main. On a covered
+push:
+
+- `python-tests`, `house-style` and `state-machines` are skipped (their
+  condition is `!cancelled() && needs.coverage.outputs.covered != 'true'`);
+- `native` still runs, but its `main-cache` job saves the pull request's
+  compiler cache into main's cache scope and its `build` job is skipped
+  (below). It builds as before when main's scope lacks the installs that
+  run used (a lock the pull request changed) or anything is missing.
+
+`bootstrap.yml`'s push to main leaves out each project and platform whose
+job passed on the same tree in a pull request or merge group run that
+completed with success (`bootstrap_proof.py matrix --skip-passed`, through
+`ci_main_coverage.covering_receipt`); its main-only step, the Ubuntu
+package cache save, runs whenever main builds. `plugins.yml` and `docs.yml`
+are path-filtered and unchanged.
+
+### `hand_cache_to_main` and `main_cache_run` for products
+
+Main's cache scope is the one every pull request restores from, and only a
+run on main can save into it, so a push that builds nothing would leave it
+cold. A product that skips its push-to-main build keeps it warm with the
+two `harness-native.yml` inputs:
+
+- `hand_cache_to_main: true`, passed on every event. A pull request or
+  merge group whose build passed evicts its compiler cache to the entries
+  that job compiled or hit (`harness/ci_cache.py evict`, timed from before
+  any restore) and uploads it with `.ci/handed.keys` (the objects key
+  prefix and the installs key it used) as `harness-objects-<platform>`,
+  kept 7 days. The hand-over is `continue-on-error`: it never fails a pull
+  request.
+- `main_cache_run: <run id>`, passed on a push to main the caller found
+  covered (empty otherwise; `example.yml` passes
+  `needs.coverage.outputs.producer-run`). The `main-cache` job downloads
+  that artifact, checks the keys' shape, checks (lookup only) that main's
+  scope holds the installs key, and saves `.ccache` under the key `build`
+  would have saved (the prefix and this commit). `build` needs `main-cache`
+  and runs unless it reports `handed=true`.
+
+The calling job must grant `actions: read` to download from another run;
+`main-cache` asks for no permissions itself, because a called job may not
+ask for more than its caller grants. A caller's lookup should name the
+native jobs (`--job "native (<runner>, <platform>, <shell>) / build"`) and
+require each `harness-objects-<platform>` (`--needs-artifact`), so a push
+is covered only when every platform's cache is there to save. Without the
+two inputs nothing changes.
+
+### Reading the decision in a run's log
+
+On a push to main, open the `coverage` job and its step "Find the merged
+pull request's run of this tree". The last line says what was decided:
+
+- `Run <id> (pull_request) passed <kind> on tree <tree>; this push takes
+  its work`: covered; the skipped jobs show as skipped in the run's graph;
+- `No successful pull request run passed <kind> on tree <tree>; running
+  it`: not covered. The lines before it name each candidate run and why it
+  was refused, for example `Run <id> ended completed/cancelled; only a run
+  that completed with success covers a tree`, `Job <name> did not succeed
+  there`, `Run <id> did not check out this tree` or `Run <id> has no
+  unexpired artifact <name>`;
+- `Coverage lookup failed (<error>); running in full`: the lookup itself
+  failed;
+- `Not a push to main: <kind> runs in full` on any other event.
+
+Then, in each native leg, `main-cache`'s step "Decide whether this push
+takes the pull request's build" prints either that main's scope takes the
+compiler cache (and `build` is skipped) or that it is building. On a pull
+request, the receipt step prints `Receipt for <kind> on tree <tree>`.
 
 ## The CI budget
 

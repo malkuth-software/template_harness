@@ -38,7 +38,10 @@ The harness provides:
   clang: `lld-22` from apt.llvm.org (the project file's package lists carry
   it), `lld@22` from Homebrew, `lld22` on Alpine.
 - **Caches and reuse:** `ci_cache.py`, `ci_reuse.py`, `ci_promote.py`,
-  `ci_sanitizer_seed.py`, `ci_tree_receipt.py`, `publish_cache.py`,
+  `ci_sanitizer_seed.py`, `ci_tree_receipt.py`, `ci_main_coverage.py` (a
+  push to main skips what the merged pull request's successful run did;
+  `harness-native.yml`'s `hand_cache_to_main` and `main_cache_run` keep
+  main's compiler cache warm meanwhile), `publish_cache.py`,
   `prune_cache_releases.py` and `cache_manifest.py`.
 - **Build helpers:** `ci_build_steps.py` (`configure_tree`,
   `sanitizer_options`), `change_selection.py` and `native_tests.py`.
