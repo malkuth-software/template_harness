@@ -278,10 +278,17 @@ class GitHub:
     def __init__(self):
         self.clock_offset = 0.0
 
+    @staticmethod
+    def refuse_under_test():
+        # The tests set SUSHICI_NO_NETWORK=1, so a call that bypasses their fake fails loudly.
+        if os.environ.get("SUSHICI_NO_NETWORK"):
+            raise SushiError("network gh disabled (SUSHICI_NO_NETWORK is set)")
+
     def now(self):
         return time.time() + self.clock_offset
 
     def api(self, path):
+        self.refuse_under_test()
         process = subprocess.run(["gh", "api", "--include", path], capture_output=True, text=True, timeout=120)
         if process.returncode != 0:
             raise SushiError("gh api %s failed: %s" % (path, (process.stderr or process.stdout).strip()[-300:]))
@@ -295,6 +302,7 @@ class GitHub:
         return json.loads(body) if body.strip() else None
 
     def job_log(self, repo, job_id):
+        self.refuse_under_test()
         process = subprocess.run(["gh", "api", "--allow-escape-sequences",
                                   "repos/%s/actions/jobs/%s/logs" % (repo, job_id)],
                                  capture_output=True, timeout=300)

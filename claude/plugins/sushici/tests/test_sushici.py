@@ -4,8 +4,14 @@ No network: GitHub is a fake that serves recorded responses. tests/logs/gh_*.log
 Actions job logs from malkuth-software/gui_forms (house-style, code integrity and Windows build
 jobs, 2026-11-24 to 2026-11-30). tests/logs/clang_tidy_err33_constructed.log is constructed in
 clang-tidy's output format from the sites the 2026-11-29 rollup fixed by hand (r1-err33.py),
-because no CI job log with cert-err33-c was still retained. tests/fixtures/gui_forms_pr500_running.json
-is the recorded PR, runs and jobs of gui_forms#500 at 2026-11-30T07:02Z.
+because no CI job log with cert-err33-c was still retained. tests/fixtures/gui_forms_pr500_closing.json
+is the recorded PR, runs and jobs of gui_forms#500 at 2026-11-30T07:02Z, as the PR was being closed:
+three deployment and cache jobs had just been cancelled and the Linux build had finished.
+running_snapshot() turns it into the same head mid-run (states listed there).
+
+Network gh is impossible here: SUSHICI_NO_NETWORK makes sushici.GitHub raise (in this process and in
+the script's subprocesses), and GH_HOST/GH_TOKEN point any stray gh at an invalid host, so a call that
+bypasses the fake fails loudly.
 """
 
 import atexit
@@ -31,6 +37,9 @@ import sushici  # noqa: E402
 ISOLATED_HOME = tempfile.mkdtemp(prefix="sushici-home-")
 os.environ["HOME"] = ISOLATED_HOME
 os.environ.pop("SUSHICI_CONFIG", None)
+os.environ["SUSHICI_NO_NETWORK"] = "1"
+os.environ["GH_TOKEN"] = "invalid-under-test"
+os.environ["GH_HOST"] = "github.invalid"
 for name, value in (("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@example.invalid"),
                     ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@example.invalid")):
     os.environ[name] = value
@@ -44,8 +53,21 @@ def read_text(path):
         return handle.read()
 
 
+def recorded():
+    return json.loads(read_text(os.path.join(FIXTURES, "gui_forms_pr500_closing.json")))
+
+
 def fixture():
-    return json.loads(read_text(os.path.join(FIXTURES, "gui_forms_pr500_running.json")))
+    """The recorded head mid-run: the jobs cancelled by the closing are dropped and the Linux build,
+    which finished at 07:01:34, is put back in progress (started 06:37:49)."""
+    data = recorded()
+    cancelled_at_close = {141686293130, 141686293600, 141686365050}
+    for run_id, jobs in data["jobs"].items():
+        data["jobs"][run_id] = [job for job in jobs if job["id"] not in cancelled_at_close]
+        for job in data["jobs"][run_id]:
+            if job["id"] == 141677095344:
+                job.update(status="in_progress", conclusion=None, completed_at=None)
+    return data
 
 
 def pr_from(data, state="open"):
@@ -281,6 +303,16 @@ class JudgeTests(unittest.TestCase):
         runs = [{"id": 1, "workflow_id": 7, "status": "completed"}, {"id": 2, "workflow_id": 7, "status": "in_progress"},
                 {"id": 3, "workflow_id": 8, "status": "completed"}]
         self.assertEqual([run["id"] for run in sushici.latest_runs(runs)], [2, 3])
+
+    def test_the_recorded_closing_head_fails_on_its_cancelled_jobs(self):
+        data = recorded()
+        judged = sushici.judge(pr_from(data), data["runs"], data["jobs"], self.durations, NOW,
+                               sushici.DEFAULT_CONFIG, self.state)
+        self.assertEqual(judged["state"], "failed")
+        self.assertEqual(sorted(job["name"] for job in judged["failed"]),
+                         ["cache-prune-pull-request", "deployment-linux-x64 / deployment",
+                          "deployment-linux-x64 / prepare"])
+        self.assertTrue(all(job["conclusion"] == "cancelled" for job in judged["failed"]))
 
     def test_a_run_failed_without_a_failed_job_fails(self):
         self.data["runs"][1].update(status="completed", conclusion="startup_failure")
@@ -633,6 +665,26 @@ class HookTests(BatchCase):
                                  timeout=30)
         self.assertEqual(process.returncode, 0)
         self.assertEqual(process.stdout, "")
+
+
+class HermeticTests(unittest.TestCase):
+    def test_a_call_that_bypasses_the_fake_fails_loudly(self):
+        client = sushici.GitHub()
+        with self.assertRaises(sushici.SushiError) as caught:
+            client.api("repos/malkuth-software/gui_forms/pulls/500")
+        self.assertIn("network gh disabled", str(caught.exception))
+        with self.assertRaises(sushici.SushiError):
+            client.job_log("malkuth-software/gui_forms", 1)
+
+    def test_the_cli_cannot_reach_github_either(self):
+        root = tempfile.mkdtemp(prefix="sushici-hermetic-")
+        self.addCleanup(shutil.rmtree, root, True)
+        os.makedirs(os.path.join(root, ".sushi"))
+        process = subprocess.run([sys.executable, SCRIPT, "--project", root, "prepare", "--pr",
+                                  "malkuth-software/gui_forms#500", "--clone", root],
+                                 capture_output=True, text=True, timeout=60)
+        self.assertEqual(process.returncode, 1)
+        self.assertIn("network gh disabled", process.stdout)
 
 
 class PlaybookTests(unittest.TestCase):
