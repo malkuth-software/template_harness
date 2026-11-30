@@ -58,7 +58,7 @@ class FileManagerProjectNameTests(unittest.TestCase):
     def test_cache_publication(self) -> None:
         self.assertEqual(self.product.cache_asset('macos-arm64'), 'file-manager-cache-macos-arm64.tar.gz')
         self.assertIsNone(self.product.runtime_asset('macos-arm64'))
-        self.assertIsNone(self.product.pinned_cache_revisions)
+        self.assertEqual(self.product.pinned_cache_revisions, 'packaging/pinned_cache_revisions.json')
 
     def test_reused_gui_forms_toolchain(self) -> None:
         self.assertEqual(self.product.toolchain_repository, 'malkuth-software/gui_forms')

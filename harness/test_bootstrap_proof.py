@@ -400,10 +400,11 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(lines[1], 'count=' + str(len(bootstrap_proof.HOSTS)))
         matrix: dict[str, list[dict[str, str]]] = json.loads(lines[0][len('matrix='):])
         self.assertEqual(matrix['include'][0]['project'], 'gui_forms')
-        # One macos-runtime job, for this harness (gui_forms has no lock in the fake).
-        self.assertEqual(json.loads(lines[2][len('runtimes='):]),
-                         {'include': [{'runner': 'macos-15', 'harness_repository': '', 'harness_commit': ''}]})
-        self.assertEqual(lines[3], 'runtime_count=1')
+        # One runtime job each for macOS and Linux, for this harness (gui_forms has no lock in the fake).
+        self.assertEqual(json.loads(lines[2][len('runtimes='):]), {'include': [
+            {'runner': 'macos-15', 'platform': 'macos-arm64', 'harness_repository': '', 'harness_commit': ''},
+            {'runner': 'ubuntu-24.04', 'platform': 'linux-x64', 'harness_repository': '', 'harness_commit': ''}]})
+        self.assertEqual(lines[3], 'runtime_count=2')
         self.assertIn('- plan-paint: skipped, because malkuth-software/notes has no branch plan-paint yet',
                       summary.read_text(encoding='utf-8'))
         self.assertIn('::notice title=Bootstrap proof::plan-paint: skipped', printed.getvalue())
@@ -645,19 +646,22 @@ class RepetitionTests(unittest.TestCase):
         self.assertEqual(sorted(set(entry['warm_cache'] for entry in entries)), ['true'])
         self.assertEqual(sorted(set(entry['harness_commit'] for entry in entries)), [commit])
 
-    def test_one_runtime_job_per_pinned_harness_on_macos(self) -> None:
+    def test_one_runtime_job_per_platform_and_pinned_harness(self) -> None:
         def entry(name: str, platform: str, commit: str) -> dict[str, str]:
-            runner: str = 'macos-15' if platform == 'macos-arm64' else 'ubuntu-24.04'
-            return {'project': name, 'runner': runner, 'platform': platform,
+            runners: dict[str, str] = {'macos-arm64': 'macos-15', 'linux-x64': 'ubuntu-24.04',
+                                       'windows-x64': 'windows-2022'}
+            return {'project': name, 'runner': runners[platform], 'platform': platform,
                     'harness_repository': 'o/h' if commit else '', 'harness_commit': commit}
         entries: list[dict[str, str]] = [entry('a', 'linux-x64', 'a' * 40), entry('a', 'macos-arm64', 'a' * 40),
                                          entry('b', 'macos-arm64', 'a' * 40), entry('c', 'macos-arm64', ''),
-                                         entry('d', 'macos-arm64', 'd' * 40), entry('e', 'linux-x64', 'e' * 40)]
+                                         entry('d', 'macos-arm64', 'd' * 40), entry('e', 'linux-x64', 'a' * 40),
+                                         entry('f', 'windows-x64', 'f' * 40)]
         self.assertEqual(bootstrap_proof.runtime_entries(entries), [
-            {'runner': 'macos-15', 'harness_repository': 'o/h', 'harness_commit': 'a' * 40},
-            {'runner': 'macos-15', 'harness_repository': '', 'harness_commit': ''},
-            {'runner': 'macos-15', 'harness_repository': 'o/h', 'harness_commit': 'd' * 40}])
-        self.assertEqual(bootstrap_proof.runtime_entries([entries[0], entries[5]]), [])
+            {'runner': 'ubuntu-24.04', 'platform': 'linux-x64', 'harness_repository': 'o/h', 'harness_commit': 'a' * 40},
+            {'runner': 'macos-15', 'platform': 'macos-arm64', 'harness_repository': 'o/h', 'harness_commit': 'a' * 40},
+            {'runner': 'macos-15', 'platform': 'macos-arm64', 'harness_repository': '', 'harness_commit': ''},
+            {'runner': 'macos-15', 'platform': 'macos-arm64', 'harness_repository': 'o/h', 'harness_commit': 'd' * 40}])
+        self.assertEqual(bootstrap_proof.runtime_entries([entries[6]]), [])
 
     def test_the_receipt_names_the_checkout_tree(self) -> None:
         directory: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()

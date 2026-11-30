@@ -31,7 +31,7 @@ name: Harness native build
 #   its own keg, which a toolchain file finds beside llvm@22's; not put on
 #   PATH), and the macOS 14 minimum runtimes built by
 #   harness/build_macos_runtimes.py into .build/toolchain/ (cached; the
-#   macos-runtime job builds them, build only restores them), whose
+#   runtime job builds them, build only restores them), whose
 #   prefix is <env_prefix>_LLVM_RUNTIME, the variable harness/cmake/llvm22.cmake
 #   reads.
 # - Linux: the project file's [linux_packages.<linux_profile>] packages and
@@ -39,7 +39,7 @@ name: Harness native build
 #   downloaded packages kept in an Actions cache; linux_display runs the build
 #   command under Xvfb. Those packages are only the bootstrap compiler: the
 #   C++ runtime is the static PIC archives harness/build_linux_runtimes.py
-#   builds into .build/toolchain/ (cached), whose prefix is
+#   builds into .build/toolchain/ (cached; built by the runtime job), whose prefix is
 #   <env_prefix>_LLVM_RUNTIME, as on macOS.
 #
 # Every host then checks the compiler (harness/compiler_identity.py: clang
@@ -65,8 +65,9 @@ name: Harness native build
 # anything is missing, build runs as before. Without these inputs nothing
 # changes.
 #
-# The macOS runtimes are built only by the macos-runtime job, when their
-# cache key has no cache yet; build restores them and never builds them.
+# The C++ runtime (macOS or Linux) is built only by the runtime job, when
+# its cache key has no cache yet; build restores it under the key and path
+# that job computed, and never builds it.
 on:
   workflow_call:
     inputs:
@@ -245,17 +246,27 @@ jobs:
         with:
           path: .ccache
           key: ${{ steps.keys.outputs.objects }}${{ github.sha }}
-  # The macOS 14 runtimes in a job of their own (owner, 2026-11-30: every job,
-  # cold ones included, under the 30-minute budget): built here only when
-  # their cache key (the compiler identity and the harness's runtime scripts)
-  # has no cache yet, and saved under the key build restores. build never
-  # builds them; it restores them or stops. The build itself took 1 to 2
-  # minutes in this repository's runs to 2026-11-30.
-  macos-runtime:
+  # The C++ runtime in a job of their own (owner, 2026-11-30: every job,
+  # cold ones included, under the 30-minute budget): the macOS 14 runtimes,
+  # or the static Linux runtimes, built here only when their cache key (the
+  # compiler identity and the harness's runtime scripts) has no cache yet,
+  # and saved. The key, the path and the compiler identity are computed once,
+  # here, and build restores under exactly that key and path, so the two
+  # cannot diverge; build never builds the runtime, it restores it or stops.
+  # The builds took 1 to 2 minutes (macOS) and under one (Linux) in this
+  # repository's runs to 2026-11-30.
+  runtime:
     needs: main-cache
-    if: ${{ !cancelled() && startsWith(inputs.platform, 'macos-') && inputs.macos_runtimes && needs.main-cache.outputs.handed != 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.main-cache.outputs.handed != 'true'
+      && ((startsWith(inputs.platform, 'macos-') && inputs.macos_runtimes)
+      || (startsWith(inputs.platform, 'linux-') && inputs.linux_runtimes)) }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
+    outputs:
+      key: ${{ steps.name.outputs.key }}
+      path: ${{ steps.name.outputs.path }}
+      identity: ${{ steps.compiler.outputs.identity }}
     env:
       HARNESS_WORKSPACE: ${{ github.workspace }}
       HARNESS_PROJECT: ${{ github.workspace }}/${{ inputs.project }}
@@ -305,39 +316,84 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               output.write('name=' + product.name + '\n')
           EOF
-      # build's toolchain, so the compiler identity in the key is the one build computes.
+      # build's toolchain, so the compiler that builds the runtime is build's.
       - name: Install macOS dependencies
+        if: runner.os == 'macOS'
         env:
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
           brew install cmake ninja ccache llvm@22 lld@22
           echo "$(brew --prefix llvm@22)/bin" >> "$GITHUB_PATH"
+      - name: Name the Linux package cache
+        id: linux-image
+        if: runner.os == 'Linux'
+        run: echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      # build's package cache, restored only: build saves it.
+      - uses: actions/cache/restore@v4
+        if: runner.os == 'Linux'
+        with:
+          path: ${{ runner.temp }}/apt-archives
+          key: ${{ steps.project.outputs.name }}-debs-v1-${{ inputs.linux_profile }}-${{ runner.arch }}-${{ hashFiles(format('{0}/harness/install_linux_ci_packages.sh', inputs.harness_path), inputs.project) }}-${{ steps.linux-image.outputs.image }}
+          restore-keys: ${{ steps.project.outputs.name }}-debs-v1-${{ inputs.linux_profile }}-${{ runner.arch }}-${{ hashFiles(format('{0}/harness/install_linux_ci_packages.sh', inputs.harness_path), inputs.project) }}-
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        env:
+          PROFILE: ${{ inputs.linux_profile }}
+        run: sh "$HARNESS_ROOT/harness/install_linux_ci_packages.sh" "$PROFILE" "$RUNNER_TEMP/apt-archives"
       - name: Identify and verify the LLVM release compiler
         id: compiler
         run: python "$HARNESS_ROOT/harness/compiler_identity.py"
+      # The keys build used before this job existed, so existing caches still hit.
+      - name: Name the runtime cache
+        id: name
+        env:
+          NAME: ${{ steps.project.outputs.name }}
+          PLATFORM: ${{ inputs.platform }}
+          IDENTITY: ${{ steps.compiler.outputs.identity }}
+          MACOS_SCRIPTS: ${{ hashFiles(format('{0}/harness/build_macos_runtimes.py', inputs.harness_path), format('{0}/harness/macos_runtime_manifest.py', inputs.harness_path)) }}
+          LINUX_SCRIPTS: ${{ hashFiles(format('{0}/harness/build_linux_runtimes.py', inputs.harness_path), format('{0}/harness/linux_runtime_manifest.py', inputs.harness_path), format('{0}/harness/macos_runtime_manifest.py', inputs.harness_path)) }}
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            path=.build/toolchain/llvm-22.1.8-macos14
+            key="$NAME-runtimes-v1-$PLATFORM-$IDENTITY-$MACOS_SCRIPTS"
+          else
+            directory="$(python "$HARNESS_ROOT/harness/linux_runtime_manifest.py" --directory-name)"
+            path=".build/toolchain/$directory"
+            key="$NAME-linux-runtimes-v1-$directory-$IDENTITY-$LINUX_SCRIPTS"
+          fi
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "Runtime $key at $path"
       - uses: actions/cache/restore@v4
         id: runtime
         with:
-          path: .build/toolchain/llvm-22.1.8-macos14
-          key: ${{ steps.project.outputs.name }}-runtimes-v1-${{ inputs.platform }}-${{ steps.compiler.outputs.identity }}-${{ hashFiles(format('{0}/harness/build_macos_runtimes.py', inputs.harness_path), format('{0}/harness/macos_runtime_manifest.py', inputs.harness_path)) }}
+          path: ${{ steps.name.outputs.path }}
+          key: ${{ steps.name.outputs.key }}
           lookup-only: true
-      - name: Build minimum-compatible macOS runtimes
+      - name: Build the runtime
         id: build-runtime
         if: steps.runtime.outputs.cache-hit != 'true'
+        env:
+          RUNTIME_PATH: ${{ steps.name.outputs.path }}
         run: |
-          runtime="$PWD/.build/toolchain/llvm-22.1.8-macos14"
-          python "$HARNESS_ROOT/harness/build_macos_runtimes.py" --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$runtime" --jobs 4
-          python "$HARNESS_ROOT/harness/macos_runtime_manifest.py" "$runtime"
-          python "$HARNESS_ROOT/harness/audit_macos_minimum.py" "$runtime/lib"
+          runtime="$PWD/$RUNTIME_PATH"
+          if [ "$RUNNER_OS" = macOS ]; then
+            python "$HARNESS_ROOT/harness/build_macos_runtimes.py" --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$runtime" --jobs 4
+            python "$HARNESS_ROOT/harness/macos_runtime_manifest.py" "$runtime"
+            python "$HARNESS_ROOT/harness/audit_macos_minimum.py" "$runtime/lib"
+          else
+            python "$HARNESS_ROOT/harness/build_linux_runtimes.py" --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$runtime" --jobs 4
+            python "$HARNESS_ROOT/harness/linux_runtime_manifest.py" "$runtime"
+          fi
       - uses: actions/cache/save@v4
         if: steps.build-runtime.outcome == 'success'
         with:
-          path: .build/toolchain/llvm-22.1.8-macos14
-          key: ${{ steps.runtime.outputs.cache-primary-key }}
+          path: ${{ steps.name.outputs.path }}
+          key: ${{ steps.name.outputs.key }}
   build:
-    needs: [main-cache, macos-runtime]
-    if: ${{ !cancelled() && needs.main-cache.outputs.handed != 'true' && needs.macos-runtime.result != 'failure' }}
+    needs: [main-cache, runtime]
+    if: ${{ !cancelled() && needs.main-cache.outputs.handed != 'true' && needs.runtime.result != 'failure' }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     env:
@@ -477,12 +533,27 @@ jobs:
           echo "HARNESS_ENV_PREFIX=$ENV_PREFIX" >> "$GITHUB_ENV"
           echo "${ENV_PREFIX}_LLVM_RUNTIME=$PWD/.build/toolchain/$directory" >> "$GITHUB_ENV"
           echo "directory=$directory" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
-        if: runner.os == 'Linux' && inputs.linux_runtimes
+      # The runtime job built and saved the runtime under this key and path,
+      # computed there once; build never builds it. A compiler identity that
+      # differs from the runtime job's is named (the runtime's manifest check
+      # below still decides).
+      - name: Compare the compiler identity with the runtime job's
+        if: needs.runtime.result == 'success'
+        shell: bash
+        env:
+          RUNTIME_IDENTITY: ${{ needs.runtime.outputs.identity }}
+          BUILD_IDENTITY: ${{ steps.compiler.outputs.identity }}
+        run: |
+          if [ "$RUNTIME_IDENTITY" != "$BUILD_IDENTITY" ]; then
+            echo "::warning title=Runtime identity::the runtime job's compiler identity $RUNTIME_IDENTITY differs from build's $BUILD_IDENTITY; restoring the runtime job's runtime"
+          fi
+      - uses: actions/cache/restore@v4
+        if: needs.runtime.result == 'success'
         with:
-          path: .build/toolchain/${{ steps.linux-runtime.outputs.directory }}
-          key: ${{ steps.project.outputs.name }}-linux-runtimes-v1-${{ steps.linux-runtime.outputs.directory }}-${{ steps.compiler.outputs.identity }}-${{ hashFiles(format('{0}/harness/build_linux_runtimes.py', inputs.harness_path), format('{0}/harness/linux_runtime_manifest.py', inputs.harness_path), format('{0}/harness/macos_runtime_manifest.py', inputs.harness_path)) }}
-      - name: Build the static Linux runtimes
+          path: ${{ needs.runtime.outputs.path }}
+          key: ${{ needs.runtime.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Verify the static Linux runtimes
         if: runner.os == 'Linux' && inputs.linux_runtimes
         shell: bash
         env:
@@ -490,17 +561,7 @@ jobs:
         run: |
           variable="${ENV_PREFIX}_LLVM_RUNTIME"
           runtime="${!variable}"
-          if [ ! -f "$runtime/runtime-manifest.json" ]; then
-            python "$HARNESS_ROOT/harness/build_linux_runtimes.py" --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$runtime" --jobs 4
-          fi
           python "$HARNESS_ROOT/harness/linux_runtime_manifest.py" "$runtime"
-      # Built and saved by macos-runtime under this key; never built here.
-      - uses: actions/cache/restore@v4
-        if: runner.os == 'macOS' && inputs.macos_runtimes
-        with:
-          path: .build/toolchain/llvm-22.1.8-macos14
-          key: ${{ steps.project.outputs.name }}-runtimes-v1-${{ inputs.platform }}-${{ steps.compiler.outputs.identity }}-${{ hashFiles(format('{0}/harness/build_macos_runtimes.py', inputs.harness_path), format('{0}/harness/macos_runtime_manifest.py', inputs.harness_path)) }}
-          fail-on-cache-miss: true
       - name: Verify the minimum-compatible macOS runtimes
         if: runner.os == 'macOS' && inputs.macos_runtimes
         shell: bash

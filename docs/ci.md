@@ -44,9 +44,10 @@ build command. Call it once per host, usually from a matrix.
 
 Per host it restores the Windows CLANG64 toolchain, or installs Homebrew
 `llvm@22` and `lld@22`, or the project's Ubuntu packages with
-apt.llvm.org's `clang-22`; restores the C++ runtime (on macOS the
-`macos-runtime` job builds it when its cache misses, so `build` never does;
-on Linux `build` builds it on a miss); checks the
+apt.llvm.org's `clang-22`; restores the C++ runtime (the `runtime` job
+builds it, macOS or Linux, only when its cache misses, and passes `build`
+the key, the path and its compiler identity, so `build` never builds it and
+restores exactly what that job saved); checks the
 compiler (`harness/compiler_identity.py`); restores the install caches and
 the ccache directory; runs `build_command` with `HARNESS_CACHE` and
 `HARNESS_TOOLCHAIN_IDENTITY` set; and saves the ccache directory on a push.
@@ -265,9 +266,9 @@ fit:
 | Job | Timeout | Warm | Cold | What makes it fit |
 |---|---|---|---|---|
 | `native` (example, app template) | 50 | 1 to 3 min | 17 to 35 min | The install cache (GUI.Forms built from source, keyed by the lock and the compiler identity) and the ccache directory, restored from main's newest entry; on a covered push, both handed on by the pull request, so main never builds cold |
-| `macos-runtime` (`harness-native.yml`, `bootstrap.yml`) | 20 | under 1 min | about 3 to 5 min | Builds the macOS runtime only when its cache key has none (the build itself took 1 to 2 minutes), so `build` and the proof job only restore it |
+| `runtime` (`harness-native.yml`, `harness-state-machines.yml`, `bootstrap.yml`) | 20 | 1 to 2 min (toolchain install and lookup) | about 3 to 5 min | Builds the macOS or Linux runtime only when its cache key has none (the builds themselves took 1 to 2 minutes on macOS, under one on Linux), so `build`, the gate and the proof job only restore it |
 | `state-machines` (example, app template) | 40 | under 1 min | about 18 min | The same install cache; it configures but does not build |
-| `bootstrap` (`bootstrap.yml`) | 50 | 14 to 44 min | see below | The product's published compiler cache (or, until its lock pins a project file that names one, the warm one), the runtime `macos-runtime` built, the cached Ubuntu packages, and a plan that runs it only when a bootstrap input changed |
+| `bootstrap` (`bootstrap.yml`) | 50 | 14 to 44 min | see below | The product's published compiler cache (or, until its lock pins a project file that names one, the warm one), the runtime the `runtime` job built, the cached Ubuntu packages, and a plan that runs it only when a bootstrap input changed |
 
 Warm and cold are the job times of this repository's runs from 2026-11-09
 to 2026-11-30 (the bootstrap: its 40 most recent jobs). Cold is the first
@@ -275,24 +276,56 @@ run after the GUI.Forms lock or the compiler changes, when the install
 cache misses and GUI.Forms builds from source; it fits the 50 minutes, but
 not the 30, so a lock bump is one slow run and the next is warm again.
 
+**Why the cold native build still compiles GUI.Forms.** The 17 to 35
+minutes are `example_app/fetch_sdk.py` building GUI.Forms from the source
+SDK release `example_app/gui_forms.lock` pins (v1.0.1649). Linking a
+prebuilt SDK instead was weighed (2026-11-30) and left as a design decision,
+not built:
+
+- nothing prebuilt is published for that lock: GUI.Forms releases its SDK as
+  source, and the `build-<sha>` pre-release of v1.0.1649's commit
+  (8b920c0) carries compiler caches and the Windows toolchain but no
+  `gui-forms-sdk-<platform>` archive (those began later, for main commits
+  only, not release tags);
+- a prebuilt SDK is tied to the producer's toolchain: the same clang build
+  (Homebrew's `llvm@22` and apt.llvm.org's `clang-22` move between
+  rebuilds), the same C++ runtime (the macOS 14 runtime, the static Linux
+  runtime, and on Windows the MSVC target on STXlib's own runtime with its
+  toolchain files), so the consumer's compiler identity and runtime must be
+  matched to the producer's, or the SDK refused, which `fetch_sdk.py`'s
+  build record does not do today.
+
+Either GUI.Forms publishes a binary SDK per release tag with its toolchain
+identity, or the example pins a main commit whose `build-<sha>` carries one;
+then a cold native job is a download and the example's own build, a few
+minutes. Until then the lock bump's one cold build (in its pull request
+only, since main takes its installs) is over 30 minutes on its slowest
+platform.
+
 **The cold case of the bootstrap proof.** Two pieces of cold work used to
 sit inside a proof job, and both have moved out (owner, 2026-11-30: every
 job, cold ones included, under the 30-minute budget):
 
-- **The macOS runtime is built by its own job.** `bootstrap.yml`'s plan
-  names, for each macOS job, the harness whose runtime scripts the
-  bootstrap will run (the product's `harness.lock` commit, or this harness
-  without a lock), and writes one `macos-runtime` job per distinct harness
-  (`bootstrap_proof.py` `runtimes`). That job builds the runtime with
-  those scripts only when the cache keyed by their content
-  (`bootstrap-macos-runtime-v2-<digest>`) has none, and saves it; the proof
-  job restores it under the same key with `fail-on-cache-miss`, and never
-  builds it. `build_macos_runtime` now rebuilds it in `macos-runtime`,
-  under a key of that run's own. `harness-native.yml` does the same for a
-  product's native build: its `macos-runtime` job builds and saves the
-  runtime on a cache miss, and `build` only restores it. The build itself
-  took 1 to 2 minutes in this repository's runs, so the job takes about 3
-  to 5 minutes cold (with Homebrew's toolchain) and well under one warm.
+- **The C++ runtime is built by its own job.** `bootstrap.yml`'s plan
+  names, for each macOS and Linux job, the harness whose runtime scripts
+  the bootstrap will run (the product's `harness.lock` commit, or this
+  harness without a lock), and writes one `runtime` job per platform and
+  distinct harness (`bootstrap_proof.py` `runtimes`). That job builds the
+  runtime with those scripts only when the cache keyed by their content
+  (`bootstrap-macos-runtime-v2-<digest>`, or
+  `bootstrap-linux-runtime-v2-<arch>-<image>-<digest>`) has none, and
+  saves it; the proof job restores it under the same key with
+  `fail-on-cache-miss`, and never builds it. `build_macos_runtime` now
+  rebuilds the macOS one in `runtime`, under a key of that run's own.
+  `harness-native.yml` and `harness-state-machines.yml` do the same for a
+  product's native build and gate: their `runtime` job builds and saves
+  the runtime on a cache miss under the keys `build` used before, and
+  passes the key and path (and, in `harness-native.yml`, its compiler
+  identity, which `build` compares with its own and names when they
+  differ) to the job that restores it. The builds took 1 to 2 minutes
+  (macOS) and under one (Linux) in this repository's runs, so the job
+  takes about 3 to 5 minutes cold and 1 to 2 warm (it installs the
+  toolchain to compute the compiler identity in the key).
 - **file_manager publishes its compiler cache.** Its `native-builds.yml`
   archives the build's working set, `file-manager-cache-<platform>.tar.gz`,
   into the `build-<sha>` pre-release on every passing push to main, as

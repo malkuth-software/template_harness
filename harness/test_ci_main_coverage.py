@@ -395,9 +395,9 @@ class WorkflowTests(unittest.TestCase):
 
     def test_build_runs_unless_main_cache_took_the_pull_requests_build(self) -> None:
         names: list[str] = job_names(self.native)
-        self.assertEqual(names, ['main-cache', 'macos-runtime', 'build'])
+        self.assertEqual(names, ['main-cache', 'runtime', 'build'])
         main_cache: str = job_text(self.native, 'main-cache')
-        runtime: str = job_text(self.native, 'macos-runtime')
+        runtime: str = job_text(self.native, 'runtime')
         build: str = job_text(self.native, 'build')
         self.assertIn("    if: inputs.main_cache_run != ''\n", main_cache)
         # A called job asking for more than a caller grants fails every caller's run at start.
@@ -405,27 +405,45 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn('    permissions:', runtime)
         self.assertNotIn('    permissions:', build)
         self.assertIn('    needs: main-cache\n', runtime)
-        self.assertIn("needs.main-cache.outputs.handed != 'true' }}\n", runtime)
-        self.assertIn('    needs: [main-cache, macos-runtime]\n', build)
+        self.assertIn("needs.main-cache.outputs.handed != 'true'", runtime)
+        self.assertIn('    needs: [main-cache, runtime]\n', build)
         self.assertIn("    if: ${{ !cancelled() && needs.main-cache.outputs.handed != 'true' && "
-                      "needs.macos-runtime.result != 'failure' }}\n", build)
+                      "needs.runtime.result != 'failure' }}\n", build)
 
-    def test_only_macos_runtime_builds_the_macos_runtime(self) -> None:
-        runtime: str = job_text(self.native, 'macos-runtime')
+    def test_only_the_runtime_job_builds_the_runtime(self) -> None:
+        runtime: str = job_text(self.native, 'runtime')
         build: str = job_text(self.native, 'build')
-        self.assertIn('build_macos_runtimes.py', runtime)
-        self.assertNotIn('build_macos_runtimes.py --work', build)
-        key: str = ("key: ${{ steps.project.outputs.name }}-runtimes-v1-${{ inputs.platform }}-"
-                    "${{ steps.compiler.outputs.identity }}-${{ hashFiles(format('{0}/harness/build_macos_runtimes.py', "
-                    "inputs.harness_path), format('{0}/harness/macos_runtime_manifest.py', inputs.harness_path)) }}\n")
-        # The same key on both sides, and the same path (actions/cache versions an entry by its paths).
-        self.assertIn(key, runtime)
-        self.assertIn(key, build)
+        self.assertIn('build_macos_runtimes.py" --work', runtime)
+        self.assertIn('build_linux_runtimes.py" --work', runtime)
+        self.assertNotIn('build_macos_runtimes.py" --work', build)
+        self.assertNotIn('build_linux_runtimes.py" --work', build)
+        # The key, the path and the identity are computed once, in the runtime job, and build restores
+        # under exactly those (actions/cache versions an entry by its paths).
+        self.assertIn('      key: ${{ steps.name.outputs.key }}\n', runtime)
+        self.assertIn('      path: ${{ steps.name.outputs.path }}\n', runtime)
+        self.assertIn('      identity: ${{ steps.compiler.outputs.identity }}\n', runtime)
         self.assertIn('          lookup-only: true\n', runtime)
-        self.assertIn('          key: ${{ steps.runtime.outputs.cache-primary-key }}\n', runtime)
-        restore: str = build[build.index('        with:\n          path: .build/toolchain/llvm-22.1.8-macos14\n'):]
-        self.assertIn('          fail-on-cache-miss: true\n', restore[:restore.index('      - name:')])
-        self.assertEqual(runtime.count('          path: .build/toolchain/llvm-22.1.8-macos14\n'), 2)
+        restore: str = build[build.index('          path: ${{ needs.runtime.outputs.path }}\n'):]
+        restore = restore[:restore.index('      - name:')]
+        self.assertIn('          key: ${{ needs.runtime.outputs.key }}\n', restore)
+        self.assertIn('          fail-on-cache-miss: true\n', restore)
+        self.assertIn('RUNTIME_IDENTITY: ${{ needs.runtime.outputs.identity }}', build)
+        # The keys build used before the runtime job, so existing caches still hit.
+        self.assertIn('key="$NAME-runtimes-v1-$PLATFORM-$IDENTITY-$MACOS_SCRIPTS"', runtime)
+        self.assertIn('key="$NAME-linux-runtimes-v1-$directory-$IDENTITY-$LINUX_SCRIPTS"', runtime)
+
+    def test_the_state_machine_gate_only_restores_the_runtime(self) -> None:
+        gate_workflow: str = (WORKFLOWS / 'harness-state-machines.yml').read_text(encoding='utf-8')
+        self.assertEqual(job_names(gate_workflow), ['runtime', 'state-machines'])
+        runtime: str = job_text(gate_workflow, 'runtime')
+        gate: str = job_text(gate_workflow, 'state-machines')
+        self.assertIn('build_linux_runtimes.py" --work', runtime)
+        self.assertNotIn('build_linux_runtimes.py" --work', gate)
+        self.assertIn('    needs: runtime\n', gate)
+        self.assertIn('          key: ${{ needs.runtime.outputs.key }}\n', gate)
+        self.assertIn('          fail-on-cache-miss: true\n', gate)
+        # The native runtime job's Linux key, so the two share one cache.
+        self.assertIn('echo "key=$NAME-linux-runtimes-v1-$directory-$IDENTITY-$SCRIPTS"', runtime)
 
     def test_a_pull_request_hands_on_installs_main_lacks_and_main_saves_them_first(self) -> None:
         build: str = job_text(self.native, 'build')
@@ -447,40 +465,6 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("steps.saved-installs.outputs.cache-hit == 'true'", main_cache)
         self.assertLess(main_cache.index('          key: ${{ steps.keys.outputs.installs }}\n          lookup-only'),
                         main_cache.index('id: decide'))
-
-
-class BootstrapRuntimeTests(unittest.TestCase):
-    """bootstrap.yml: the macos-runtime job builds the macOS runtime; a proof job only restores it."""
-
-    def setUp(self) -> None:
-        self.bootstrap: str = (WORKFLOWS / 'bootstrap.yml').read_text(encoding='utf-8')
-
-    def test_the_proof_job_never_builds_the_runtime(self) -> None:
-        self.assertEqual(job_names(self.bootstrap), ['plan', 'macos-runtime', 'bootstrap'])
-        runtime: str = job_text(self.bootstrap, 'macos-runtime')
-        proof: str = job_text(self.bootstrap, 'bootstrap')
-        self.assertIn('build_macos_runtimes.py', runtime)
-        self.assertNotIn('build_macos_runtimes.py" --work', proof)
-        self.assertNotIn('macos-runtime sh -c', proof)
-        self.assertIn('    needs: [plan, macos-runtime]\n', proof)
-        self.assertIn('          fail-on-cache-miss: true\n', proof)
-        self.assertIn('      matrix: ${{ fromJSON(needs.plan.outputs.runtimes) }}\n', runtime)
-
-    def test_both_jobs_name_the_runtime_cache_alike(self) -> None:
-        runtime: str = job_text(self.bootstrap, 'macos-runtime')
-        proof: str = job_text(self.bootstrap, 'bootstrap')
-        line: str
-        for line in ['digest=$(cat "$scripts/build_macos_runtimes.py" "$scripts/macos_runtime_manifest.py" '
-                     '| shasum -a 256 | cut -c1-16)',
-                     'key="bootstrap-macos-runtime-v2-$digest"',
-                     'if [ "$REBUILD" = true ]; then key="$key-run$GITHUB_RUN_ID"; fi',
-                     "PINNED: ${{ matrix.harness_commit != '' }}",
-                     'REBUILD: ${{ inputs.build_macos_runtime == true }}',
-                     'path: ws/.build/toolchain/llvm-22.1.8-macos14']:
-            self.assertIn(line, runtime)
-            self.assertIn(line, proof)
-        self.assertIn('scripts=pinned/harness', runtime)
-        self.assertIn('scripts=ws/template_harness/harness', proof)
 
     def test_main_cache_saves_under_the_key_build_saves(self) -> None:
         build: str = job_text(self.native, 'build')
@@ -506,6 +490,45 @@ class BootstrapRuntimeTests(unittest.TestCase):
         self.assertIn("if: steps.hand.outcome == 'success'", hand)
         # The clock starts before anything is restored, so the eviction keeps what the job used.
         self.assertLess(build.index('HARNESS_JOB_START=$(date +%s)'), build.index('actions/cache'))
+
+
+class BootstrapRuntimeTests(unittest.TestCase):
+    """bootstrap.yml: the runtime job builds the macOS and Linux runtimes; a proof job only restores them."""
+
+    def setUp(self) -> None:
+        self.bootstrap: str = (WORKFLOWS / 'bootstrap.yml').read_text(encoding='utf-8')
+
+    def test_the_proof_job_never_builds_a_runtime(self) -> None:
+        self.assertEqual(job_names(self.bootstrap), ['plan', 'runtime', 'bootstrap'])
+        runtime: str = job_text(self.bootstrap, 'runtime')
+        proof: str = job_text(self.bootstrap, 'bootstrap')
+        self.assertIn('build_macos_runtimes.py" --work', runtime)
+        self.assertIn('build_linux_runtimes.py" --work', runtime)
+        self.assertNotIn('runtimes.py" --work', proof)
+        self.assertNotIn('macos-runtime sh -c', proof)
+        self.assertNotIn('linux-runtime sh -c', proof)
+        self.assertIn('    needs: [plan, runtime]\n', proof)
+        self.assertEqual(proof.count('          fail-on-cache-miss: true\n'), 2)
+        self.assertIn('      matrix: ${{ fromJSON(needs.plan.outputs.runtimes) }}\n', runtime)
+
+    def test_both_jobs_name_the_runtime_caches_alike(self) -> None:
+        runtime: str = job_text(self.bootstrap, 'runtime')
+        proof: str = job_text(self.bootstrap, 'bootstrap')
+        line: str
+        for line in ['digest=$(cat "$scripts/build_macos_runtimes.py" "$scripts/macos_runtime_manifest.py" '
+                     '| shasum -a 256 | cut -c1-16)',
+                     'key="bootstrap-macos-runtime-v2-$digest"',
+                     'if [ "$REBUILD" = true ]; then key="$key-run$GITHUB_RUN_ID"; fi',
+                     'digest=$(cat "$scripts/build_linux_runtimes.py" "$scripts/linux_runtime_manifest.py" '
+                     '| shasum -a 256 | cut -c1-16)',
+                     'key="bootstrap-linux-runtime-v2-$RUNNER_ARCH-$ImageOS-$ImageVersion-$digest"',
+                     'path="ws/.build/toolchain/$(python3 -B "$scripts/linux_runtime_manifest.py" --directory-name)"',
+                     "PINNED: ${{ matrix.harness_commit != '' }}",
+                     'ws/.build/toolchain/llvm-22.1.8-macos14']:
+            self.assertIn(line, runtime)
+            self.assertIn(line, proof)
+        self.assertIn('scripts=pinned/harness', runtime)
+        self.assertIn('scripts=ws/template_harness/harness', proof)
 
 
 if __name__ == '__main__':

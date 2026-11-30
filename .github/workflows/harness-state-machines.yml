@@ -26,7 +26,8 @@ name: Harness state-machine gate
 # installed and, with linux_runtimes (the default), the static LLVM runtime
 # harness/cmake/llvm22.cmake requires on Linux: built by
 # harness/build_linux_runtimes.py into .build/toolchain/, named by
-# <env_prefix>_LLVM_RUNTIME, as harness-native.yml does. The runtime and the
+# <env_prefix>_LLVM_RUNTIME, as harness-native.yml does: by the runtime job,
+# only when its cache key has none; the gate only restores it. The runtime and the
 # installs (install_cache_paths) are cached under harness-native.yml's keys
 # for the same platform, so a gate after a native build of the same inputs
 # restores them instead of building them again.
@@ -86,8 +87,111 @@ on:
 permissions:
   contents: read
 jobs:
+  # The static Linux runtime, as harness-native.yml's runtime job builds it:
+  # only when its cache key (harness-native.yml's: the compiler identity and
+  # the runtime scripts) has none, saved, and restored by the gate under the
+  # key and path computed here; the gate never builds it.
+  runtime:
+    if: inputs.linux_runtimes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      key: ${{ steps.name.outputs.key }}
+      path: ${{ steps.name.outputs.path }}
+    env:
+      HARNESS_WORKSPACE: ${{ github.workspace }}
+      HARNESS_PROJECT: ${{ github.workspace }}/${{ inputs.project }}
+      HARNESS_ROOT: ${{ github.workspace }}/${{ inputs.harness_path }}
+      CC: clang
+      CXX: clang++
+      OBJCXX: clang++
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ${{ inputs.product_path }}
+      - name: Read the harness pin
+        id: pin
+        if: inputs.harness_path != inputs.product_path
+        env:
+          LOCK: ${{ inputs.product_path }}/${{ inputs.harness_lock }}
+        run: |
+          python3 - "$LOCK" <<'EOF'
+          import os, sys, tomllib
+          with open(sys.argv[1], 'rb') as handle:
+              pin = tomllib.load(handle)['harness']
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('repository=' + pin['repository'] + '\n')
+              output.write('commit=' + pin['commit'] + '\n')
+          EOF
+      - uses: actions/checkout@v4
+        if: inputs.harness_path != inputs.product_path
+        with:
+          repository: ${{ steps.pin.outputs.repository }}
+          ref: ${{ steps.pin.outputs.commit }}
+          path: ${{ inputs.harness_path }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read the project's names
+        id: project
+        run: |
+          python3 - <<'EOF'
+          import os, sys
+          sys.path.insert(0, os.path.join(os.environ['HARNESS_ROOT'], 'harness'))
+          import project
+          product = project.current()
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('name=' + product.name + '\n')
+          EOF
+      - name: Name the Linux package cache
+        id: linux-image
+        run: echo "image=$ImageOS-$ImageVersion" >> "$GITHUB_OUTPUT"
+      # The gate's package cache, restored only: the gate saves it.
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/apt-archives
+          key: state-machines-debs-v1-${{ inputs.linux_profile }}-${{ runner.arch }}-${{ hashFiles(format('{0}/harness/install_linux_ci_packages.sh', inputs.harness_path), format('{0}/.github/workflows/harness-state-machines.yml', inputs.harness_path), inputs.project) }}-${{ steps.linux-image.outputs.image }}
+          restore-keys: state-machines-debs-v1-${{ inputs.linux_profile }}-${{ runner.arch }}-
+      - name: Install the configure step's packages
+        env:
+          PROFILE: ${{ inputs.linux_profile }}
+        run: sh "$HARNESS_ROOT/harness/install_linux_ci_packages.sh" "$PROFILE" "$RUNNER_TEMP/apt-archives"
+      - name: Identify the compiler
+        id: compiler
+        run: python3 "$HARNESS_ROOT/harness/compiler_identity.py"
+      - name: Name the runtime cache
+        id: name
+        env:
+          NAME: ${{ steps.project.outputs.name }}
+          IDENTITY: ${{ steps.compiler.outputs.identity }}
+          SCRIPTS: ${{ hashFiles(format('{0}/harness/build_linux_runtimes.py', inputs.harness_path), format('{0}/harness/linux_runtime_manifest.py', inputs.harness_path), format('{0}/harness/macos_runtime_manifest.py', inputs.harness_path)) }}
+        run: |
+          directory="$(python3 "$HARNESS_ROOT/harness/linux_runtime_manifest.py" --directory-name)"
+          echo "path=.build/toolchain/$directory" >> "$GITHUB_OUTPUT"
+          echo "key=$NAME-linux-runtimes-v1-$directory-$IDENTITY-$SCRIPTS" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: runtime
+        with:
+          path: ${{ steps.name.outputs.path }}
+          key: ${{ steps.name.outputs.key }}
+          lookup-only: true
+      - name: Build the static Linux runtimes
+        id: build-runtime
+        if: steps.runtime.outputs.cache-hit != 'true'
+        env:
+          RUNTIME_PATH: ${{ steps.name.outputs.path }}
+        run: |
+          python3 "$HARNESS_ROOT/harness/build_linux_runtimes.py" --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$PWD/$RUNTIME_PATH" --jobs 4
+          python3 "$HARNESS_ROOT/harness/linux_runtime_manifest.py" "$PWD/$RUNTIME_PATH"
+      - uses: actions/cache/save@v4
+        if: steps.build-runtime.outcome == 'success'
+        with:
+          path: ${{ steps.name.outputs.path }}
+          key: ${{ steps.name.outputs.key }}
   state-machines:
     name: state-machine-gate
+    needs: runtime
+    if: ${{ !cancelled() && needs.runtime.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ inputs.timeout_minutes }}
     env:
@@ -253,12 +357,14 @@ jobs:
           echo "HARNESS_ENV_PREFIX=$ENV_PREFIX" >> "$GITHUB_ENV"
           echo "${ENV_PREFIX}_LLVM_RUNTIME=$PWD/.build/toolchain/$directory" >> "$GITHUB_ENV"
           echo "directory=$directory" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
+      # The runtime job built and saved it under this key and path; never built here.
+      - uses: actions/cache/restore@v4
         if: steps.scope.outputs.scope != 'none' && inputs.linux_runtimes
         with:
-          path: .build/toolchain/${{ steps.linux-runtime.outputs.directory }}
-          key: ${{ steps.project.outputs.name }}-linux-runtimes-v1-${{ steps.linux-runtime.outputs.directory }}-${{ steps.compiler.outputs.identity }}-${{ hashFiles(format('{0}/harness/build_linux_runtimes.py', inputs.harness_path), format('{0}/harness/linux_runtime_manifest.py', inputs.harness_path), format('{0}/harness/macos_runtime_manifest.py', inputs.harness_path)) }}
-      - name: Build the static Linux runtimes
+          path: ${{ needs.runtime.outputs.path }}
+          key: ${{ needs.runtime.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Verify the static Linux runtimes
         if: steps.scope.outputs.scope != 'none' && inputs.linux_runtimes
         shell: bash
         env:
@@ -266,9 +372,6 @@ jobs:
         run: |
           variable="${ENV_PREFIX}_LLVM_RUNTIME"
           runtime="${!variable}"
-          if [ ! -f "$runtime/runtime-manifest.json" ]; then
-            python3 "$HARNESS_ROOT/harness/build_linux_runtimes.py" --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$runtime" --jobs 4
-          fi
           python3 "$HARNESS_ROOT/harness/linux_runtime_manifest.py" "$runtime"
       - uses: actions/cache@v4
         if: steps.scope.outputs.scope != 'none' && inputs.install_cache_paths != ''

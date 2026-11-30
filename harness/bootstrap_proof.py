@@ -30,9 +30,9 @@ whether the job keeps a warm compiler cache (warm_cache): only when the
 project file the bootstrap reads (the pinned harness's, or this one without
 a lock) names no published compiler cache, so its smoke build would
 otherwise compile its toolkit from nothing on every run. FILE also receives
-"runtimes=<JSON>" and "runtime_count=<jobs>": one macos-runtime job per
-distinct pinned harness among the macOS entries, which builds the macOS
-runtime with that harness's scripts so no proof job builds it.
+"runtimes=<JSON>" and "runtime_count=<jobs>": one runtime job per platform
+and distinct pinned harness among the macOS and Linux entries, which builds
+the C++ runtime with that harness's scripts so no proof job builds it.
 
 The proof is not repeated (owner, 2026-11-03):
 - --changed-from BASE: when no path changed from BASE to HEAD is a bootstrap
@@ -166,6 +166,8 @@ BOOTSTRAP_INPUTS: tuple[str, ...] = (
 BOOTSTRAP_WORKFLOW: str = '.github/workflows/bootstrap.yml'
 RECEIPT_PREFIX: str = 'bootstrap-receipt-'
 EMPTY_COMMIT: str = '0' * 40
+# The platforms whose C++ runtime bootstrap.yml's runtime job builds (Windows uses the toolchain's).
+RUNTIME_PLATFORM_PREFIXES: tuple[str, ...] = ('macos-', 'linux-')
 
 # The hosts every ready project is bootstrapped on.
 HOSTS: tuple[Host, ...] = (Host('windows-2022', 'windows-x64'), Host('macos-15', 'macos-arm64'),
@@ -430,18 +432,21 @@ def matrix_entries(projects: list[project.Project], github: GitHub) -> tuple[lis
 
 
 def runtime_entries(entries: list[dict[str, str]]) -> list[dict[str, str]]:
-    """One macos-runtime job per distinct pinned harness among the macOS entries, in matrix order."""
+    """One runtime job per platform and distinct pinned harness among the macOS and Linux entries, in
+    matrix order: the runtime job builds the C++ runtime those entries restore."""
     runtimes: list[dict[str, str]] = []
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, str]] = set()
     entry: dict[str, str]
     for entry in entries:
-        if not entry['platform'].startswith('macos-'):
+        if not entry['platform'].startswith(RUNTIME_PLATFORM_PREFIXES):
             continue
-        harness: tuple[str, str] = (entry.get('harness_repository', ''), entry.get('harness_commit', ''))
+        harness: tuple[str, str, str] = (entry['platform'], entry.get('harness_repository', ''),
+                                         entry.get('harness_commit', ''))
         if harness in seen:
             continue
         seen.add(harness)
-        runtimes.append({'runner': entry['runner'], 'harness_repository': harness[0], 'harness_commit': harness[1]})
+        runtimes.append({'runner': entry['runner'], 'platform': harness[0], 'harness_repository': harness[1],
+                         'harness_commit': harness[2]})
     return runtimes
 
 

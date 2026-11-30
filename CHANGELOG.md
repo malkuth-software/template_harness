@@ -97,15 +97,20 @@ and new form. Provisional rows there may change without an entry.
 ### Changed
 - No CI job builds cold work inline that a cache job can bring (owner,
   2026-11-30: every job, cold ones included, under the 30-minute budget).
-  `harness-native.yml` gains a `macos-runtime` job that builds the macOS
-  runtimes only when their cache key has none and saves them; `build`
-  restores them with `fail-on-cache-miss` and never builds them.
-  `bootstrap.yml` gains the same job, one per harness whose runtime
-  scripts a product's bootstrap runs (`bootstrap_proof.py` writes
-  `runtimes` and `runtime_count`, and each matrix entry names its pinned
+  `harness-native.yml` and `harness-state-machines.yml` gain a `runtime`
+  job that builds the C++ runtime (macOS 14 or static Linux) only when its
+  cache key has none and saves it, under the keys `build` used before; it
+  computes the key, the path and the compiler identity once and passes
+  them on, and `build` (or the gate) restores exactly that with
+  `fail-on-cache-miss` and never builds the runtime. `bootstrap.yml` gains
+  the same job, one per platform and harness whose runtime scripts a
+  product's bootstrap runs (`bootstrap_proof.py` writes `runtimes` and
+  `runtime_count`, and each matrix entry names its pinned
   `harness_repository` and `harness_commit`); the proof job restores the
-  runtime under `bootstrap-macos-runtime-v2-<digest of the two scripts>`
-  and never builds it (`build_macos_runtime` rebuilds it in that job).
+  runtime under `bootstrap-macos-runtime-v2-<digest>` or
+  `bootstrap-linux-runtime-v2-<arch>-<image>-<digest>` (the digest of the
+  pinned harness's runtime scripts) and never builds it
+  (`build_macos_runtime` rebuilds the macOS one in that job).
   The proof's warm compiler cache now follows the project file the
   bootstrap reads (the pinned harness's), and `projects/file_manager.toml`
   names `cache_asset_prefix = "file-manager-cache-"`: file_manager
