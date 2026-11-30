@@ -1,0 +1,484 @@
+﻿2026-11-30T04:35:23.1043531Z Current runner version: '2.338.2'
+2026-11-30T04:35:23.1062622Z ##[group]Runner Image Provisioner
+2026-11-30T04:35:23.1063386Z Hosted Compute Agent
+2026-11-30T04:35:23.1063882Z Version: 20261111.635
+2026-11-30T04:35:23.1064382Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-11-30T04:35:23.1064991Z Build Date: 2026-11-11T01:49:01Z
+2026-11-30T04:35:23.1065504Z Worker ID: {b0130552-e121-4704-830b-cf07372ced72}
+2026-11-30T04:35:23.1066040Z Region: us-west-2
+2026-11-30T04:35:23.1066483Z Cloud: AWS
+2026-11-30T04:35:23.1066878Z ##[endgroup]
+2026-11-30T04:35:23.1067800Z ##[group]Operating System
+2026-11-30T04:35:23.1068257Z Ubuntu
+2026-11-30T04:35:23.1068631Z 24.04.5
+2026-11-30T04:35:23.1069404Z LTS
+2026-11-30T04:35:23.1069815Z ##[endgroup]
+2026-11-30T04:35:23.1070289Z ##[group]Runner Image
+2026-11-30T04:35:23.1070746Z Image: ubuntu-24.04
+2026-11-30T04:35:23.1071158Z Version: 20261122.23.1
+2026-11-30T04:35:23.1072177Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261122.23/images/ubuntu/Ubuntu2404-Readme.md
+2026-11-30T04:35:23.1073361Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261122.23
+2026-11-30T04:35:23.1074138Z ##[endgroup]
+2026-11-30T04:35:23.1075034Z ##[group]GITHUB_TOKEN Permissions
+2026-11-30T04:35:23.1076720Z Actions: read
+2026-11-30T04:35:23.1077135Z Contents: read
+2026-11-30T04:35:23.1077577Z Metadata: read
+2026-11-30T04:35:23.1078095Z ##[endgroup]
+2026-11-30T04:35:23.1080002Z Secret source: Actions
+2026-11-30T04:35:23.1080713Z Cache mode: write
+2026-11-30T04:35:23.1081230Z Prepare workflow directory
+2026-11-30T04:35:23.1375340Z Prepare all required actions
+2026-11-30T04:35:23.1415178Z Getting action download info
+2026-11-30T04:35:23.5059328Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-11-30T04:35:24.8034440Z Download action repository 'actions/setup-python@v5' (SHA:a26af69be951a213d495a4c3e4e4022e16d87065)
+2026-11-30T04:35:24.9309738Z Download action repository 'actions/cache@v4' (SHA:0057852bfaa89a56745cba8c7296529d2fc39830)
+2026-11-30T04:35:25.1522386Z Complete job name: house-style
+2026-11-30T04:35:25.2156286Z ##[group]Run actions/checkout@v4
+2026-11-30T04:35:25.2156911Z with:
+2026-11-30T04:35:25.2157336Z   path: gui_forms
+2026-11-30T04:35:25.2157772Z   repository: malkuth-software/gui_forms
+2026-11-30T04:35:25.2161113Z   token: ***
+2026-11-30T04:35:25.2161529Z   ssh-strict: true
+2026-11-30T04:35:25.2161894Z   ssh-user: git
+2026-11-30T04:35:25.2162317Z   persist-credentials: true
+2026-11-30T04:35:25.2162730Z   clean: true
+2026-11-30T04:35:25.2163114Z   sparse-checkout-cone-mode: true
+2026-11-30T04:35:25.2163571Z   fetch-depth: 1
+2026-11-30T04:35:25.2163942Z   fetch-tags: false
+2026-11-30T04:35:25.2164339Z   show-progress: true
+2026-11-30T04:35:25.2164735Z   lfs: false
+2026-11-30T04:35:25.2165077Z   submodules: false
+2026-11-30T04:35:25.2165556Z   set-safe-directory: true
+2026-11-30T04:35:25.2165988Z   allow-unsafe-pr-checkout: false
+2026-11-30T04:35:25.2166618Z ##[endgroup]
+2026-11-30T04:35:28.7851120Z Syncing repository: malkuth-software/gui_forms
+2026-11-30T04:35:28.7853141Z ##[group]Getting Git version info
+2026-11-30T04:35:28.7853756Z Working directory is '/home/runner/work/gui_forms/gui_forms/gui_forms'
+2026-11-30T04:35:28.7854671Z [command]/usr/bin/git version
+2026-11-30T04:35:29.1996312Z git version 2.56.1
+2026-11-30T04:35:29.2025811Z ##[endgroup]
+2026-11-30T04:35:29.2032124Z Temporarily overriding HOME='/home/runner/work/_temp/627d5e60-bfd2-480c-9394-75fb488d569a' before making global git config changes
+2026-11-30T04:35:29.2032951Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-30T04:35:29.2033596Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/gui_forms/gui_forms/gui_forms
+2026-11-30T04:35:29.2314915Z ##[group]Initializing the repository
+2026-11-30T04:35:29.2317993Z [command]/usr/bin/git init /home/runner/work/gui_forms/gui_forms/gui_forms
+2026-11-30T04:35:29.2749076Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-11-30T04:35:29.2749958Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-11-30T04:35:29.2750377Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-11-30T04:35:29.2750776Z hint: call:
+2026-11-30T04:35:29.2751094Z hint:
+2026-11-30T04:35:29.2751474Z hint: 	git config --global init.defaultBranch <name>
+2026-11-30T04:35:29.2751764Z hint:
+2026-11-30T04:35:29.2752039Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-11-30T04:35:29.2752516Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-11-30T04:35:29.2752869Z hint:
+2026-11-30T04:35:29.2753088Z hint: 	git branch -m <name>
+2026-11-30T04:35:29.2753325Z hint:
+2026-11-30T04:35:29.2753636Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-11-30T04:35:29.2756171Z Initialized empty Git repository in /home/runner/work/gui_forms/gui_forms/gui_forms/.git/
+2026-11-30T04:35:29.2765280Z [command]/usr/bin/git remote add origin https://github.com/malkuth-software/gui_forms
+2026-11-30T04:35:29.2811061Z ##[endgroup]
+2026-11-30T04:35:29.2811579Z ##[group]Disabling automatic garbage collection
+2026-11-30T04:35:29.2814147Z [command]/usr/bin/git config --local gc.auto 0
+2026-11-30T04:35:29.2837120Z ##[endgroup]
+2026-11-30T04:35:29.2837538Z ##[group]Setting up auth
+2026-11-30T04:35:29.2843019Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-30T04:35:29.2871101Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-30T04:35:29.7334423Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-30T04:35:29.7369995Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-30T04:35:29.7527167Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-30T04:35:29.7550029Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-30T04:35:29.7699728Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-11-30T04:35:29.7726049Z ##[endgroup]
+2026-11-30T04:35:29.7726695Z ##[group]Fetching the repository
+2026-11-30T04:35:29.7737813Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +114be5c181cb09aee3ebb5ed481bd0b432808050:refs/remotes/pull/500/merge
+2026-11-30T04:35:32.6577829Z From https://github.com/malkuth-software/gui_forms
+2026-11-30T04:35:32.6578710Z  * [new ref]         114be5c181cb09aee3ebb5ed481bd0b432808050 -> pull/500/merge
+2026-11-30T04:35:32.6581604Z ##[endgroup]
+2026-11-30T04:35:32.6582248Z ##[group]Determining the checkout info
+2026-11-30T04:35:32.6584014Z ##[endgroup]
+2026-11-30T04:35:32.6597023Z [command]/usr/bin/git sparse-checkout disable
+2026-11-30T04:35:32.6669442Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-11-30T04:35:32.6694611Z ##[group]Checking out the ref
+2026-11-30T04:35:32.6698713Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/500/merge
+2026-11-30T04:35:33.0749473Z Note: switching to 'refs/remotes/pull/500/merge'.
+2026-11-30T04:35:33.0749866Z 
+2026-11-30T04:35:33.0750081Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-11-30T04:35:33.0750780Z changes and commit them, and you can discard any commits you make in this
+2026-11-30T04:35:33.0751248Z state without impacting any branches by switching back to a branch.
+2026-11-30T04:35:33.0751562Z 
+2026-11-30T04:35:33.0751782Z If you want to create a new branch to retain commits you create, you may
+2026-11-30T04:35:33.0752500Z do so (now or later) by using -c with the switch command. Example:
+2026-11-30T04:35:33.0752730Z 
+2026-11-30T04:35:33.0752905Z   git switch -c <new-branch-name>
+2026-11-30T04:35:33.0753045Z 
+2026-11-30T04:35:33.0753205Z Or undo this operation with:
+2026-11-30T04:35:33.0753432Z 
+2026-11-30T04:35:33.0753572Z   git switch -
+2026-11-30T04:35:33.0753737Z 
+2026-11-30T04:35:33.0753959Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-11-30T04:35:33.0754387Z 
+2026-11-30T04:35:33.0754734Z HEAD is now at 114be5c Merge f99916d63573102e44589e0a0af68c74b64a63f5 into ed39a9a270ec95a07594763cf21ad82e0981773e
+2026-11-30T04:35:33.0806031Z ##[endgroup]
+2026-11-30T04:35:33.0808709Z [command]/usr/bin/git log -1 --format=%H
+2026-11-30T04:35:33.0829651Z 114be5c181cb09aee3ebb5ed481bd0b432808050
+2026-11-30T04:35:33.1106467Z Prepare all required actions
+2026-11-30T04:35:33.1106954Z Getting action download info
+2026-11-30T04:35:33.2551222Z Download action repository 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-11-30T04:35:33.2905852Z ##[group]Run ./gui_forms/.github/actions/harness-checkout
+2026-11-30T04:35:33.2906222Z with:
+2026-11-30T04:35:33.2906440Z   product-path: gui_forms
+2026-11-30T04:35:33.2906659Z ##[endgroup]
+2026-11-30T04:35:33.2971165Z ##[start-action display=Run lock=$LOCK;id=harness.lock]
+2026-11-30T04:35:33.3009500Z ##[group]Run lock=$LOCK
+2026-11-30T04:35:33.3009861Z [36;1mlock=$LOCK[0m
+2026-11-30T04:35:33.3010357Z [36;1mrepositories=$(sed -n 's/^repository[[:space:]]*=[[:space:]]*"\([A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]*\)".*$/\1/p' "$lock")[0m
+2026-11-30T04:35:33.3010907Z [36;1mcommits=$(sed -n 's/^commit[[:space:]]*=[[:space:]]*"\([0-9a-f]\{40\}\)".*$/\1/p' "$lock")[0m
+2026-11-30T04:35:33.3011653Z [36;1mif [ -z "$repositories" ] || [ "$(printf '%s\n' "$repositories" | wc -l)" -ne 1 ]; then[0m
+2026-11-30T04:35:33.3012132Z [36;1m  echo "harness-checkout: $lock needs exactly one line repository = \"owner/name\"" >&2[0m
+2026-11-30T04:35:33.3012556Z [36;1m  exit 1[0m
+2026-11-30T04:35:33.3012823Z [36;1mfi[0m
+2026-11-30T04:35:33.3013096Z [36;1mif [ -z "$commits" ] || [ "$(printf '%s\n' "$commits" | wc -l)" -ne 1 ]; then[0m
+2026-11-30T04:35:33.3013735Z [36;1m  echo "harness-checkout: $lock needs exactly one line commit = \"<40 lowercase hexadecimal characters>\"" >&2[0m
+2026-11-30T04:35:33.3014153Z [36;1m  exit 1[0m
+2026-11-30T04:35:33.3014364Z [36;1mfi[0m
+2026-11-30T04:35:33.3014653Z [36;1mecho "repository=$repositories" >> "$GITHUB_OUTPUT"[0m
+2026-11-30T04:35:33.3014978Z [36;1mecho "commit=$commits" >> "$GITHUB_OUTPUT"[0m
+2026-11-30T04:35:33.6955349Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-30T04:35:33.6955713Z env:
+2026-11-30T04:35:33.6955987Z   LOCK: gui_forms/harness.lock
+2026-11-30T04:35:33.6956282Z ##[endgroup]
+2026-11-30T04:35:33.7113608Z ##[end-action id=harness.lock;outcome=success;conclusion=success;duration_ms=414]
+2026-11-30T04:35:33.7116397Z ##[start-action display=Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262;id=harness.__actions_checkout]
+2026-11-30T04:35:33.7181572Z ##[group]Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+2026-11-30T04:35:33.7181933Z with:
+2026-11-30T04:35:33.7182186Z   repository: malkuth-software/template_harness
+2026-11-30T04:35:33.7182531Z   ref: 03703edd9429d3d4767f3d06333107e742aa4a28
+2026-11-30T04:35:33.7182813Z   path: template_harness
+2026-11-30T04:35:33.7183066Z   persist-credentials: false
+2026-11-30T04:35:33.7184828Z   token: ***
+2026-11-30T04:35:33.7185042Z   ssh-strict: true
+2026-11-30T04:35:33.7185278Z   ssh-user: git
+2026-11-30T04:35:33.7185510Z   clean: true
+2026-11-30T04:35:33.7185820Z   sparse-checkout-cone-mode: true
+2026-11-30T04:35:33.7186098Z   fetch-depth: 1
+2026-11-30T04:35:33.7186322Z   fetch-tags: false
+2026-11-30T04:35:33.7186554Z   show-progress: true
+2026-11-30T04:35:33.7186773Z   lfs: false
+2026-11-30T04:35:33.7186961Z   submodules: false
+2026-11-30T04:35:33.7187217Z   set-safe-directory: true
+2026-11-30T04:35:33.7187567Z   allow-unsafe-pr-checkout: false
+2026-11-30T04:35:33.7188009Z ##[endgroup]
+2026-11-30T04:35:33.7833003Z Syncing repository: malkuth-software/template_harness
+2026-11-30T04:35:33.7833644Z ##[group]Getting Git version info
+2026-11-30T04:35:33.7834034Z Working directory is '/home/runner/work/gui_forms/gui_forms/template_harness'
+2026-11-30T04:35:33.7853422Z [command]/usr/bin/git version
+2026-11-30T04:35:33.7882399Z git version 2.56.1
+2026-11-30T04:35:33.7895738Z ##[endgroup]
+2026-11-30T04:35:33.7904391Z Temporarily overriding HOME='/home/runner/work/_temp/f10796f0-f8b8-42bc-81a0-380038e8b5df' before making global git config changes
+2026-11-30T04:35:33.7905321Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-30T04:35:33.7908401Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/gui_forms/gui_forms/template_harness
+2026-11-30T04:35:33.7935910Z ##[group]Initializing the repository
+2026-11-30T04:35:33.7938848Z [command]/usr/bin/git init /home/runner/work/gui_forms/gui_forms/template_harness
+2026-11-30T04:35:33.7963843Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-11-30T04:35:33.7964624Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-11-30T04:35:33.7965269Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-11-30T04:35:33.7965748Z hint: call:
+2026-11-30T04:35:33.7966027Z hint:
+2026-11-30T04:35:33.7966478Z hint: 	git config --global init.defaultBranch <name>
+2026-11-30T04:35:33.7966854Z hint:
+2026-11-30T04:35:33.7967120Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-11-30T04:35:33.7967585Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-11-30T04:35:33.7967963Z hint:
+2026-11-30T04:35:33.7968423Z hint: 	git branch -m <name>
+2026-11-30T04:35:33.7968673Z hint:
+2026-11-30T04:35:33.7968956Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-11-30T04:35:33.7969468Z Initialized empty Git repository in /home/runner/work/gui_forms/gui_forms/template_harness/.git/
+2026-11-30T04:35:33.7975219Z [command]/usr/bin/git remote add origin https://github.com/malkuth-software/template_harness
+2026-11-30T04:35:33.7997194Z ##[endgroup]
+2026-11-30T04:35:33.7997609Z ##[group]Disabling automatic garbage collection
+2026-11-30T04:35:33.8001608Z [command]/usr/bin/git config --local gc.auto 0
+2026-11-30T04:35:33.8024108Z ##[endgroup]
+2026-11-30T04:35:33.8024493Z ##[group]Setting up auth
+2026-11-30T04:35:33.8031390Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-30T04:35:33.8056921Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-30T04:35:33.8222135Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-30T04:35:33.8250640Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-30T04:35:33.8413325Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-30T04:35:33.8436271Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-30T04:35:33.8602011Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-11-30T04:35:33.8631902Z ##[endgroup]
+2026-11-30T04:35:33.8632581Z ##[group]Fetching the repository
+2026-11-30T04:35:33.8638832Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin 03703edd9429d3d4767f3d06333107e742aa4a28
+2026-11-30T04:35:34.4718310Z From https://github.com/malkuth-software/template_harness
+2026-11-30T04:35:34.4719104Z  * branch            03703edd9429d3d4767f3d06333107e742aa4a28 -> FETCH_HEAD
+2026-11-30T04:35:34.4722084Z ##[endgroup]
+2026-11-30T04:35:34.4722447Z ##[group]Determining the checkout info
+2026-11-30T04:35:34.4723650Z ##[endgroup]
+2026-11-30T04:35:34.4763823Z [command]/usr/bin/git sparse-checkout disable
+2026-11-30T04:35:34.4794875Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-11-30T04:35:34.4816759Z ##[group]Checking out the ref
+2026-11-30T04:35:34.4818935Z [command]/usr/bin/git checkout --progress --force 03703edd9429d3d4767f3d06333107e742aa4a28
+2026-11-30T04:35:34.5003086Z Note: switching to '03703edd9429d3d4767f3d06333107e742aa4a28'.
+2026-11-30T04:35:34.5003710Z 
+2026-11-30T04:35:34.5004503Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-11-30T04:35:34.5005449Z changes and commit them, and you can discard any commits you make in this
+2026-11-30T04:35:34.5006006Z state without impacting any branches by switching back to a branch.
+2026-11-30T04:35:34.5006444Z 
+2026-11-30T04:35:34.5006693Z If you want to create a new branch to retain commits you create, you may
+2026-11-30T04:35:34.5007240Z do so (now or later) by using -c with the switch command. Example:
+2026-11-30T04:35:34.5007499Z 
+2026-11-30T04:35:34.5007717Z   git switch -c <new-branch-name>
+2026-11-30T04:35:34.5007959Z 
+2026-11-30T04:35:34.5008082Z Or undo this operation with:
+2026-11-30T04:35:34.5008583Z 
+2026-11-30T04:35:34.5008683Z   git switch -
+2026-11-30T04:35:34.5008903Z 
+2026-11-30T04:35:34.5009146Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-11-30T04:35:34.5009534Z 
+2026-11-30T04:35:34.5009946Z HEAD is now at 03703ed Linker check: quote "-###" (unquoted, CMake read '#' as a comment, so clang got '-' and refused stdin)
+2026-11-30T04:35:34.5018597Z ##[endgroup]
+2026-11-30T04:35:34.5044614Z [command]/usr/bin/git log -1 --format=%H
+2026-11-30T04:35:34.5064342Z 03703edd9429d3d4767f3d06333107e742aa4a28
+2026-11-30T04:35:34.5073381Z ##[group]Removing auth
+2026-11-30T04:35:34.5074691Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-30T04:35:34.5099388Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-30T04:35:34.5252290Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-30T04:35:34.5273240Z http.https://github.com/.extraheader
+2026-11-30T04:35:34.5278388Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-11-30T04:35:34.5302205Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-30T04:35:34.5455354Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-30T04:35:34.5478078Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-30T04:35:34.5623446Z ##[endgroup]
+2026-11-30T04:35:34.5690539Z ##[end-action id=harness.__actions_checkout;outcome=success;conclusion=success;duration_ms=857]
+2026-11-30T04:35:34.5695013Z ##[start-action display=Run head=$(git -C template_harness rev-parse HEAD);id=harness.__run]
+2026-11-30T04:35:34.5714121Z ##[group]Run head=$(git -C template_harness rev-parse HEAD)
+2026-11-30T04:35:34.5714501Z [36;1mhead=$(git -C template_harness rev-parse HEAD)[0m
+2026-11-30T04:35:34.5714792Z [36;1mif [ "$head" != "$COMMIT" ]; then[0m
+2026-11-30T04:35:34.5715305Z [36;1m  echo "harness-checkout: template_harness is at $head, not the locked $COMMIT" >&2[0m
+2026-11-30T04:35:34.5715694Z [36;1m  exit 1[0m
+2026-11-30T04:35:34.5715911Z [36;1mfi[0m
+2026-11-30T04:35:34.5716264Z [36;1mecho "HARNESS_PROJECT=$WORKSPACE/template_harness/projects/gui_forms.toml" >> "$GITHUB_ENV"[0m
+2026-11-30T04:35:34.5716777Z [36;1mecho "HARNESS_WORKSPACE=$WORKSPACE" >> "$GITHUB_ENV"[0m
+2026-11-30T04:35:34.5717137Z [36;1mecho "template_harness at $COMMIT"[0m
+2026-11-30T04:35:34.5739840Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-30T04:35:34.5740158Z env:
+2026-11-30T04:35:34.5740390Z   COMMIT: 03703edd9429d3d4767f3d06333107e742aa4a28
+2026-11-30T04:35:34.5740898Z   WORKSPACE: /home/runner/work/gui_forms/gui_forms
+2026-11-30T04:35:34.5741175Z ##[endgroup]
+2026-11-30T04:35:34.5790375Z template_harness at 03703edd9429d3d4767f3d06333107e742aa4a28
+2026-11-30T04:35:34.5799282Z ##[end-action id=harness.__run;outcome=success;conclusion=success;duration_ms=10]
+2026-11-30T04:35:34.5883645Z ##[group]Run actions/setup-python@v5
+2026-11-30T04:35:34.5883924Z with:
+2026-11-30T04:35:34.5884396Z   python-version: 3.14
+2026-11-30T04:35:34.5884621Z   check-latest: false
+2026-11-30T04:35:34.5886296Z   token: ***
+2026-11-30T04:35:34.5886523Z   update-environment: true
+2026-11-30T04:35:34.5886801Z   allow-prereleases: false
+2026-11-30T04:35:34.5887049Z   freethreaded: false
+2026-11-30T04:35:34.5887262Z env:
+2026-11-30T04:35:34.5887583Z   HARNESS_PROJECT: /home/runner/work/gui_forms/gui_forms/template_harness/projects/gui_forms.toml
+2026-11-30T04:35:34.5888034Z   HARNESS_WORKSPACE: /home/runner/work/gui_forms/gui_forms
+2026-11-30T04:35:34.5888597Z ##[endgroup]
+2026-11-30T04:35:34.6929618Z ##[group]Installed versions
+2026-11-30T04:35:34.8741694Z (node:2352) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-30T04:35:34.8742252Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-30T04:35:34.8742947Z Successfully set up CPython (3.14.10)
+2026-11-30T04:35:34.8743432Z ##[endgroup]
+2026-11-30T04:35:34.8936654Z ##[group]Run actions/cache/restore@v4
+2026-11-30T04:35:34.8937036Z with:
+2026-11-30T04:35:34.8937349Z   path: .ci/harness-tests-passed
+2026-11-30T04:35:34.8937811Z   key: gui-harness-tests-v1-03703edd9429d3d4767f3d06333107e742aa4a28
+2026-11-30T04:35:34.8938551Z   enableCrossOsArchive: false
+2026-11-30T04:35:34.8938927Z   fail-on-cache-miss: false
+2026-11-30T04:35:34.8939248Z   lookup-only: false
+2026-11-30T04:35:34.8939538Z env:
+2026-11-30T04:35:34.8940010Z   HARNESS_PROJECT: /home/runner/work/gui_forms/gui_forms/template_harness/projects/gui_forms.toml
+2026-11-30T04:35:34.8940671Z   HARNESS_WORKSPACE: /home/runner/work/gui_forms/gui_forms
+2026-11-30T04:35:34.8941148Z   pythonLocation: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-30T04:35:34.8941670Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.14.10/x64/lib/pkgconfig
+2026-11-30T04:35:34.8942223Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-30T04:35:34.8942787Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-30T04:35:34.8943320Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-30T04:35:34.8943803Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.14.10/x64/lib
+2026-11-30T04:35:34.8944230Z ##[endgroup]
+2026-11-30T04:35:35.0138571Z (node:2363) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-30T04:35:35.0139222Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-30T04:35:35.3651722Z Cache not found for input keys: gui-harness-tests-v1-03703edd9429d3d4767f3d06333107e742aa4a28
+2026-11-30T04:35:35.3720900Z ##[group]Run python3 -B -m unittest discover -s ../template_harness/harness -p "test_*.py"
+2026-11-30T04:35:35.3721485Z [36;1mpython3 -B -m unittest discover -s ../template_harness/harness -p "test_*.py"[0m
+2026-11-30T04:35:35.3721869Z [36;1mmkdir -p ../.ci[0m
+2026-11-30T04:35:35.3722227Z [36;1mecho "03703edd9429d3d4767f3d06333107e742aa4a28" > ../.ci/harness-tests-passed[0m
+2026-11-30T04:35:35.3751981Z shell: /usr/bin/bash -e {0}
+2026-11-30T04:35:35.3752255Z env:
+2026-11-30T04:35:35.3752644Z   HARNESS_PROJECT: /home/runner/work/gui_forms/gui_forms/template_harness/projects/gui_forms.toml
+2026-11-30T04:35:35.3753210Z   HARNESS_WORKSPACE: /home/runner/work/gui_forms/gui_forms
+2026-11-30T04:35:35.3753558Z   pythonLocation: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-30T04:35:35.3754228Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.14.10/x64/lib/pkgconfig
+2026-11-30T04:35:35.3754592Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-30T04:35:35.3755058Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-30T04:35:35.3755392Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-30T04:35:35.3755756Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.14.10/x64/lib
+2026-11-30T04:35:35.3756059Z ##[endgroup]
+2026-11-30T04:35:40.7383557Z Caches of refs/heads/main: 2, 0.00 GB, in 1 families
+2026-11-30T04:35:40.7384529Z   keep   gui-deps-v3-windows-x64-0f63eab35c8a95581a544d41db14cb613b97801450311bf0cbd5945390a23617-bf63eab35c8a95581a544d41db14cb613b97801450311bf0cbd5945390a23617  0.00 GB
+2026-11-30T04:35:40.7385509Z   older  gui-deps-v3-windows-x64-0f63eab35c8a95581a544d41db14cb613b97801450311bf0cbd5945390a23617-af63eab35c8a95581a544d41db14cb613b97801450311bf0cbd5945390a23617  0.00 GB
+2026-11-30T04:35:40.7386210Z Superseded (dry run, nothing deleted): 1 entries, 0.00 GB
+2026-11-30T04:35:40.7386550Z Caches of refs/heads/main: 2, 0.00 GB, in 1 families
+2026-11-30T04:35:40.7387213Z   keep   gui-deps-v3-windows-x64-0f63eab35c8a95581a544d41db14cb613b97801450311bf0cbd5945390a23617-bf63eab35c8a95581a544d41db14cb613b97801450311bf0cbd5945390a23617  0.00 GB
+2026-11-30T04:35:40.7388460Z   delete gui-deps-v3-windows-x64-0f63eab35c8a95581a544d41db14cb613b97801450311bf0cbd5945390a23617-af63eab35c8a95581a544d41db14cb613b97801450311bf0cbd5945390a23617  0.00 GB
+2026-11-30T04:35:40.7389094Z Deleted 1 entries, 0.00 GB
+2026-11-30T04:35:40.7468593Z Reusing successful native validation from run 10
+2026-11-30T04:35:40.7506950Z Cache archive digest mismatch; downloading artifact 9 again (attempt 1)
+2026-11-30T04:35:40.7507623Z Cache archive digest mismatch; downloading artifact 9 again (attempt 2)
+2026-11-30T04:35:40.7524154Z Reusing successful native validation from run 10
+2026-11-30T04:35:40.7524593Z Using verified objects only; current-source native tests remain required
+2026-11-30T04:35:40.7572943Z ##[warning]Seed objects not restored (Runtime integrity/compiler/SDK mismatch); building from the restored cache
+2026-11-30T04:35:40.7582712Z ##[warning]Seed objects not restored (Reused cache archive digest mismatch); building from the restored cache
+2026-11-30T04:35:40.7584024Z Cache archive digest mismatch; downloading artifact 9 again (attempt 1)
+2026-11-30T04:35:40.7584598Z Reusing successful native validation from run 10
+2026-11-30T04:35:40.7596469Z Reusing successful native validation from run 10
+2026-11-30T04:35:40.7621636Z Reusing successful native validation from run 10
+2026-11-30T04:35:40.7681385Z Reusing successful native validation from run 10
+2026-11-30T04:35:40.7980385Z Reusing successful native validation from run 10
+2026-11-30T04:35:40.7990120Z Waiting for the older identical-tree/environment job instead of recompiling it
+2026-11-30T04:35:40.7992959Z Reusing successful native validation from run 10
+2026-11-30T04:35:40.8007199Z Sanitizer seed digest mismatch; downloading artifact 7 again (attempt 1)
+2026-11-30T04:35:40.8007855Z Sanitizer seed digest mismatch; downloading artifact 7 again (attempt 2)
+2026-11-30T04:35:40.8010055Z ##[warning]Sanitizer seed not restored (sanitizer seed digest mismatch); building from the restored cache
+2026-11-30T04:35:40.8023476Z ##[warning]Sanitizer seed not restored (Unexpected sanitizer seed member: outside); building from the restored cache
+2026-11-30T04:35:40.8032068Z ##[warning]Sanitizer seed not restored (Unexpected sanitizer seed member: .ccache/../escape); building from the restored cache
+2026-11-30T04:35:40.8039915Z ##[warning]Sanitizer seed not restored (Unexpected sanitizer seed member: /absolute); building from the restored cache
+2026-11-30T04:35:40.8052500Z Run 10 passed Sanitizers (Linux, ASan + UBSan + LSan) on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (covered selected); reusing it
+2026-11-30T04:35:40.8053632Z Run 10's receipt does not match this tree and run
+2026-11-30T04:35:40.8054389Z No earlier run passed Sanitizers (Linux, ASan + UBSan + LSan) on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; running it
+2026-11-30T04:35:40.8055516Z Run 10 passed Sanitizers (Linux, ASan + UBSan + LSan) on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (covered everything); reusing it
+2026-11-30T04:35:40.8056366Z Run 10 did not check out this tree
+2026-11-30T04:35:40.8057098Z No earlier run passed Sanitizers (Linux, ASan + UBSan + LSan) on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; running it
+2026-11-30T04:35:40.8057950Z Run 10's job Sanitizers (Linux, ASan + UBSan + LSan) did not succeed
+2026-11-30T04:35:40.8058960Z No earlier run passed Sanitizers (Linux, ASan + UBSan + LSan) on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; running it
+2026-11-30T04:35:40.8059763Z Run 10's job Sanitizers (Linux, ASan + UBSan + LSan) did not succeed
+2026-11-30T04:35:40.8060593Z No earlier run passed Sanitizers (Linux, ASan + UBSan + LSan) on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; running it
+2026-11-30T04:35:40.8061358Z Run 10 is not a trusted .github/workflows/native.yml run
+2026-11-30T04:35:40.8062170Z No earlier run passed Sanitizers (Linux, ASan + UBSan + LSan) on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; running it
+2026-11-30T04:35:40.8062944Z Run 10 is not a trusted .github/workflows/native.yml run
+2026-11-30T04:35:40.8063707Z No earlier run passed Sanitizers (Linux, ASan + UBSan + LSan) on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; running it
+2026-11-30T04:35:40.8064730Z No earlier run passed Sanitizers (Linux, ASan + UBSan + LSan) on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; running it
+2026-11-30T04:35:40.8065454Z Run 10's receipt does not match this tree and run
+2026-11-30T04:35:40.8066187Z No earlier run passed Sanitizers (Linux, ASan + UBSan + LSan) on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; running it
+2026-11-30T04:35:40.8066932Z Run 10's receipt does not match this tree and run
+2026-11-30T04:35:40.8067647Z No earlier run passed Sanitizers (Linux, ASan + UBSan + LSan) on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; running it
+2026-11-30T04:35:40.8068666Z Run 10's receipt does not match this tree and run
+2026-11-30T04:35:40.8069338Z No earlier run passed Sanitizers (Linux, ASan + UBSan + LSan) on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; running it
+2026-11-30T04:35:40.8070031Z Run 10's receipt does not match this tree and run
+2026-11-30T04:35:40.8070717Z No earlier run passed Sanitizers (Linux, ASan + UBSan + LSan) on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; running it
+2026-11-30T04:35:40.8071700Z Run 10 passed Sanitizers (Linux, ASan + UBSan + LSan) on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (covered everything); reusing it
+2026-11-30T04:35:40.8072613Z Run 10 is not a trusted .github/workflows/native.yml run
+2026-11-30T04:35:40.8073362Z No earlier run passed Sanitizers (Linux, ASan + UBSan + LSan) on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; running it
+2026-11-30T04:35:40.8074421Z Run 10 passed Sanitizers (Linux, ASan + UBSan + LSan) on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa (covered everything); reusing it
+2026-11-30T04:35:40.8129721Z Receipt lookup failed (Command '['gh']' returned non-zero exit status 1.); running the job
+2026-11-30T04:35:40.8144355Z Receipt for sanitize on tree aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: covered selected, carried from run 10
+2026-11-30T04:37:46.2260561Z ........................................................................................................................................................................................sssssssss.......ss......................ss...............s.....F........................................................................................+ /opt/hostedtoolcache/Python/3.14.10/x64/bin/python3 /tmp/tmpcfv0tnos/root/gui_forms_lockstep/gui_forms/tools/build_sdk.py --target linux-x64 --prefix /tmp/tmpcfv0tnos/root/cache/lockstep/gui-forms-f10100906122abbb5e1106b8028a45381250542a-linux-x64 --jobs 2 --work /tmp/tmpcfv0tnos/root/gui_forms_lockstep/.build/native-linux-x64 --features all
+2026-11-30T04:37:46.3218021Z + /opt/hostedtoolcache/Python/3.14.10/x64/bin/python3 /tmp/tmpcfv0tnos/root/gui_forms_lockstep/gui_forms/tools/build_sdk.py --target linux-x64 --prefix /tmp/tmpcfv0tnos/root/cache/lockstep/gui-forms-8dbad8bfb47c7af111374d38404c8d34b6fdac29-linux-x64 --jobs 2 --work /tmp/tmpcfv0tnos/root/gui_forms_lockstep/.build/native-linux-x64 --features all
+2026-11-30T04:37:46.3976681Z + /opt/hostedtoolcache/Python/3.14.10/x64/bin/python3 /tmp/tmpcfv0tnos/root/gui_forms_lockstep/gui_forms/tools/build_sdk.py --target linux-x64 --prefix /tmp/tmpcfv0tnos/root/cache/lockstep/gui-forms-8dbad8bfb47c7af111374d38404c8d34b6fdac29-linux-x64 --jobs 2 --work /tmp/tmpcfv0tnos/root/gui_forms_lockstep/.build/native-linux-x64 --features all
+2026-11-30T04:37:46.5095156Z .+ /opt/hostedtoolcache/Python/3.14.10/x64/bin/python3 /tmp/tmpm85xnh8m/root/gui_forms_lockstep/gui_forms/tools/build_sdk.py --target linux-x64 --prefix /tmp/tmpm85xnh8m/root/cache/lockstep/gui-forms-f10100906122abbb5e1106b8028a45381250542a-linux-x64 --jobs 2 --work /tmp/tmpm85xnh8m/root/gui_forms_lockstep/.build/native-linux-x64 --features all
+2026-11-30T04:37:46.6229974Z .+ /opt/hostedtoolcache/Python/3.14.10/x64/bin/python3 /tmp/tmplfbnf35o/root/gui_forms_lockstep/gui_forms/tools/build_sdk.py --target linux-x64 --prefix /tmp/tmplfbnf35o/root/cache/lockstep/gui-forms-f10100906122abbb5e1106b8028a45381250542a-linux-x64 --jobs 2 --work /tmp/tmplfbnf35o/root/gui_forms_lockstep/.build/native-linux-x64 --features all
+2026-11-30T04:37:46.7253091Z + /opt/hostedtoolcache/Python/3.14.10/x64/bin/python3 /tmp/tmplfbnf35o/root/gui_forms_lockstep/gui_forms/tools/build_sdk.py --target linux-x64 --prefix /tmp/tmplfbnf35o/root/cache/lockstep/gui-forms-8dbad8bfb47c7af111374d38404c8d34b6fdac29-linux-x64 --jobs 2 --work /tmp/tmplfbnf35o/root/gui_forms_lockstep/.build/native-linux-x64 --features all
+2026-11-30T04:37:46.8171869Z + /opt/hostedtoolcache/Python/3.14.10/x64/bin/python3 /tmp/tmplfbnf35o/root/gui_forms_lockstep/gui_forms/tools/build_sdk.py --target linux-x64 --prefix /tmp/tmplfbnf35o/root/cache/lockstep/gui-forms-f10100906122abbb5e1106b8028a45381250542a-linux-x64 --jobs 2 --work /tmp/tmplfbnf35o/root/gui_forms_lockstep/.build/native-linux-x64 --features all
+2026-11-30T04:37:46.9267694Z ..lockstep: waiting for another lockstep build or advance to finish
+2026-11-30T04:37:46.9270543Z lockstep: waiting for another lockstep build or advance to finish
+2026-11-30T04:37:46.9656194Z + /opt/hostedtoolcache/Python/3.14.10/x64/bin/python3 /tmp/tmpjhng9fcs/root/gui_forms_lockstep/gui_forms/tools/build_sdk.py --target linux-x64 --prefix /tmp/tmpjhng9fcs/root/cache/lockstep/gui-forms-f10100906122abbb5e1106b8028a45381250542a-linux-x64 --jobs 2 --work /tmp/tmpjhng9fcs/root/gui_forms_lockstep/.build/native-linux-x64 --features all
+2026-11-30T04:37:48.9664375Z .lockstep: seeding third_party/harfbuzz from /tmp/tmpno6b_j3x/seed/third_party/harfbuzz
+2026-11-30T04:37:49.0350078Z .Cloning file:///tmp/tmpno2s3_ii/github/malkuth-software/template_harness.git into /tmp/tmpno2s3_ii/root/gui_forms_lockstep/template_harness
+2026-11-30T04:37:49.0465582Z /tmp/tmpno2s3_ii/root/gui_forms_lockstep/template_harness is malkuth-software/template_harness at cdf0005718fe2cac57bd1f03f07eb7da28fa784f
+2026-11-30T04:37:49.0900348Z + /opt/hostedtoolcache/Python/3.14.10/x64/bin/python3 /tmp/tmpno2s3_ii/root/gui_forms_lockstep/gui_forms/tools/build_sdk.py --target linux-x64 --prefix /tmp/tmpno2s3_ii/root/cache/lockstep/gui-forms-7164121d08433249bbdf7ebff89e56a28fe48873-linux-x64 --jobs 2 --work /tmp/tmpno2s3_ii/root/gui_forms_lockstep/.build/native-linux-x64 --features all
+2026-11-30T04:37:49.1537965Z /tmp/tmpno2s3_ii/root/gui_forms_lockstep/template_harness is malkuth-software/template_harness at 8924ec3f3c63c976a2095fc13d095513a0540930
+2026-11-30T04:37:49.1954239Z + /opt/hostedtoolcache/Python/3.14.10/x64/bin/python3 /tmp/tmpno2s3_ii/root/gui_forms_lockstep/gui_forms/tools/build_sdk.py --target linux-x64 --prefix /tmp/tmpno2s3_ii/root/cache/lockstep/gui-forms-92df337348ced9ed6cdd01cd0c43314ba8417fe3-linux-x64 --jobs 2 --work /tmp/tmpno2s3_ii/root/gui_forms_lockstep/.build/native-linux-x64 --features all
+2026-11-30T04:37:49.2492498Z /tmp/tmpno2s3_ii/root/gui_forms_lockstep/template_harness is malkuth-software/template_harness at 8924ec3f3c63c976a2095fc13d095513a0540930
+2026-11-30T04:37:53.1373064Z LLVM Linux runtime payload and compiler verified
+2026-11-30T04:37:53.1373655Z LLVM runtime payload, compiler and SDK verified
+2026-11-30T04:37:53.1374307Z generated headers: 0 built in 0.0 s
+2026-11-30T04:37:53.1374710Z generated headers: 0 built in 0.0 s
+2026-11-30T04:37:53.1375111Z generated headers: 0 built in 0.0 s
+2026-11-30T04:37:53.1375516Z generated headers: 0 built in 0.0 s
+2026-11-30T04:37:53.1375922Z generated headers: 0 built in 0.0 s
+2026-11-30T04:37:53.1376302Z generated headers: 0 built in 0.0 s
+2026-11-30T04:37:53.1376679Z generated headers: 0 built in 0.0 s
+2026-11-30T04:37:53.1377124Z generated headers: 0 built in 0.0 s
+2026-11-30T04:37:53.1377514Z generated headers: 0 built in 0.0 s
+2026-11-30T04:37:53.1377878Z Release page 1: 20 releases
+2026-11-30T04:37:53.1378548Z   build-0: spec_sha256 spec
+2026-11-30T04:37:53.1378955Z   build-1: spec_sha256 spec
+2026-11-30T04:37:53.1379313Z   build-2: spec_sha256 spec
+2026-11-30T04:37:53.1379724Z   build-3: spec_sha256 spec
+2026-11-30T04:37:53.1380155Z   build-4: spec_sha256 spec
+2026-11-30T04:37:53.1382463Z   build-5: spec_sha256 spec
+2026-11-30T04:37:53.1383032Z   build-6: spec_sha256 spec
+2026-11-30T04:37:53.1384444Z   build-7: spec_sha256 spec
+2026-11-30T04:37:53.1385683Z   build-8: spec_sha256 spec
+2026-11-30T04:37:53.1386820Z   build-9: spec_sha256 spec
+2026-11-30T04:37:53.1390029Z Release page 1: 5 releases
+2026-11-30T04:37:53.1391953Z   build-3: spec_sha256 different
+2026-11-30T04:37:53.1393313Z   build-2: spec_sha256 spec
+2026-11-30T04:37:53.1401727Z Release page 1: 2 releases
+2026-11-30T04:37:53.1404081Z   build-2: archive_sha256 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+2026-11-30T04:37:53.1405471Z   build-1: archive_sha256 aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+2026-11-30T04:37:53.1412070Z Pinned release build-1 cannot be read: HTTP 404: Not Found
+2026-11-30T04:37:53.1414711Z Pinned release build-1 holds no toolchain archive
+2026-11-30T04:37:53.1417224Z pin.json pins specification older, not the current spec
+2026-11-30T04:37:53.1421490Z Pinned release build-1 holds archive aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa of specification spec, not the pinned one
+2026-11-30T04:37:53.1453422Z No published toolchain for specification a6c66b1008e8b16787e6cf803fb554b0eeffa1d965dceebc47594fab60597aa0; packaging was requested, so setup-msys2 installs one
+2026-11-30T04:37:53.1480827Z ...s................................................................................................................................................................................................................
+2026-11-30T04:37:53.1481534Z ======================================================================
+2026-11-30T04:37:53.1482305Z FAIL: test_native_profile_holds_gui_forms_toolkit (test_file_manager_names.FileManagerProjectNameTests.test_native_profile_holds_gui_forms_toolkit)
+2026-11-30T04:37:53.1483075Z ----------------------------------------------------------------------
+2026-11-30T04:37:53.1483476Z Traceback (most recent call last):
+2026-11-30T04:37:53.1488992Z   File "/home/runner/work/gui_forms/gui_forms/template_harness/harness/test_file_manager_names.py", line 82, in test_native_profile_holds_gui_forms_toolkit
+2026-11-30T04:37:53.1489576Z     self.assertEqual(missing, [])
+2026-11-30T04:37:53.1489908Z     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^
+2026-11-30T04:37:53.1490196Z AssertionError: Lists differ: ['clang-tidy-22'] != []
+2026-11-30T04:37:53.1490416Z 
+2026-11-30T04:37:53.1490554Z First list contains 1 additional elements.
+2026-11-30T04:37:53.1490835Z First extra element 0:
+2026-11-30T04:37:53.1491217Z 'clang-tidy-22'
+2026-11-30T04:37:53.1491321Z 
+2026-11-30T04:37:53.1491473Z - ['clang-tidy-22']
+2026-11-30T04:37:53.1491689Z + []
+2026-11-30T04:37:53.1491815Z 
+2026-11-30T04:37:53.1491935Z ----------------------------------------------------------------------
+2026-11-30T04:37:53.1492264Z Ran 554 tests in 134.821s
+2026-11-30T04:37:53.1492419Z 
+2026-11-30T04:37:53.1492522Z FAILED (failures=1, skipped=15)
+2026-11-30T04:37:53.1822233Z ##[error]Process completed with exit code 1.
+2026-11-30T04:37:53.1924774Z Post job cleanup.
+2026-11-30T04:37:53.1928491Z ##[start-action display=Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262;id=__ede4be53-ad9e-45b0-9c4b-3580c6dcf759.__actions_checkout]
+2026-11-30T04:37:53.1975282Z Post job cleanup.
+2026-11-30T04:37:53.2621709Z [command]/usr/bin/git version
+2026-11-30T04:37:53.2650379Z git version 2.56.1
+2026-11-30T04:37:53.2674744Z Temporarily overriding HOME='/home/runner/work/_temp/46a33000-c9a1-4d69-8d59-b3a94f0b5ba7' before making global git config changes
+2026-11-30T04:37:53.2675733Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-30T04:37:53.2679015Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/gui_forms/gui_forms/template_harness
+2026-11-30T04:37:53.2708659Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-30T04:37:53.2732471Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-30T04:37:53.2894192Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-30T04:37:53.2916224Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-30T04:37:53.3104478Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-30T04:37:53.3139785Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-30T04:37:53.3357414Z ##[end-action id=__ede4be53-ad9e-45b0-9c4b-3580c6dcf759.__actions_checkout;outcome=success;conclusion=success;duration_ms=142]
+2026-11-30T04:37:53.3437999Z Post job cleanup.
+2026-11-30T04:37:53.4061073Z [command]/usr/bin/git version
+2026-11-30T04:37:53.4093165Z git version 2.56.1
+2026-11-30T04:37:53.4123560Z Temporarily overriding HOME='/home/runner/work/_temp/98ff4d4a-346d-4e18-a067-cdefc23b8d1f' before making global git config changes
+2026-11-30T04:37:53.4124467Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-30T04:37:53.4128374Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/gui_forms/gui_forms/gui_forms
+2026-11-30T04:37:53.4158594Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-30T04:37:53.4182805Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-30T04:37:53.4347309Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-30T04:37:53.4364106Z http.https://github.com/.extraheader
+2026-11-30T04:37:53.4372843Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-11-30T04:37:53.4422946Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-30T04:37:53.4709611Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-30T04:37:53.4745627Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-30T04:37:53.5052985Z Evaluate and set job outputs
+2026-11-30T04:37:53.5058020Z Cleaning up orphan processes
+2026-11-30T04:37:53.5396551Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/cache/restore@v4, actions/checkout@11d5960a326750d5838078e36cf38b85af677262, actions/checkout@v4, actions/setup-python@v5. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

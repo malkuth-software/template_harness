@@ -7,6 +7,14 @@ and new form. Provisional rows there may change without an entry.
 ## Unreleased
 
 ### Added
+- SushiCI (`claude/plugins/sushici`), a SushiBuild-style supervisor for
+  GitHub CI (owner, 2026-11-30: "it can only be cheaper if it works like
+  sushibuild"). The caller prepares a batch directory and starts a separate
+  Haiku session there; it sets per-job timeouts from recent job durations,
+  checks job by job on intervals it picks, fixes stale generated files and
+  cert-err33-c stderr prints (through SushiBuild's sushi-fixer), gates,
+  commits, pushes, and returns one SUSHICI RESULT block. Not enabled by
+  `new_app`.
 - lld of the pinned release on macOS and Linux (owner, 2026-11-29: lld on
   every platform). GUI.Forms' `[linux_packages.toolkit]` installs `lld-22`
   from the same apt.llvm.org repository as `clang-22`; `harness-native.yml`

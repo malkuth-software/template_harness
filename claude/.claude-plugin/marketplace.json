@@ -13,6 +13,13 @@
       "license": "MIT"
     },
     {
+      "name": "sushici",
+      "source": "./plugins/sushici",
+      "description": "Hand a pull request's CI to a Haiku supervisor session. It sets per-job timeouts from recent runs, checks job by job on its own interval, sends known one-file fixes to SushiBuild's fixer, gates, commits and pushes, and returns one result block: green with job times, or escalated with the key log lines.",
+      "version": "0.1.0",
+      "license": "MIT"
+    },
+    {
       "name": "sushicomms",
       "source": "./plugins/sushicomms",
       "description": "Typed handoff and question tickets between workers: a role registry the coordinator edits, validated ticket files, a monitor that prints one line when every handoff of a batch is in, and reminders when a command breaks a role rule.",

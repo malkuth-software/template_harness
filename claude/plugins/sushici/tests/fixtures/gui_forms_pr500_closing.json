@@ -1,0 +1,414 @@
+{
+ "pr": {
+  "number": 500,
+  "state": "closed",
+  "head": {
+   "ref": "checkpoint/2026-11-29-rollup-1",
+   "sha": "8bd370419cdf5939d9d236ff71fe3925d89f0351",
+   "repo": {
+    "full_name": "malkuth-software/gui_forms"
+   }
+  },
+  "base": {
+   "ref": "main"
+  }
+ },
+ "runs": [
+  {
+   "id": 46370623172,
+   "name": "Cancel a closed pull request's runs",
+   "workflow_id": 412924998,
+   "run_number": 22,
+   "run_attempt": 1,
+   "status": "pending",
+   "conclusion": null,
+   "head_sha": "8bd370419cdf5939d9d236ff71fe3925d89f0351",
+   "event": "pull_request",
+   "created_at": "2026-11-30T07:01:41Z",
+   "updated_at": "2026-11-30T07:01:42Z",
+   "run_started_at": "2026-11-30T07:01:41Z"
+  },
+  {
+   "id": 46367053001,
+   "name": "State-machine gate",
+   "workflow_id": 394809214,
+   "run_number": 648,
+   "run_attempt": 1,
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "8bd370419cdf5939d9d236ff71fe3925d89f0351",
+   "event": "pull_request",
+   "created_at": "2026-11-30T06:32:23Z",
+   "updated_at": "2026-11-30T06:51:31Z",
+   "run_started_at": "2026-11-30T06:32:23Z"
+  },
+  {
+   "id": 46367052924,
+   "name": "Code integrity",
+   "workflow_id": 398795214,
+   "run_number": 271,
+   "run_attempt": 1,
+   "status": "completed",
+   "conclusion": "success",
+   "head_sha": "8bd370419cdf5939d9d236ff71fe3925d89f0351",
+   "event": "pull_request",
+   "created_at": "2026-11-30T06:32:23Z",
+   "updated_at": "2026-11-30T06:32:51Z",
+   "run_started_at": "2026-11-30T06:32:23Z"
+  },
+  {
+   "id": 46367053084,
+   "name": "GUI.Forms source and compiler cache",
+   "workflow_id": 377214170,
+   "run_number": 1679,
+   "run_attempt": 1,
+   "status": "in_progress",
+   "conclusion": null,
+   "head_sha": "8bd370419cdf5939d9d236ff71fe3925d89f0351",
+   "event": "pull_request",
+   "created_at": "2026-11-30T06:32:23Z",
+   "updated_at": "2026-11-30T07:01:37Z",
+   "run_started_at": "2026-11-30T06:32:23Z"
+  }
+ ],
+ "jobs": {
+  "46370623172": [
+   {
+    "id": 141686342417,
+    "run_id": 46370623172,
+    "name": "layout-oracle",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-11-30T07:01:42Z",
+    "started_at": "2026-11-30T07:01:44Z",
+    "completed_at": "2026-11-30T07:01:48Z",
+    "workflow_name": "Cancel a closed pull request's runs"
+   },
+   {
+    "id": 141686342708,
+    "run_id": 46370623172,
+    "name": "code-integrity",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-11-30T07:01:42Z",
+    "started_at": "2026-11-30T07:01:45Z",
+    "completed_at": "2026-11-30T07:01:49Z",
+    "workflow_name": "Cancel a closed pull request's runs"
+   },
+   {
+    "id": 141686342843,
+    "run_id": 46370623172,
+    "name": "state-machines",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-11-30T07:01:42Z",
+    "started_at": "2026-11-30T07:01:45Z",
+    "completed_at": "2026-11-30T07:01:48Z",
+    "workflow_name": "Cancel a closed pull request's runs"
+   },
+   {
+    "id": 141686342922,
+    "run_id": 46370623172,
+    "name": "native",
+    "status": "pending",
+    "conclusion": null,
+    "created_at": "2026-11-30T07:01:42Z",
+    "started_at": "2026-11-30T07:01:42Z",
+    "completed_at": null,
+    "workflow_name": "Cancel a closed pull request's runs"
+   },
+   {
+    "id": 141686342953,
+    "run_id": 46370623172,
+    "name": "effect-pass",
+    "status": "in_progress",
+    "conclusion": null,
+    "created_at": "2026-11-30T07:01:42Z",
+    "started_at": "2026-11-30T07:01:45Z",
+    "completed_at": null,
+    "workflow_name": "Cancel a closed pull request's runs"
+   }
+  ],
+  "46367053001": [
+   {
+    "id": 141675060474,
+    "run_id": 46367053001,
+    "name": "state-machine-gate",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-11-30T06:32:24Z",
+    "started_at": "2026-11-30T06:32:27Z",
+    "completed_at": "2026-11-30T06:51:30Z",
+    "workflow_name": "State-machine gate"
+   }
+  ],
+  "46367052924": [
+   {
+    "id": 141675060161,
+    "run_id": 46367052924,
+    "name": "code-integrity",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-11-30T06:32:24Z",
+    "started_at": "2026-11-30T06:32:27Z",
+    "completed_at": "2026-11-30T06:32:50Z",
+    "workflow_name": "Code integrity"
+   }
+  ],
+  "46367053084": [
+   {
+    "id": 141675213780,
+    "run_id": 46367053084,
+    "name": "changes",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-11-30T06:32:49Z",
+    "started_at": "2026-11-30T06:32:51Z",
+    "completed_at": "2026-11-30T06:33:13Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141675214120,
+    "run_id": 46367053084,
+    "name": "house-style",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-11-30T06:32:49Z",
+    "started_at": "2026-11-30T06:32:51Z",
+    "completed_at": "2026-11-30T06:37:45Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141677095085,
+    "run_id": 46367053084,
+    "name": "docs",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-11-30T06:37:46Z",
+    "started_at": "2026-11-30T06:37:48Z",
+    "completed_at": "2026-11-30T06:42:50Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141677095300,
+    "run_id": 46367053084,
+    "name": "native (ubuntu-24.04-arm, linux-arm64, bash) / build",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-11-30T06:37:46Z",
+    "started_at": "2026-11-30T06:37:51Z",
+    "completed_at": "2026-11-30T06:41:27Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141677095310,
+    "run_id": 46367053084,
+    "name": "native (macos-15, macos-arm64, bash) / build",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-11-30T06:37:46Z",
+    "started_at": "2026-11-30T06:37:49Z",
+    "completed_at": "2026-11-30T06:42:21Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141677095344,
+    "run_id": 46367053084,
+    "name": "native (ubuntu-24.04, linux-x64, bash) / build",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-11-30T06:37:46Z",
+    "started_at": "2026-11-30T06:37:49Z",
+    "completed_at": "2026-11-30T07:01:34Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141677095370,
+    "run_id": 46367053084,
+    "name": "native (windows-2022, windows-x64, msys2 {0}) / build",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-11-30T06:37:46Z",
+    "started_at": "2026-11-30T06:37:50Z",
+    "completed_at": "2026-11-30T06:44:01Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141677096699,
+    "run_id": 46367053084,
+    "name": "Sanitizers (Linux, ASan + UBSan + LSan)",
+    "status": "completed",
+    "conclusion": "skipped",
+    "created_at": "2026-11-30T06:37:46Z",
+    "started_at": "2026-11-30T06:37:46Z",
+    "completed_at": "2026-11-30T06:37:46Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141678497056,
+    "run_id": 46367053084,
+    "name": "deployment-linux-arm64 / prepare",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-11-30T06:41:27Z",
+    "started_at": "2026-11-30T06:41:30Z",
+    "completed_at": "2026-11-30T06:41:40Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141678498834,
+    "run_id": 46367053084,
+    "name": "deployment-linux-arm64 / prune",
+    "status": "completed",
+    "conclusion": "skipped",
+    "created_at": "2026-11-30T06:41:27Z",
+    "started_at": "2026-11-30T06:41:27Z",
+    "completed_at": "2026-11-30T06:41:27Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141678580211,
+    "run_id": 46367053084,
+    "name": "deployment-linux-arm64 / deployment (ubuntu-24.04-arm, linux-arm64, LINUX, bash)",
+    "status": "in_progress",
+    "conclusion": null,
+    "created_at": "2026-11-30T06:41:40Z",
+    "started_at": "2026-11-30T06:41:45Z",
+    "completed_at": null,
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141678839197,
+    "run_id": 46367053084,
+    "name": "deployment-macos-arm64 / prepare",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-11-30T06:42:21Z",
+    "started_at": "2026-11-30T06:42:25Z",
+    "completed_at": "2026-11-30T06:42:45Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141678842685,
+    "run_id": 46367053084,
+    "name": "deployment-macos-arm64 / prune",
+    "status": "completed",
+    "conclusion": "skipped",
+    "created_at": "2026-11-30T06:42:22Z",
+    "started_at": "2026-11-30T06:42:22Z",
+    "completed_at": "2026-11-30T06:42:21Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141678989466,
+    "run_id": 46367053084,
+    "name": "deployment-macos-arm64 / deployment (macos-15, macos-arm64, MACOS, bash)",
+    "status": "in_progress",
+    "conclusion": null,
+    "created_at": "2026-11-30T06:42:45Z",
+    "started_at": "2026-11-30T06:44:02Z",
+    "completed_at": null,
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141679474105,
+    "run_id": 46367053084,
+    "name": "deployment-windows-x64 / prepare",
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-11-30T06:44:02Z",
+    "started_at": "2026-11-30T06:46:49Z",
+    "completed_at": "2026-11-30T06:47:05Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141679476502,
+    "run_id": 46367053084,
+    "name": "deployment-windows-x64 / prune",
+    "status": "completed",
+    "conclusion": "skipped",
+    "created_at": "2026-11-30T06:44:02Z",
+    "started_at": "2026-11-30T06:44:02Z",
+    "completed_at": "2026-11-30T06:44:01Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141680658273,
+    "run_id": 46367053084,
+    "name": "deployment-windows-x64 / deployment (windows-2022, windows-x64, WINDOWS, msys2 {0})",
+    "status": "in_progress",
+    "conclusion": null,
+    "created_at": "2026-11-30T06:47:05Z",
+    "started_at": "2026-11-30T06:48:19Z",
+    "completed_at": null,
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141686293130,
+    "run_id": 46367053084,
+    "name": "cache-prune-pull-request",
+    "status": "completed",
+    "conclusion": "cancelled",
+    "created_at": "2026-11-30T07:01:34Z",
+    "started_at": "2026-11-30T07:01:37Z",
+    "completed_at": "2026-11-30T07:01:45Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141686293600,
+    "run_id": 46367053084,
+    "name": "deployment-linux-x64 / prepare",
+    "status": "completed",
+    "conclusion": "cancelled",
+    "created_at": "2026-11-30T07:01:34Z",
+    "started_at": "2026-11-30T07:01:37Z",
+    "completed_at": "2026-11-30T07:01:45Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141686295571,
+    "run_id": 46367053084,
+    "name": "devkit-dispatch",
+    "status": "completed",
+    "conclusion": "skipped",
+    "created_at": "2026-11-30T07:01:35Z",
+    "started_at": "2026-11-30T07:01:35Z",
+    "completed_at": "2026-11-30T07:01:34Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141686295612,
+    "run_id": 46367053084,
+    "name": "deployment-linux-x64 / prune",
+    "status": "completed",
+    "conclusion": "skipped",
+    "created_at": "2026-11-30T07:01:35Z",
+    "started_at": "2026-11-30T07:01:35Z",
+    "completed_at": "2026-11-30T07:01:34Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141686365050,
+    "run_id": 46367053084,
+    "name": "deployment-linux-x64 / deployment",
+    "status": "completed",
+    "conclusion": "cancelled",
+    "created_at": "2026-11-30T07:01:45Z",
+    "started_at": "2026-11-30T07:01:45Z",
+    "completed_at": "2026-11-30T07:01:45Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   },
+   {
+    "id": 141686365999,
+    "run_id": 46367053084,
+    "name": "deployment-linux-x64 / release",
+    "status": "completed",
+    "conclusion": "skipped",
+    "created_at": "2026-11-30T07:01:45Z",
+    "started_at": "2026-11-30T07:01:45Z",
+    "completed_at": "2026-11-30T07:01:45Z",
+    "workflow_name": "GUI.Forms source and compiler cache"
+   }
+  ]
+ }
+}
