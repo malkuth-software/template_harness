@@ -726,7 +726,7 @@ class PermissionTests(unittest.TestCase):
     def matches(rule, command):
         import re
         body = rule[len("Bash("):-1]
-        if body.endswith(":*"):
+        if body.endswith(":*"):  # Claude Code: a trailing ':*' is the same as a trailing ' *'
             body = body[:-2] + " *"
         pattern = "".join(".*" if char == "*" else re.escape(char) for char in body)
         return re.fullmatch(pattern, command, re.S) is not None
@@ -752,7 +752,18 @@ class PermissionTests(unittest.TestCase):
                 "git -C %s push origin HEAD:refs/heads/checkpoint/x -f" % tree,
                 "git push --force-with-lease origin x", "git push origin +HEAD:refs/heads/checkpoint/x",
                 "git push origin --delete checkpoint/x", "git push origin :refs/heads/checkpoint/x",
-                "git push -d origin x", "git reset --hard origin/main", "git -C /elsewhere reset --hard",
+                "git push -d origin x", "git push origin :checkpoint/x",
+                "git push --no-verify origin :refs/heads/checkpoint/x",
+                "git -C %s push origin HEAD:refs/heads/checkpoint/x :refs/heads/claude/rollup-1" % tree,
+                "git push origin ':refs/heads/checkpoint/x'", 'git push origin ":checkpoint/x"',
+                "git -C %s push origin +HEAD:refs/heads/checkpoint/x" % tree,
+                "git push -q origin HEAD:refs/heads/a +HEAD:refs/heads/checkpoint/x",
+                "git push origin '+HEAD:refs/heads/checkpoint/x'", "git push origin HEAD:+refs/heads/x",
+                "git push origin HEAD:refs/heads/checkpoint/x --force-if-includes",
+                "git push --force-if-includes --force-with-lease origin x", "git push -uf origin x",
+                "git push --mirror origin", "git push --prune origin refs/heads/*:refs/heads/*",
+                "git push --all --prune origin", "git push --all origin",
+                "git reset --hard origin/main", "git -C /elsewhere reset --hard",
                 "git branch -D checkpoint/x", "git -C %s branch --delete x" % tree, "git tag -d v1",
                 "git update-ref -d refs/heads/x"]:
             self.assertEqual(self.decision(command), "deny", command)
@@ -771,6 +782,10 @@ class PermissionTests(unittest.TestCase):
                 "ssh -o BatchMode=yes m4mini 'cd /Volumes/Storage/sushici/gui_forms-500 && zsh .int/house-style.sh'",
                 "rsync -rlpc --delete ./ m4mini:/Volumes/Storage/sushici/gui_forms-500/"]:
             self.assertEqual(self.decision(command), "allow", command)
+
+    def test_no_deny_rule_ends_in_the_any_arguments_suffix(self):
+        # A trailing ':*' means "any arguments" to Claude Code; on a push rule it would deny every push.
+        self.assertEqual([rule for rule in self.deny + self.allow if rule.endswith(":*)")], [])
 
     def test_other_pushes_are_not_allowed(self):
         tree = self.ROOT + "/pr500/gui_forms"

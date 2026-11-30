@@ -955,10 +955,15 @@ def permission_rules(root, batch, config=None):
         # gh api with a method other than GET (fields imply POST).
         "Bash(gh api *-X*)", "Bash(gh api *--method*)", "Bash(gh api *-f *)", "Bash(gh api *-F *)",
         "Bash(gh api *--field*)", "Bash(gh api *--raw-field*)", "Bash(gh api *--input*)",
-        # Forced and deleting pushes, also through git -C.
-        "Bash(git *push*--force*)", "Bash(git *push* -f)", "Bash(git *push* -f *)", "Bash(git *push* +*)",
-        "Bash(git *push*:+*)", "Bash(git *push*--delete*)", "Bash(git *push* -d)", "Bash(git *push* -d *)",
-        "Bash(git *push* :*)", "Bash(git *push*--mirror*)", "Bash(git *push*--prune*)",
+        # Forced and deleting pushes, in any position, also through git -C. A refspec that starts with
+        # ':' deletes and one that starts with '+' forces. The colon rules end in ':**', never ':*':
+        # Claude Code reads a trailing ':*' as "any arguments", which would deny every push.
+        "Bash(git *push*--force*)", "Bash(git *push*--force-if-includes*)", "Bash(git *push* -f)",
+        "Bash(git *push* -f *)", "Bash(git *push* -uf*)", "Bash(git *push* -fu*)",
+        "Bash(git *push* +*)", "Bash(git *push* \"+*)", "Bash(git *push* '+*)", "Bash(git *push*:+*)",
+        "Bash(git *push* :**)", "Bash(git *push* \":**)", "Bash(git *push* ':**)",
+        "Bash(git *push*--delete*)", "Bash(git *push* -d)", "Bash(git *push* -d *)",
+        "Bash(git *push*--mirror*)", "Bash(git *push*--prune*)", "Bash(git *push*--all*)",
         # Hard resets (everywhere: an allow rule can't carve the batch out of a deny).
         "Bash(git *reset*--hard*)",
         # Branch, tag and ref deletion.
