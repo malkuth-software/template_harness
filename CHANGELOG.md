@@ -77,6 +77,16 @@ and new form. Provisional rows there may change without an entry.
   leaving `<user>vm...`; it now replaces the longer name first.
 
 ### Changed
+- No CI job's timeout is over 50 minutes (owner, 2026-11-30: "30 minutes is
+  the budget. if it goes over 50 minutes this is a problem"). The example's
+  and the app template's native jobs drop from 90 to 50 minutes and their
+  state-machine gates from 90 to 40; the bootstrap proof drops from 150 to
+  50. Recent runs fit: a cold native build (a new lock or compiler) took 17
+  to 35 minutes, a bootstrap job at most 44. `docs/ci.md` lists what makes
+  each job fit and how the bootstrap's cold dispatch options are handled;
+  the new `harness/test_ci_budget.py` fails on any timeout over 50 in the
+  workflows or the app template. A product made from the template keeps
+  its own `ci.yml` until it takes the change.
 - GUI.Forms' Linux toolkit packages add clang-tidy-22, for the CERT
   clang-tidy gate GUI.Forms' `tools/ci_build.py` runs after the plain Linux
   x64 build (`tools/check_cert_tidy.py`, STXC A6 and A7).

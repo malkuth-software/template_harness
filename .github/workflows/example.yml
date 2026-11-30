@@ -10,6 +10,12 @@ name: Example app
 # kept in an Actions cache keyed by the lock (which pins the archive digest)
 # and the compiler identity, with ccache under it. CI lets that build fetch
 # the network inputs the SDK manifest lists.
+#
+# Timeouts (the CI budget, docs/ci.md): a run takes 30 minutes, a job over
+# 50 is a problem. With the install cache warm a native job takes 1 to 3
+# minutes; a cold one (a new lock or compiler) builds GUI.Forms from source
+# in 17 to 35 minutes (runs of 2026-11-09 to 2026-11-30), so native has 50
+# and the state-machine gate, which only configures, 40.
 on:
   push:
     branches: [main]
@@ -50,7 +56,7 @@ jobs:
       linux_profile: consumer
       configure_command: python3 template_harness/example_app/ci_build.py --configure-only --allow-network-inputs
       build_dir: .build/native-linux-x64/example-app
-      timeout_minutes: 90
+      timeout_minutes: 40
       install_cache_paths: |
         .harness-cache/gui-forms-[0-9]*
         !.harness-cache/*.work
@@ -82,7 +88,7 @@ jobs:
       project: template_harness/projects/example_app.toml
       linux_profile: consumer
       build_command: python template_harness/example_app/ci_build.py --jobs 4 --allow-network-inputs
-      timeout_minutes: 90
+      timeout_minutes: 50
       install_cache_paths: |
         .harness-cache/gui-forms-[0-9]*
         !.harness-cache/*.work

@@ -133,8 +133,13 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
-    # A cold build, and on macOS the LLVM runtime build.
-    timeout-minutes: 150
+    # The CI budget's limit (docs/ci.md): a job over 50 minutes is a problem.
+    # With the warm compiler cache (or the product's published one) and the
+    # cached macOS runtime, a job took 14 to 44 minutes in the 40 runs to
+    # 2026-11-30 (file_manager on macOS the longest). A dispatch with
+    # cold_build or build_macos_runtime is the cold case and may not fit;
+    # docs/ci.md says how it is handled.
+    timeout-minutes: 50
     defaults:
       run:
         shell: bash

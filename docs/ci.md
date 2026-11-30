@@ -118,10 +118,41 @@ product:
   ([Checkpoints and merging](checkpoints.md)), so a day needs only a
   handful.
 
-A job's `timeout_minutes` is a backstop against a hung job, not the budget.
-The example and the app template give their native builds 90 minutes
-because a cold cache builds GUI.Forms from source; a warm run must still
-fit the 30 minutes.
+No job's timeout is over 50 minutes, the line past which a run is a
+problem; `harness/test_ci_budget.py` fails on any workflow or template that
+sets more. A timeout only stops a hung job early; a job that no longer fits
+is split or cached, never given a longer timeout. What makes each long job
+fit:
+
+| Job | Timeout | Warm | Cold | What makes it fit |
+|---|---|---|---|---|
+| `native` (example, app template) | 50 | 1 to 3 min | 17 to 35 min | The install cache (GUI.Forms built from source, keyed by the lock and the compiler identity) and the ccache directory, restored from main's newest entry |
+| `state-machines` (example, app template) | 40 | under 1 min | about 18 min | The same install cache; it configures but does not build |
+| `bootstrap` (`bootstrap.yml`) | 50 | 14 to 44 min | see below | The warm compiler cache (or the product's published one), the cached macOS runtime and Ubuntu packages, and a plan that runs it only when a bootstrap input changed |
+
+Warm and cold are the job times of this repository's runs from 2026-11-09
+to 2026-11-30 (the bootstrap: its 40 most recent jobs). Cold is the first
+run after the GUI.Forms lock or the compiler changes, when the install
+cache misses and GUI.Forms builds from source; it fits the 50 minutes, but
+not the 30, so a lock bump is one slow run and the next is warm again.
+
+**The cold case of the bootstrap proof.** Two dispatch options build what
+the caches otherwise bring: `build_macos_runtime` (the macOS LLVM runtime
+from source) and `cold_build` (a product that publishes no compiler cache,
+without its warm one: about 40 minutes of toolkit build alone, owner
+2026-11-03, before the bootstrap's own steps). Neither is measured to fit
+50 minutes, and neither gets a longer timeout. The proposed handling, not
+yet built, moves the cold work out of the proof:
+
+- the macOS runtime is built by its own job, which saves the runtime cache
+  the proof restores, so the proof job never builds it;
+- a product's cold toolkit build is what its published compiler cache
+  exists for: a new product restores the published cache, as every product
+  that publishes one already does, and a product without one (file_manager)
+  publishes one rather than proving a cold build inside the proof.
+
+Until that is built, a dispatch with either option that passes 50 minutes
+stops, and is a problem to fix by those means.
 
 When a checkpoint fails CI, turn its auto-merge off and cancel its
 remaining runs so they stop spending the budget, fix the cause locally,
