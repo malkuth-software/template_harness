@@ -134,10 +134,26 @@ The CI's paths map to local folders: `.ci/own-runtime/stxlib` to `--stxlib`;
 `.ci/own-runtime/libcxx` to the overlay; the CLANG64 `lib/clang/22/include` to
 llvm@22's resource folder; `stx-package/stx/include` to `--stx-include`; the
 build tree's `generated` folder (gui_forms' build, or a test cache's `build/`)
-to `--generated`; a test cache's `source/` to `--gui-forms`; and
-`<drive>:/a/<repo>/<repo>/<repo>` to that repository's checkout. A CI path
-that matches no rule is kept as it was, and the summary lists it.
-`--map 'REGEX=LOCAL'` adds a rule that is tried first.
+to `--generated`; the rest of that build tree (`gui_forms_forms/`,
+`gui_forms_controls/`, `gui_forms_themes/`, which `gui_forms_add_form` and its
+siblings fill) to the parent of `--generated`; a test cache's `source/` to
+`--gui-forms`; and `<drive>:/a/<repo>/<repo>/<repo>` to that repository's
+checkout. A CI path that matches no rule is kept as it was, and the summary
+lists it. `--map 'REGEX=LOCAL'` adds a rule that is tried first.
+
+miniaudio is fetched, not tracked: CI compiles against
+`gui_forms/third_party/miniaudio`. When the checkout has no such folder, the
+script uses the Mac build's FetchContent copy
+(`<build>/_deps/gui_forms_miniaudio-src`) if its `miniaudio.h` matches the
+SHA-256 that `cmake/Audio.cmake` pins. It never downloads one.
+
+A file on its own line that fails only because a generated or fetched header
+is missing is not a finding. When clang reports `'X' file not found`, no
+checkout tracks a file named X, and the line names an include folder that is
+not on this machine, the file is counted once under "Setup notes":
+`generated or fetched header missing: X (N files)`. Build gui_forms on the Mac
+first, or pass `--map`. Such notes make the run exit 2 (incomplete) unless
+there are real findings, which exit 1.
 
 In every mode the compiler becomes llvm@22's `clang++` (or `clang` for C) and
 ccache is dropped. The script removes `-o`, `-c`, `-MD`, `-MT`, `-MF`, a

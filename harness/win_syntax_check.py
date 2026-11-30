@@ -53,6 +53,7 @@ test that it is defined).
 from __future__ import annotations
 
 import argparse
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import json
@@ -136,6 +137,10 @@ DEFAULT_RULES: list[Rule] = [
     Rule(r'.*/stx-package/stx/include', 'stx-include'),
     Rule(r'.*/test-cache/[^/]+/build/generated', 'generated'),
     Rule(r'.*/\.build/[^/]+/gui-forms/generated', 'generated'),
+    # The rest of a GUI.Forms build tree (gui_forms_forms/, gui_forms_controls/,
+    # gui_forms_themes/: headers its host tools generate): the Mac build's.
+    Rule(r'.*/\.build/[^/]+/gui-forms', 'build-root'),
+    Rule(r'.*/test-cache/[^/]+/build', 'build-root'),
     Rule(r'.*/test-cache/[^/]+/source', 'repo:gui_forms'),
     # A GitHub-hosted runner's workspace is <drive>:/a/<repo>/<repo>, and
     # the workflows check each repository out into a folder of its name.
@@ -442,6 +447,9 @@ class Job:
     # A setup error found for this file (its target's precompile header
     # list): reported, never compiled, and the run exits 2.
     error: str | None = None
+    # Include folders on its line that are not on this machine (a build
+    # tree's generated or fetched headers the Mac build lacks).
+    missing_directories: list[str] = field(default_factory=list)
 
     @property
     def advisory(self) -> bool:
@@ -1109,8 +1117,79 @@ def select_jobs(entries: list[dict[str, object]], windows: bool, paths: PathMap,
                     added.append(flag)
                 index += 1
             arguments = arguments[:-len(ADDED)] + added + ADDED
-        jobs.append(Job(local, arguments, reason, str(templated) if templated else None))
+        jobs.append(Job(local, arguments, reason, str(templated) if templated else None,
+                        missing_directories=absent_include_directories(arguments)))
     return jobs, considered
+
+
+def absent_include_directories(arguments: list[str]) -> list[str]:
+    """The include folders an argument list names that do not exist here."""
+    folders: list[str] = []
+    index: int
+    for index, argument in enumerate(arguments):
+        folder: str | None = None
+        if argument in INCLUDE_DIRECTORY_FLAGS and index + 1 < len(arguments):
+            folder = arguments[index + 1]
+        elif argument.startswith('-I') and len(argument) > 2:
+            folder = argument[2:]
+        if folder is not None and not Path(folder).is_dir():
+            folders.append(folder)
+    return folders
+
+
+# The missing header in clang's "file not found" error.
+MISSING_HEADER: re.Pattern[str] = re.compile(r"'([^']+)' file not found")
+
+
+def environment_gap(outcome_output: str, job: Job, tracked: set[str]) -> str | None:
+    """The header a failure is missing when it is generated or fetched, not
+    the code's fault: clang cannot find it, no checkout tracks a file of that
+    name, and the line names an include folder that is not here. None
+    otherwise (a real finding)."""
+    found: re.Match[str] | None = MISSING_HEADER.search(first_error(outcome_output))
+    if found is None or not job.missing_directories:
+        return None
+    if Path(found.group(1)).name in tracked:
+        return None
+    return found.group(1)
+
+
+def tracked_names(repositories: list[Path]) -> set[str]:
+    """The file names every checkout tracks."""
+    names: set[str] = set()
+    repository: Path
+    for repository in repositories:
+        try:
+            names |= {Path(path).name for path in git(repository, 'ls-files').splitlines()}
+        except SetupError:
+            continue
+    return names
+
+
+def miniaudio_pin(gui_forms: Path) -> str | None:
+    """The SHA-256 of miniaudio.h (LF line ends) that GUI.Forms' cmake/Audio.cmake pins."""
+    found: re.Match[str] | None = re.search(r'_gui_audio_hash STREQUAL "([0-9a-f]{64})"',
+                                            read_text(gui_forms / 'cmake/Audio.cmake'))
+    return found.group(1) if found else None
+
+
+def local_miniaudio(gui_forms: Path, build_root: Path | None) -> Path | None:
+    """A miniaudio tree here at GUI.Forms' pin, never downloaded: the
+    checkout's third_party/miniaudio (as a source SDK and CI hold it), else the
+    Mac build's FetchContent copy. Checked against the pinned header digest."""
+    pin: str | None = miniaudio_pin(gui_forms)
+    candidates: list[Path] = [gui_forms / 'third_party/miniaudio']
+    if build_root is not None:
+        candidates.append(build_root / '_deps/gui_forms_miniaudio-src')
+    candidate: Path
+    for candidate in candidates:
+        header: Path = candidate / 'miniaudio.h'
+        if not header.is_file():
+            continue
+        digest: str = hashlib.sha256(read_text(header).replace('\r\n', '\n').encode('utf-8')).hexdigest()
+        if pin is None or digest == pin:
+            return candidate
+    return None
 
 
 def read_text(path: Path) -> str:
@@ -1429,6 +1508,7 @@ def check(arguments: argparse.Namespace) -> int:
         if arguments.generated is not None:
             generated: Path = arguments.generated.resolve()
             locations['generated'] = [generated.as_posix()]
+            locations['build-root'] = [generated.parent.as_posix()]
             if not arguments.stx_include and (generated.parent / 'stx-package/stx/include').is_dir():
                 arguments.stx_include = [generated.parent / 'stx-package/stx/include']
         # The checkout's STXlib headers come before any packaged copy (a
@@ -1442,6 +1522,13 @@ def check(arguments: argparse.Namespace) -> int:
             pattern, _, local = rule_text.partition('=')
             locations[f'user:{index}'] = [Path(local).resolve().as_posix()]
             rules.append(Rule(pattern, f'user:{index}'))
+        # miniaudio is fetched, not tracked: a local copy at the pin, after --map.
+        if gui_forms is not None:
+            build_root: Path | None = arguments.generated.resolve().parent if arguments.generated else None
+            miniaudio: Path | None = local_miniaudio(gui_forms, build_root)
+            if miniaudio is not None and miniaudio != gui_forms / 'third_party/miniaudio':
+                locations['miniaudio'] = [miniaudio.as_posix()]
+                rules.append(Rule(r'.*/third_party/miniaudio', 'miniaudio'))
         windows = True
         if arguments.log is not None:
             log_text: str = read_text(arguments.log)
@@ -1525,7 +1612,8 @@ def check(arguments: argparse.Namespace) -> int:
     print(f'win_syntax_check: {len(jobs)} of {considered} files for {TARGET} '
           f'({arguments.mode}, {"all" if arguments.all else "changed since " + arguments.base + " or Windows"}), '
           f'{arguments.jobs} jobs')
-    return run_jobs(jobs, work, arguments.jobs, arguments.timeout)
+    tracked: set[str] = tracked_names([path for path in (source, gui_forms, stxlib) if path is not None])
+    return run_jobs(jobs, work, arguments.jobs, arguments.timeout, tracked)
 
 
 def cmake_files(repository: Path) -> dict[str, str]:
@@ -1620,7 +1708,7 @@ def missing_entries(entries: list[dict[str, object]], paths: PathMap, source: Pa
     return extra
 
 
-def run_jobs(jobs: list[Job], work: Path, parallel: int, timeout: int) -> int:
+def run_jobs(jobs: list[Job], work: Path, parallel: int, timeout: int, tracked: set[str] | None = None) -> int:
     logs: Path = work / 'logs'
     shutil.rmtree(logs, ignore_errors=True)
     logs.mkdir(parents=True)
@@ -1637,7 +1725,16 @@ def run_jobs(jobs: list[Job], work: Path, parallel: int, timeout: int) -> int:
         (logs / log_name(outcome.job.file)).write_text(
             f'# {outcome.job.reason}' + (f'; flags of {outcome.job.templated}' if outcome.job.templated else '')
             + f'\n# {shlex.join(outcome.job.arguments)}\n# rc={outcome.status}\n{outcome.output}', encoding='utf-8')
-    findings: list[Outcome] = [outcome for outcome in failed if not outcome.job.advisory]
+    gaps: dict[str, int] = {}
+    findings: list[Outcome] = []
+    for outcome in failed:
+        if outcome.job.advisory:
+            continue
+        gap: str | None = environment_gap(outcome.output, outcome.job, tracked) if tracked is not None else None
+        if gap is None:
+            findings.append(outcome)
+        else:
+            gaps[gap] = gaps.get(gap, 0) + 1
     setup: list[Job] = [job for job in broken if not job.advisory]
     advisory_failed: list[Outcome] = [outcome for outcome in failed if outcome.job.advisory]
     advisory_broken: list[Job] = [job for job in broken if job.advisory]
@@ -1655,15 +1752,26 @@ def run_jobs(jobs: list[Job], work: Path, parallel: int, timeout: int) -> int:
         print(f'  {outcome.job.file} [flags of {outcome.job.templated}]: {first_error(outcome.output)}')
     for job in advisory_broken:
         print(f'  {job.file} [flags of {job.templated}]: {job.error}')
+    if gaps:
+        print('Setup notes (not findings; these files were not checked):')
+        header: str
+        count: int
+        for header, count in sorted(gaps.items()):
+            print(f'  generated or fetched header missing: {header} ({count} files); '
+                  'build gui_forms on the Mac first (its build tree is --generated\'s parent) or pass --map')
     own: int = sum(1 for outcome in outcomes if not outcome.job.advisory)
     borrowed: int = len(outcomes) - own
     print(f'win_syntax_check: {len(findings)} of {own} files on their own lines failed'
           + (f', {len(setup)} setup errors' if setup else '')
+          + (f', {sum(gaps.values())} not checked (missing generated or fetched headers)' if gaps else '')
           + (f'; advisory: {len(advisory_failed)} of {borrowed} failed' if borrowed or advisory_broken else '')
           + (f', {len(advisory_broken)} not run' if advisory_broken else '') + f'; logs in {logs}')
     if setup:
         return 2
-    return 1 if findings else 0
+    if findings:
+        return 1
+    # Files a missing generated or fetched header left unchecked: not clean.
+    return 2 if gaps else 0
 
 
 if __name__ == '__main__':

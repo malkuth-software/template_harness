@@ -15,11 +15,14 @@ edges (test_watchdog_tests.cpp with the precompile header, fail_fast_tests.cpp
 without), Ninja's progress lines included.
 """
 from __future__ import annotations
+import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 
 import win_syntax_check as check
 
@@ -686,6 +689,79 @@ class DefinitionTests(unittest.TestCase):
 
     def test_comment_after_an_escaped_quote(self) -> None:
         self.assertEqual(check.cmake_commands('set(a "x\\"#y") # gone\n'), [('set', ['a', 'x"#y'])])
+
+
+class EnvironmentGapTests(unittest.TestCase):
+    """Generated or fetched headers the Mac lacks: one setup note, not findings."""
+
+    def setUp(self) -> None:
+        self.directory: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
+        self.root: Path = Path(self.directory.name).resolve()
+
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def failing(self, header: str) -> list[str]:
+        message: str = f"a.cpp:3:10: fatal error: '{header}' file not found"
+        return ['sh', '-c', f'echo "{message}" >&2; exit 1']
+
+    def test_absent_include_directories(self) -> None:
+        present: Path = self.root / 'here'
+        present.mkdir()
+        arguments: list[str] = ['clang++', f'-I{present}', '-I/no/such/forms', '-isystem', '/no/such/deps', 'a.cpp']
+        self.assertEqual(check.absent_include_directories(arguments), ['/no/such/forms', '/no/such/deps'])
+
+    def test_missing_generated_headers_group_into_one_note(self) -> None:
+        jobs: list[check.Job] = [
+            check.Job(f'/s/{index}.cpp', self.failing('gallery_form_pages_form.hpp'), '_WIN32',
+                      missing_directories=['/no/such/gui_forms_forms'])
+            for index in range(3)]
+        jobs.append(check.Job('/s/audio.cpp', self.failing('miniaudio.h'), '_WIN32',
+                              missing_directories=['/no/such/third_party/miniaudio']))
+        with unittest.mock.patch('sys.stdout', new_callable=io.StringIO) as printed:
+            status: int = check.run_jobs(jobs, self.root / 'w', 2, 10, {'tracked.hpp'})
+        self.assertEqual(status, 2)
+        text: str = printed.getvalue()
+        self.assertIn('generated or fetched header missing: gallery_form_pages_form.hpp (3 files)', text)
+        self.assertIn('generated or fetched header missing: miniaudio.h (1 files)', text)
+        self.assertNotIn('Findings', text)
+        self.assertIn('0 of 4 files on their own lines failed', text)
+
+    def test_tracked_or_mapped_headers_stay_findings(self) -> None:
+        tracked: check.Job = check.Job('/s/a.cpp', self.failing('tracked.hpp'), '_WIN32',
+                                       missing_directories=['/no/such'])
+        mapped: check.Job = check.Job('/s/b.cpp', self.failing('generated.hpp'), '_WIN32')
+        self.assertIsNone(check.environment_gap(check.run_job(tracked, self.root, 10).output, tracked, {'tracked.hpp'}))
+        self.assertIsNone(check.environment_gap(check.run_job(mapped, self.root, 10).output, mapped, set()))
+        self.assertEqual(check.run_jobs([tracked, mapped], self.root / 'w', 2, 10, {'tracked.hpp'}), 1)
+
+    def test_real_findings_win_over_notes(self) -> None:
+        gap: check.Job = check.Job('/s/a.cpp', self.failing('miniaudio.h'), '_WIN32', missing_directories=['/x'])
+        real: check.Job = check.Job('/s/b.cpp', ['false'], '_WIN32')
+        self.assertEqual(check.run_jobs([gap, real], self.root / 'w', 2, 10, set()), 1)
+
+    def test_build_root_rule_maps_the_forms_folder(self) -> None:
+        paths: check.PathMap = check.PathMap(list(check.DEFAULT_RULES),
+                                             {'build-root': ['/mac/build'], 'generated': ['/mac/build/generated']})
+        self.assertEqual(paths.map('D:/a/gui_forms/gui_forms/.build/native-windows-x64/gui-forms/gui_forms_forms'),
+                         ['/mac/build/gui_forms_forms'])
+        self.assertEqual(paths.map('D:/a/gui_forms/gui_forms/.build/native-windows-x64/gui-forms/generated/x'),
+                         ['/mac/build/generated/x'])
+
+    def test_local_miniaudio_needs_the_pinned_header(self) -> None:
+        gui_forms: Path = self.root / 'gui_forms'
+        build: Path = self.root / 'build'
+        fetched: Path = build / '_deps/gui_forms_miniaudio-src'
+        fetched.mkdir(parents=True)
+        (gui_forms / 'cmake').mkdir(parents=True)
+        header: str = '// miniaudio\r\nint x;\r\n'
+        digest: str = hashlib.sha256(header.replace('\r\n', '\n').encode('utf-8')).hexdigest()
+        (gui_forms / 'cmake/Audio.cmake').write_text(f'if(NOT _gui_audio_hash STREQUAL "{digest}")\n', encoding='utf-8')
+        (fetched / 'miniaudio.h').write_bytes(header.encode('utf-8'))
+        self.assertEqual(check.local_miniaudio(gui_forms, build), fetched)
+        self.assertIsNone(check.local_miniaudio(gui_forms, None))
+        (fetched / 'miniaudio.h').write_text('// another version\n', encoding='utf-8')
+        self.assertIsNone(check.local_miniaudio(gui_forms, build))
 
 
 if __name__ == '__main__':
