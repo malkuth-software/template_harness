@@ -1339,7 +1339,13 @@ def cmd_log(args):
     picked = []
     if args.grep:
         pattern = re.compile(args.grep, re.I)
-        picked = ["%d: %s" % (number, line) for number, line in enumerate(lines, 1) if pattern.search(line)]
+        for number, line in enumerate(lines, 1):
+            match = pattern.search(line)
+            if match:
+                # A long line is cut around its match, so the match is always in what is shown.
+                start = max(0, match.start() - 100) if len(line) > 290 else 0
+                text = line[start:start + 290]
+                picked.append("%d: %s%s" % (number, "..." if start else "", text))
     elif args.range:
         first, _, last = args.range.partition(":")
         first = max(1, int(first or 1))

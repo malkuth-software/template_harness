@@ -45,8 +45,8 @@ one rule, the `caller_allow` line `prepare` prints:
 
     Bash(python3 *sushici/scripts/sushici.py *)
 
-Never add gh rules for it (`Bash(gh api repos/*)` would also allow API writes such as a merge PUT),
-nor merge, rerun, cancel or push rules. The plugin's hook denies everything else it tries, cleanly.
+Never add rules for gh for it (an api rule would also allow API writes such as a merge PUT), nor
+merge, rerun, cancel or push rules. The plugin's hook denies everything else it tries, cleanly.
 
 The one thing outside the script is the fixer's edit of the locked file (Read and Edit by the
 `sushi-fixer` agent). Keep the batch directory inside your project directory and run in a mode
