@@ -315,13 +315,16 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          sh harness/.github/scripts/proof_step.sh macos-brew brew install cmake ninja ccache llvm@22
+          sh harness/.github/scripts/proof_step.sh macos-brew brew install cmake ninja ccache llvm@22 lld@22
           echo "$(brew --prefix llvm@22)/bin" >> "$GITHUB_PATH"
       - name: Read the macOS runtime step the first bootstrap named
         id: runtime-step
         if: runner.os == 'macOS'
         run: |
-          line=$(sed -n 's/^Build the macOS runtime yourself: //p' "$PROOF_LOGS/bootstrap-first.log")
+          # The pinned harness's wording (bootstrap_proof.py RUNTIME_STEP): since 56821b3 the toolchain
+          # step says the cache may bring the runtime; an older pin says to build it yourself.
+          line=$(sed -n -e 's/^The macOS runtime comes with the cache, or restore_local\.py runtime builds it: //p' \
+            -e 's/^Build the macOS runtime yourself: //p' "$PROOF_LOGS/bootstrap-first.log")
           if [ -z "$line" ]; then
             echo "The first bootstrap named no macOS runtime step" >&2
             exit 1

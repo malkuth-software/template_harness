@@ -45,7 +45,7 @@ name_prefixes = []
 # Ubuntu 24.04. programs adds what packaging and the package smoke test need.
 [linux_packages.consumer]
 packages = [
-    "cmake", "ninja-build", "ccache", "clang-22", "generate-ninja", "pkg-config",
+    "cmake", "ninja-build", "ccache", "clang-22", "lld-22", "generate-ninja", "pkg-config",
     "libx11-dev", "libxext-dev", "libxrandr-dev", "libxcursor-dev", "libxfixes-dev", "libxi-dev",
     "libatk1.0-dev", "libatk-bridge2.0-dev", "libasound2t64",
     "xvfb", "xauth",
@@ -58,7 +58,7 @@ packages = ["patchelf", "dpkg-dev"]
 # core: the portable library core without GUI.Forms (GAMES_BUILD_APPLICATION=OFF),
 # which the bootstrap's smoke build compiles and tests.
 [linux_packages.core]
-packages = ["cmake", "ninja-build", "ccache", "clang-22"]
+packages = ["cmake", "ninja-build", "ccache", "clang-22", "lld-22"]
 
 [state_machines]
 first_party_dirs = ["src", "tests", "books", "shared", "new-games"]

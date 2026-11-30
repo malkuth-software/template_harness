@@ -6,6 +6,35 @@ and new form. Provisional rows there may change without an entry.
 
 ## Unreleased
 
+### Added
+- lld of the pinned release on macOS and Linux (owner, 2026-11-29: lld on
+  every platform). GUI.Forms' `[linux_packages.toolkit]` installs `lld-22`
+  from the same apt.llvm.org repository as `clang-22`; `harness-native.yml`
+  and `bootstrap.yml` install Homebrew's `lld@22` beside `llvm@22` (Homebrew
+  split lld out of its llvm formulae; `lld@22` is built from the same
+  22.1.8 source, SHA-256 `922f1817...`). `harness/compiler_identity.py`
+  finds `ld.lld` (Linux) or `ld64.lld` (macOS) beside clang, through
+  clang's symbolic link, or in the `lld@22` keg, requires LLD 22.1.8 there,
+  adds it to the identity and writes `linker=22.1.8` (`linker=none` without
+  one). With lld installed the identity changes, so caches keyed by it start
+  over once.
+
+### Breaking changes
+- `harness/cmake/llvm22.cmake` links with lld of clang's release on macOS
+  and Linux (was: the system linker, Xcode's ld or /usr/bin/ld). It finds
+  `ld64.lld` or `ld.lld` beside clang, through clang's symbolic link, or in
+  Homebrew's `lld@22` keg, never on PATH (`HARNESS_LLD` names another),
+  requires its release to equal clang's, passes
+  `-fuse-ld=lld --ld-path=<lld>` on every link (and `-adhoc_codesign` on
+  macOS), and sets `CMAKE_LINKER` and, on CMake 3.29+, `CMAKE_LINKER_TYPE`.
+  The new `harness/cmake/llvm22-check-linker.cmake`, the toolchain's
+  `CMAKE_PROJECT_INCLUDE`, stops a configure whose links would run another
+  linker. A product installs lld beside clang: every project file's Linux
+  package lists now carry `lld-22`; a workflow that installs the toolchain
+  itself adds `lld@22` to its `brew install` and `lld-22` to its `apt-get
+  install` (old form: `brew install ... llvm@22`; new: `brew install ...
+  llvm@22 lld@22`).
+
 ### Fixed
 - FranSushi plugin tests on Linux. sushirice's live watchdog tests found
   their fake compilers by the full path in `ps -o comm=`, which Linux gives
@@ -17,6 +46,9 @@ and new form. Provisional rows there may change without an entry.
   leaving `<user>vm...`; it now replaces the longer name first.
 
 ### Changed
+- GUI.Forms' Linux toolkit packages add clang-tidy-22, for the CERT
+  clang-tidy gate GUI.Forms' `tools/ci_build.py` runs after the plain Linux
+  x64 build (`tools/check_cert_tidy.py`, STXC A6 and A7).
 - Linux links the harness's own C++ runtime, on every distribution.
   `harness/build_linux_runtimes.py` builds libc++, libc++abi and libunwind
   from the pinned LLVM 22.1.8 as position-independent, hermetic static

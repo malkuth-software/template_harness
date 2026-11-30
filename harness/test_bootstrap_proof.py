@@ -149,6 +149,45 @@ class LogTests(unittest.TestCase):
         unix.append('The macOS runtime at W/.build/toolchain/llvm matches its manifest')
         self.assertEqual(again('macos-arm64', tuple(unix)), ([], []))
 
+    def test_a_cache_restored_with_its_runtime_is_an_outcome(self) -> None:
+        # restore_cache's line when the release carries the platform's runtime too (Linux, Windows).
+        unix: tuple[str, ...] = tuple(line for line in FIRST_WINDOWS_LOG if 'Windows toolchain' not in line)
+        with_runtime: tuple[str, ...] = replaced(unix, 'Restored the cache',
+                                                 'Restored the cache of ' + CACHE + ' and its runtime into W')
+        self.assertEqual(bootstrap_proof.first_failures(list(with_runtime), 'linux-x64', NOTES_BRANCH, True), [])
+        same: tuple[str, ...] = replaced(AGAIN_WINDOWS_LOG, 'The cache of ',
+                                         'Restored the cache of ' + CACHE + ' and its runtime into W')
+        self.assertEqual(again('windows-x64', same)[0], ['the run restored the cache of ' + CACHE + ' again'])
+        newer: tuple[str, ...] = replaced(AGAIN_WINDOWS_LOG, 'The cache of ',
+                                          'Restored the cache of build-62d8 and its runtime into W')
+        self.assertEqual(again('windows-x64', newer),
+                         ([], ['the cache moved from ' + CACHE + ' to build-62d8 (the product was at aaaa)']))
+
+    def test_a_first_macos_run_names_the_runtime_step(self) -> None:
+        unix: tuple[str, ...] = tuple(line for line in FIRST_WINDOWS_LOG if 'Windows toolchain' not in line)
+        self.assertEqual(bootstrap_proof.first_failures(list(unix), 'macos-arm64', NOTES_BRANCH, True),
+                         ['the log names no macOS runtime step (' + repr(bootstrap_proof.RUNTIME_STEP.pattern)
+                          + ') and no runtime in place'])
+        step: str = 'python3 H/build_macos_runtimes.py --work <scratch> --prefix R; then set GUI_FORMS_LLVM_RUNTIME=R'
+        prefix: str
+        for prefix in ('The macOS runtime comes with the cache, or restore_local.py runtime builds it: ',
+                       'Build the macOS runtime yourself: '):
+            named: list[str] = list(unix) + [prefix + step]
+            self.assertEqual(bootstrap_proof.first_failures(named, 'macos-arm64', NOTES_BRANCH, True), [])
+        self.assertEqual(bootstrap_proof.first_failures(list(unix), 'linux-x64', NOTES_BRANCH, True), [])
+
+    def test_the_runtime_step_is_restore_locals(self) -> None:
+        # The line this harness's macOS toolchain step prints is the one the proof and bootstrap.yml read.
+        product: project.Project = project.load(harness_testing.REFERENCE_PROJECT)
+        printed: io.StringIO = io.StringIO()
+        directory: str
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.dict(os.environ, {project.WORKSPACE_VARIABLE: directory}), \
+             contextlib.redirect_stdout(printed):
+            restore_local.restore_toolchain(product, 'macos-arm64', False)
+        lines: list[str] = printed.getvalue().splitlines()
+        self.assertTrue(bootstrap_proof.any_matching(lines, (bootstrap_proof.RUNTIME_STEP,)), lines)
+
     def test_the_cache_record_is_restore_locals(self) -> None:
         self.assertEqual(bootstrap_proof.CACHE_RECORD, restore_local.CACHE_RECORD)
         self.assertEqual(bootstrap_proof.PYTHON_ARGUMENT, bootstrap.PYTHON_ARGUMENT)
