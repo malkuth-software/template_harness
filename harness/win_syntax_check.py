@@ -500,7 +500,11 @@ def strip_cmake_comments(text: str) -> str:
     length: int = len(text)
     while index < length:
         character: str = text[index]
-        if character == '"' and (index == 0 or text[index - 1] != '\\'):
+        if character == '\\' and index + 1 < length:
+            result.append(text[index:index + 2])
+            index += 2
+            continue
+        if character == '"':
             quoted = not quoted
         elif character == '#' and not quoted:
             bracket: re.Match[str] | None = re.match(r'#\[(=*)\[', text[index:])
@@ -514,6 +518,17 @@ def strip_cmake_comments(text: str) -> str:
         result.append(character)
         index += 1
     return ''.join(result)
+
+
+def cmake_escape(character: str) -> str:
+    """What CMake's escape sequence \\<character> stands for."""
+    if character in 'ntr':
+        return {'n': '\n', 't': '\t', 'r': '\r'}[character]
+    if character == ';':
+        return '\\;'
+    if character.isalnum():
+        return '\\' + character
+    return character
 
 
 def cmake_commands(text: str) -> list[tuple[str, list[str]]]:
@@ -538,16 +553,24 @@ def cmake_commands(text: str) -> list[tuple[str, list[str]]]:
         inner: bool = False
         while index < len(clean) and depth > 0:
             character: str = clean[index]
-            escaped: bool = clean[index - 1] == '\\'
-            if character == '"' and not escaped and not quoted and not inner and not current and not present:
+            if character == '\\' and index + 1 < len(clean):
+                # CMake's escape sequences, in quoted and unquoted arguments
+                # alike: \" is a quote, \\ a backslash, \n \t \r controls;
+                # \; stays (a list's literal semicolon).
+                current.append(cmake_escape(clean[index + 1]))
+                if quoted or inner:
+                    present = True
+                index += 2
+                continue
+            if character == '"' and not quoted and not inner and not current and not present:
                 # A quoted argument: its quotes are not part of it.
                 quoted = True
                 present = True
-            elif character == '"' and not escaped and quoted:
+            elif character == '"' and quoted:
                 quoted = False
             elif quoted:
                 current.append(character)
-            elif character == '"' and not escaped:
+            elif character == '"':
                 # A quote inside an unquoted argument stays (CMake's legacy
                 # form, as in NAME="value"), and so does the text it quotes.
                 inner = not inner

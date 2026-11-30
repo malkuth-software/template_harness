@@ -649,5 +649,44 @@ add_library(GUIForms::Lab ALIAS gui_forms_lab)
         self.assertFalse(check.stxlib_excluded(stxlib, (stxlib / 'tests/thread_pool_conformance.cpp').as_posix()))
 
 
+class DefinitionTests(unittest.TestCase):
+    """Definitions reach clang as argv entries exactly as CMake would pass
+    them: no shell quoting is added or left behind."""
+
+    def test_cmake_escapes_in_definitions(self) -> None:
+        text: str = (
+            'target_compile_definitions(t PRIVATE\n'
+            '    "EMPTY=\\"$<TARGET_FILE:child>\\""\n'
+            '    "SPACED=\\"a b\\""\n'
+            '    "ESCAPED=\\"x\\\\\\"y\\""\n'
+            '    "EQUALS=a=b"\n'
+            '    LEGACY="v w"\n'
+            '    BARE=\\"q\\")\n')
+        resolver: check.PchResolver = check.PchResolver(Path('/r'), {'CMakeLists.txt': text})
+        self.assertEqual(resolver.definitions['t'], ['EMPTY=""', 'SPACED="a b"', 'ESCAPED="x\\"y"', 'EQUALS=a=b',
+                                                     'LEGACY="v w"', 'BARE="q"'])
+        flags: list[str] = check.borrowed_flags('a.cpp', 't', resolver, None)
+        self.assertEqual(flags, ['-DEMPTY=""', '-DSPACED="a b"', '-DESCAPED="x\\"y"', '-DEQUALS=a=b', '-DLEGACY="v w"',
+                                 '-DBARE="q"'])
+
+    def test_windows_compile_line_definitions(self) -> None:
+        line: str = (r'clang++.exe -DGUI_FORMS_HOSTED_CHILD=\"\" "-DSPACED=\"a b\"" -DESCAPED=\"x\\\"y\" '
+                     r'-DEQUALS=a=b -c D:/a/gui_forms_tests/gui_forms_tests/gui_forms_tests/tests/hosted_content_tests.cpp')
+        arguments: list[str] = check.split_windows_command(line)
+        self.assertEqual(arguments[1:5], ['-DGUI_FORMS_HOSTED_CHILD=""', '-DSPACED="a b"', '-DESCAPED="x\\"y"', '-DEQUALS=a=b'])
+        rewritten: list[str] | None = check.rewrite_arguments(arguments, CLANG, CLANGXX, path_map())
+        assert rewritten is not None
+        self.assertEqual(rewritten[1:5], arguments[1:5])
+
+    def test_posix_compile_line_definitions(self) -> None:
+        # CMake's export on the Mac (stxlib mode) quotes for a POSIX shell.
+        arguments: list[str] = check.entry_arguments(
+            {'command': "clang++ '-DEMPTY=\"\"' '-DSPACED=\"a b\"' -DEQUALS=a=b -c /s/a.cpp"}, windows=False)
+        self.assertEqual(arguments[1:4], ['-DEMPTY=""', '-DSPACED="a b"', '-DEQUALS=a=b'])
+
+    def test_comment_after_an_escaped_quote(self) -> None:
+        self.assertEqual(check.cmake_commands('set(a "x\\"#y") # gone\n'), [('set', ['a', 'x"#y'])])
+
+
 if __name__ == '__main__':
     unittest.main()
