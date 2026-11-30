@@ -378,8 +378,9 @@ def common_prefix_length(first: str, second: str) -> int:
 
 def nearest_entry(candidates: list[tuple[str, dict[str, object]]], relative: str) -> tuple[str, dict[str, object]] | None:
     """The recorded entry whose file shares the most leading directories with
-    relative, sharing at least the first."""
-    best: tuple[str, dict[str, object]] | None = None
+    relative; the first one when none shares a directory (a top-level folder
+    the log names no file of, such as fuzz/)."""
+    best: tuple[str, dict[str, object]] | None = candidates[0] if candidates else None
     best_length: int = 0
     candidate: tuple[str, dict[str, object]]
     for candidate in candidates:
@@ -617,6 +618,11 @@ class PchResolver:
         self.options: dict[str, list[str]] = {}
         self.source_options: dict[str, list[str]] = {}
         self.source_definitions: dict[str, list[str]] = {}
+        # What reaches a target's consumers (PUBLIC, INTERFACE), and aliases.
+        self.public_links: dict[str, list[str]] = {}
+        self.public_include_directories: dict[str, list[tuple[str, bool]]] = {}
+        self.public_definitions: dict[str, list[str]] = {}
+        self.aliases: dict[str, str] = {}
         relative: str
         text: str
         for relative, text in sorted(files.items()):
@@ -638,6 +644,8 @@ class PchResolver:
                     variables[arguments[0]] = self.expand(arguments[1], variables)
                 except PchError:
                     variables.pop(arguments[0], None)
+            elif name in ('add_executable', 'add_library') and len(arguments) >= 3 and arguments[1] == 'ALIAS':
+                self.aliases[arguments[0]] = arguments[2]
             elif name in ('add_executable', 'add_library', 'target_sources') and arguments and '${' not in arguments[0]:
                 source: str
                 for source in arguments[1:]:
@@ -667,9 +675,18 @@ class PchResolver:
     def record_flags(self, name: str, arguments: list[str], variables: dict[str, str], directory: Path) -> None:
         target: str = arguments[0]
         system: bool = 'SYSTEM' in arguments[1:3]
+        # Usage requirements: items after PUBLIC or INTERFACE (and a plain
+        # target_link_libraries) reach the target's consumers.
+        public: bool = name == 'target_link_libraries'
         item: str
         for item in arguments[1:]:
-            if item in ('PRIVATE', 'PUBLIC', 'INTERFACE', 'SYSTEM', 'BEFORE', 'AFTER', 'LINK_PUBLIC', 'LINK_PRIVATE'):
+            if item in ('PUBLIC', 'INTERFACE', 'LINK_PUBLIC', 'LINK_INTERFACE_LIBRARIES'):
+                public = True
+                continue
+            if item in ('PRIVATE', 'LINK_PRIVATE'):
+                public = False
+                continue
+            if item in ('SYSTEM', 'BEFORE', 'AFTER'):
                 continue
             expanded: str | None = self.loose(item, variables)
             if expanded is None:
@@ -678,11 +695,17 @@ class PchResolver:
             for value in cmake_list(loose_genex(expanded)):
                 if name == 'target_link_libraries':
                     self.links.setdefault(target, []).append(value)
+                    if public:
+                        self.public_links.setdefault(target, []).append(value)
                 elif name == 'target_include_directories':
                     folder: Path = Path(value) if Path(value).is_absolute() else directory / value
                     self.include_directories.setdefault(target, []).append((folder.as_posix(), system))
+                    if public:
+                        self.public_include_directories.setdefault(target, []).append((folder.as_posix(), system))
                 elif name == 'target_compile_definitions':
                     self.definitions.setdefault(target, []).append(value.removeprefix('-D'))
+                    if public:
+                        self.public_definitions.setdefault(target, []).append(value.removeprefix('-D'))
                 else:
                     self.options.setdefault(target, []).append(value.removeprefix('SHELL:'))
 
@@ -815,6 +838,30 @@ class PchResolver:
                            f'through variables, and none names it')
         return distinct[0]
 
+    def usage(self, libraries: list[str]) -> tuple[list[tuple[str, bool]], list[str], list[str]]:
+        """(include folders, definitions, unknown libraries) that the
+        libraries this tree defines give a consumer, through their PUBLIC and
+        INTERFACE links; libraries it does not define are returned apart."""
+        folders: list[tuple[str, bool]] = []
+        definitions: list[str] = []
+        unknown: list[str] = []
+        seen: set[str] = set()
+        pending: list[str] = list(libraries)
+        while pending:
+            library: str = pending.pop(0)
+            library = self.aliases.get(library, library)
+            if library in seen:
+                continue
+            seen.add(library)
+            if library not in self.public_links and library not in self.public_include_directories \
+                    and library not in self.public_definitions and library not in self.links:
+                unknown.append(library)
+                continue
+            folders += self.public_include_directories.get(library, [])
+            definitions += self.public_definitions.get(library, [])
+            pending += self.public_links.get(library, [])
+        return folders, definitions, unknown
+
     def targets_of(self, relative: str) -> list[str]:
         return list(self.sources.get(relative, []))
 
@@ -871,7 +918,8 @@ class TestCacheModel:
 
 def borrowed_flags(relative: str, target: str | None, resolver: PchResolver,
                    cache: TestCacheModel | None,
-                   replace: Callable[[str], list[str]] = lambda folder: [folder]) -> list[str]:
+                   replace: Callable[[str], list[str]] = lambda folder: [folder],
+                   libraries_model: PchResolver | None = None) -> list[str]:
     """The flags a file's own target adds to a neighbour's line: its literal
     include folders, definitions and options, those of the libraries it links
     (from the test cache, when given), and the source's own properties. The
@@ -891,6 +939,12 @@ def borrowed_flags(relative: str, target: str | None, resolver: PchResolver,
         definitions += resolver.definitions.get(name, [])
         options += resolver.options.get(name, [])
         libraries += resolver.links.get(name, [])
+    if libraries_model is not None:
+        # GUI.Forms' own CMake: gui_forms_lab's lab/include, the text
+        # engine's shaping folder, the demo's lab_controls/include.
+        from_source: tuple[list[tuple[str, bool]], list[str], list[str]] = libraries_model.usage(libraries)
+        folders += from_source[0]
+        definitions += from_source[1]
     if cache is not None:
         used: tuple[list[tuple[str, bool]], list[str], list[str]] = cache.usage(libraries)
         folders += used[0]
@@ -1418,12 +1472,16 @@ def check(arguments: argparse.Namespace) -> int:
         included = include_closure(changed, repository_includes(source))
     skipped: list[str] = []
     replace: Callable[[str], list[str]] = folder_replacer(stxlib, gui_forms, locations.get('stx-include', []))
+    libraries: PchResolver | None = None
+    if windows and gui_forms is not None and gui_forms != source:
+        libraries = PchResolver(gui_forms, cmake_files(gui_forms),
+                                {'GUI_FORMS_SOURCE_DIR': gui_forms.as_posix()})
     if windows and resolver is not None:
         model: PchResolver = resolver
         entries = entries + missing_entries(
             entries, paths, source, changed | included, target_finder(resolver, logged_targets),
             set(logged_targets) if arguments.log is not None else None,
-            lambda relative, target: borrowed_flags(relative, target, model, cache, replace), skipped)
+            lambda relative, target: borrowed_flags(relative, target, model, cache, replace, libraries), skipped)
     if skipped:
         print(f'win_syntax_check: {len(skipped)} changed or Windows sources skipped:')
         note: str

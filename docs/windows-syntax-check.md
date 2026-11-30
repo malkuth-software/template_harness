@@ -83,7 +83,9 @@ it in the tree. The summary marks it `[flags of …]`.
 ### Advisory files and their flags
 
 A changed source or a `_WIN32` source that has no CI line of its own is
-compiled on the nearest named file's line (a C file only on a C line). The
+compiled on the nearest named file's line, a C file only on a C line. A
+file in a folder none of the named files share (`fuzz/`, say) takes the first
+line of its language. The
 check adds what its own target contributes:
 
 - from the source tree's CMake: `target_include_directories`,
@@ -91,6 +93,11 @@ check adds what its own target contributes:
   `target_link_libraries`, and the source's own `set_source_files_properties`
   options and definitions. `GUI_FORMS_SOURCE_DIR` and `GUI_FORMS_BINARY_DIR`
   expand to `--gui-forms` and the Mac build.
+- from `--gui-forms`'s CMake: the PUBLIC and INTERFACE include folders and
+  definitions of the GUI.Forms libraries the target links, followed through
+  their PUBLIC links and aliases. Examples: gui_forms_lab's `lab/include`, the
+  text engine's `src/render/text/shaping`, and the demo's
+  `lab_controls/include`;
 - with `--test-cache`: the linked libraries' usage requirements as
   `GUIFormsTestCache.cmake` records them, followed through their links.
 

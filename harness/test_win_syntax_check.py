@@ -202,7 +202,11 @@ class LogTests(unittest.TestCase):
             extra: list[dict[str, object]] = check.missing_entries(
                 [logged], paths, source, {'tests/fail_fast_tests.cpp', 'tests/support/c_stream_lock.hpp', 'tools/other.cpp'},
                 lambda relative: 'gui_forms_fail_fast_tests')
-            self.assertEqual([entry['file'] for entry in extra], [(source / 'tests/fail_fast_tests.cpp').as_posix()])
+            # tools/ shares no folder with a logged file: it takes the first
+            # line (as fuzz/property_range_fuzz.cpp does), still advisory.
+            self.assertEqual([entry['file'] for entry in extra], [(source / 'tests/fail_fast_tests.cpp').as_posix(),
+                                                                   (source / 'tools/other.cpp').as_posix()])
+            self.assertEqual(extra[1]['templated'], 'tests/x.cpp')
             self.assertEqual(extra[0]['arguments'], ['clang++.exe', '-DT', '-c', (source / 'tests/fail_fast_tests.cpp').as_posix()])
             self.assertEqual(extra[0]['templated'], 'tests/x.cpp')
 
@@ -605,6 +609,34 @@ add_library(GUIForms::Core ALIAS gui_forms_core)
         self.assertEqual(jobs[0].arguments, [CLANGXX, '-Iinc', (source / 'src/a.cpp').as_posix(), '-Inew', '-isystem', '/s',
                                              '-DX=1', *check.ADDED])
         self.assertTrue(jobs[0].advisory)
+
+    def test_gui_forms_cmake_gives_linked_libraries_public_folders(self) -> None:
+        gui_forms: Path = self.root / 'gui_forms'
+        library_cmake: str = """add_library(gui_forms_lab STATIC lab/src/review_card.cpp)
+target_include_directories(gui_forms_lab PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/lab/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+target_include_directories(gui_forms_lab PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/controls)
+target_link_libraries(gui_forms_lab PUBLIC gui_forms_text_engine PRIVATE gui_forms_secret)
+add_library(gui_forms_text_engine STATIC src/render/text/shaping/text_shape_engine.cpp)
+target_include_directories(gui_forms_text_engine
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/render/text/shaping
+)
+target_compile_definitions(gui_forms_text_engine INTERFACE GF_SHAPING=1 PRIVATE GF_INSIDE=1)
+target_include_directories(gui_forms_secret PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/secret)
+add_library(GUIForms::Lab ALIAS gui_forms_lab)
+"""
+        libraries: check.PchResolver = check.PchResolver(gui_forms, {'CMakeLists.txt': library_cmake})
+        tests: check.PchResolver = check.PchResolver(self.root / 'tests', {
+            'CMakeLists.txt': 'add_executable(gui_forms_anatomy_tests tests/anatomy_tests.cpp)\n'
+                              'target_link_libraries(gui_forms_anatomy_tests PRIVATE GUIForms::Lab stxlib::boundary)\n'})
+        self.assertEqual(check.borrowed_flags('tests/anatomy_tests.cpp', 'gui_forms_anatomy_tests_objects', tests, None,
+                                              libraries_model=libraries),
+                         [f'-I{gui_forms.as_posix()}/lab/include', f'-I{gui_forms.as_posix()}/src/render/text/shaping',
+                          '-DGF_SHAPING=1'])
+        self.assertEqual(libraries.usage(['stxlib::boundary'])[2], ['stxlib::boundary'])
+
 
     def test_no_compile_lines_is_not_a_clean_result(self) -> None:
         self.assertFalse(check.has_compile_lines([]))
