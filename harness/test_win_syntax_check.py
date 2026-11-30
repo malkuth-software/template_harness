@@ -6,7 +6,13 @@ gui_forms' Windows CI printed for windows_direct_manipulation.cpp
 (template_harness claude/plugins/sushici/tests/logs/gh_windows_compile_error.log,
 line 1805) in CMake's compile_commands form, without the ccache launcher as
 CMake writes it; the second is the same target's line for a portable source
-with the generated include folder added; the third a resource compiler line.
+with the generated include folder added; the third a resource compiler line;
+the fourth gui_forms_tests' Windows line for test_watchdog_tests.cpp, which
+reuses gui_forms_png_color_tests_objects' precompile header (job
+141726195201, launcher removed as CMake's export writes it).
+testdata/win_syntax_pch.log: that job's log lines around the two failed
+edges (test_watchdog_tests.cpp with the precompile header, fail_fast_tests.cpp
+without), Ninja's progress lines included.
 """
 from __future__ import annotations
 import json
@@ -18,6 +24,8 @@ import unittest
 import win_syntax_check as check
 
 SAMPLE: Path = Path(__file__).resolve().parent / 'testdata/win_syntax_compile_commands.json'
+PCH_LOG: Path = Path(__file__).resolve().parent / 'testdata/win_syntax_pch.log'
+TESTS: str = 'D:/a/gui_forms_tests/gui_forms_tests/gui_forms_tests'
 WORKSPACE: str = 'D:/a/gui_forms/gui_forms'
 CLANG: str = '/opt/homebrew/opt/llvm@22/bin/clang'
 CLANGXX: str = '/opt/homebrew/opt/llvm@22/bin/clang++'
@@ -178,7 +186,7 @@ class LogTests(unittest.TestCase):
         entries: list[dict[str, object]] = check.log_entries(text)
         self.assertEqual(len(entries), 1)
         self.assertEqual(entries[0]['file'], 'D:/a/gui_forms_tests/gui_forms_tests/gui_forms_tests/tests/test_watchdog_tests.cpp')
-        self.assertEqual(entries[0]['arguments'][0], 'ccache')  # type: ignore[index]
+        self.assertEqual(entries[0]['arguments'][0], r'D:\a\_temp\msys64\clang64\bin\clang++.exe')  # type: ignore[index]
 
     def test_missing_sources_take_the_nearest_flags(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -199,7 +207,7 @@ class LogTests(unittest.TestCase):
 
     def test_an_export_entry_templates_from_its_command(self) -> None:
         recorded: dict[str, object] = sample()[0]
-        templated: dict[str, object] = check.template_entry(recorded, 'src/x.cpp', '/m4/gui_forms/src/surface/windows/new.cpp')
+        templated: dict[str, object] = check.template_entry(recorded, 'src/x.cpp', '/m4/gui_forms/src/surface/windows/new.cpp', None)
         arguments: list[str] = templated['arguments']  # type: ignore[assignment]
         self.assertEqual(arguments[arguments.index('-c') + 1], '/m4/gui_forms/src/surface/windows/new.cpp')
         self.assertIn('-Werror', arguments)
@@ -335,6 +343,158 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(check.first_error("a.cpp:3:5: warning: x\na.cpp:9:1: error: use of undeclared identifier '_lock_file'\n"),
                          "a.cpp:9:1: error: use of undeclared identifier '_lock_file'")
         self.assertEqual(check.first_error(''), 'failed with no output')
+
+
+# gui_forms_tests' layout: a function groups test programs at configure time
+# and gives each group the shared header (cmake/TestPrecompiledHeader.cmake).
+GROUPING_CMAKE: str = """# One shared precompiled header (owner, 2026-11-09). # not a call(
+function(gui_forms_share_test_precompiled_header)
+    set(header "${CMAKE_CURRENT_SOURCE_DIR}/tests/support/test_precompiled.hpp")
+    foreach(target IN LISTS group)
+        if(target STREQUAL compiling_target)
+            target_precompile_headers(${target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${header}>")
+        else()
+            target_precompile_headers(${target} REUSE_FROM ${compiling_target})
+        endif()
+    endforeach()
+endfunction()
+"""
+MAIN_CMAKE: str = """add_executable(gui_forms_png_color_tests tests/image/png_color_tests.cpp)
+add_executable(gui_forms_fail_fast_tests tests/fail_fast_tests.cpp)
+add_executable(gui_forms_test_watchdog_tests tests/test_watchdog_tests.cpp)
+add_executable(gui_forms_theme_selector_tests tests/theme_language/theme_selector_tests.cpp)
+add_library(own_pch_lib STATIC tests/own/own.cpp)
+target_precompile_headers(own_pch_lib PRIVATE <vector> tests/own/own_pch.hpp)
+add_executable(reuses_own tests/own/reuser.cpp)
+target_precompile_headers(reuses_own REUSE_FROM own_pch_lib)
+"""
+SOURCES: list[str] = ['tests/support/test_precompiled.hpp', 'tests/image/png_color_tests.cpp', 'tests/fail_fast_tests.cpp',
+                      'tests/test_watchdog_tests.cpp', 'tests/theme_language/theme_selector_tests.cpp',
+                      'tests/grid_solver_tests.cpp', 'tests/own/own.cpp', 'tests/own/own_pch.hpp', 'tests/own/reuser.cpp', 'tests/unlisted_tests.cpp']
+
+
+class PchTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
+        self.root: Path = Path(self.directory.name).resolve()
+        self.source: Path = self.root / 'gui_forms_tests'
+        relative: str
+        for relative in SOURCES:
+            (self.source / relative).parent.mkdir(parents=True, exist_ok=True)
+            (self.source / relative).write_text('#if defined(_WIN32)\n#endif\n')
+        self.files: dict[str, str] = {'cmake/TestPrecompiledHeader.cmake': GROUPING_CMAKE,
+                                      'cmake/sections/main.cmake': MAIN_CMAKE}
+        self.resolver: check.PchResolver = check.PchResolver(self.source, self.files)
+        self.writer: check.PchWriter = check.PchWriter(self.resolver, self.root / 'work/pch')
+        self.paths: check.PathMap = path_map(**{'repo:gui_forms_tests': [self.source.as_posix()]})
+        self.shared: str = (self.source / 'tests/support/test_precompiled.hpp').as_posix()
+
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def expected(self, headers: list[str]) -> str:
+        return ('/* generated by CMake */\n\n#pragma clang system_header\n#ifdef __cplusplus\n'
+                + ''.join(f'#include {h}\n' if h[0] in '<"' else f'#include "{h}"\n' for h in headers)
+                + '#endif // __cplusplus\n')
+
+    def jobs(self, entries: list[dict[str, object]], resolver: check.PchResolver | None = None) -> dict[str, check.Job]:
+        writer: check.PchWriter = self.writer if resolver is None else check.PchWriter(resolver, self.root / 'work/pch')
+        jobs: list[check.Job]
+        jobs, _ = check.select_jobs(entries, True, self.paths, CLANG, CLANGXX, self.source, set(), set(), True,
+                                    check.read_text, [], writer)
+        return {Path(job.file).relative_to(self.source).as_posix(): job for job in jobs}
+
+    def forced(self, job: check.Job) -> str:
+        index: int = job.arguments.index('-include') + 1
+        if job.arguments[index] == '-Xclang':
+            index += 1
+        return job.arguments[index]
+
+    def test_grouped_targets_share_the_variable_list(self) -> None:
+        self.assertEqual(self.resolver.headers('gui_forms_png_color_tests_objects', 'CXX'), [self.shared])
+        with self.assertRaises(check.PchError):
+            self.resolver.headers('gui_forms_png_color_tests_objects', 'C')
+
+    def test_literal_list_and_reuse(self) -> None:
+        own: list[str] = ['<vector>', (self.source / 'tests/own/own_pch.hpp').as_posix()]
+        self.assertEqual(self.resolver.headers('own_pch_lib', 'CXX'), own)
+        self.assertEqual(self.resolver.headers('reuses_own', 'CXX'), own)
+        self.assertEqual(self.resolver.targets_of('tests/own/reuser.cpp'), ['reuses_own'])
+
+    def test_compile_commands_mode_regenerates_the_header(self) -> None:
+        job: check.Job = self.jobs([sample()[3]])['tests/test_watchdog_tests.cpp']
+        self.assertIsNone(job.error)
+        header: Path = self.root / 'work/pch/gui_forms_png_color_tests_objects/cmake_pch.hxx'
+        self.assertEqual(self.forced(job), header.as_posix())
+        self.assertEqual(job.arguments[job.arguments.index('-include') - 1], '-Xclang')
+        self.assertEqual(header.read_text(), self.expected([self.shared]))
+        self.assertFalse(any('.pch' in argument or 'include-pch' in argument for argument in job.arguments))
+        self.assertFalse(any(argument.startswith('D:') for argument in job.arguments))
+
+    def test_log_mode_uses_each_files_own_target(self) -> None:
+        text: str = PCH_LOG.read_text()
+        entries: list[dict[str, object]] = check.log_entries(text)
+        targets: dict[str, str] = check.log_targets(text)
+        self.assertEqual(targets['tests/grid_solver_tests.cpp'], 'gui_forms_grid_solver_tests_objects')
+        wanted: set[str] = {'tests/grid_solver_tests.cpp', 'tests/own/reuser.cpp'}
+        entries += check.missing_entries(entries, self.paths, self.source, wanted,
+                                         check.target_finder(self.resolver, targets))
+        jobs: dict[str, check.Job] = self.jobs(entries)
+        watchdog: check.Job = jobs['tests/test_watchdog_tests.cpp']
+        self.assertEqual(self.forced(watchdog), (self.root / 'work/pch/gui_forms_png_color_tests_objects/cmake_pch.hxx').as_posix())
+        self.assertNotIn('-include', jobs['tests/fail_fast_tests.cpp'].arguments)
+        solver: check.Job = jobs['tests/grid_solver_tests.cpp']
+        self.assertEqual(solver.templated, 'tests/test_watchdog_tests.cpp')
+        self.assertEqual(self.forced(solver),
+                         (self.root / 'work/pch/gui_forms_grid_solver_tests_objects/cmake_pch.hxx').as_posix())
+        self.assertEqual(Path(self.forced(solver)).read_text(), self.expected([self.shared]))
+        # Its own target's list, not the borrowed one's.
+        reuser: check.Job = jobs['tests/own/reuser.cpp']
+        self.assertEqual(Path(self.forced(reuser)).read_text(),
+                         self.expected(['<vector>', (self.source / 'tests/own/own_pch.hpp').as_posix()]))
+        self.assertEqual(Path(self.forced(reuser)).parent.name, 'reuses_own')
+
+    def test_unlisted_file_borrowing_a_header_is_a_setup_error(self) -> None:
+        entries: list[dict[str, object]] = check.log_entries(PCH_LOG.read_text())
+        entries += check.missing_entries(entries, self.paths, self.source, {'tests/unlisted_tests.cpp'},
+                                         check.target_finder(self.resolver, {}))
+        job: check.Job = self.jobs(entries)['tests/unlisted_tests.cpp']
+        self.assertIn('gui_forms_png_color_tests_objects', job.error or '')
+        self.assertEqual(job.arguments, [])
+
+    def test_unresolved_target_fails_with_exit_2(self) -> None:
+        bare: check.PchResolver = check.PchResolver(self.source, {'cmake/sections/main.cmake': 'add_executable(x a.cpp)\n'})
+        job: check.Job = self.jobs([sample()[3]], bare)['tests/test_watchdog_tests.cpp']
+        self.assertIn('target gui_forms_png_color_tests_objects', job.error or '')
+        self.assertEqual(check.run_jobs([job], self.root / 'work', 1, 10), 2)
+
+    def test_disagreeing_variable_lists_are_not_guessed(self) -> None:
+        files: dict[str, str] = dict(self.files)
+        files['cmake/Other.cmake'] = 'target_precompile_headers(${t} PRIVATE <map>)\n'
+        with self.assertRaises(check.PchError) as raised:
+            check.PchResolver(self.source, files).headers('gui_forms_png_color_tests_objects', 'CXX')
+        self.assertIn('gui_forms_png_color_tests_objects', str(raised.exception))
+
+    def test_missing_header_and_unknown_expression_are_errors(self) -> None:
+        resolver: check.PchResolver = check.PchResolver(self.source, {
+            'CMakeLists.txt': 'target_precompile_headers(a PRIVATE gone.hpp)\n'
+                              'target_precompile_headers(b PRIVATE "$<$<CONFIG:Debug>:x.hpp>")\n'
+                              'target_precompile_headers(c PRIVATE ${UNSET}/x.hpp)\n'})
+        name: str
+        for name in ('a', 'b', 'c'):
+            with self.subTest(name=name), self.assertRaises(check.PchError):
+                resolver.headers(name, 'CXX')
+
+    def test_ccache_settings_are_dropped_with_the_launcher(self) -> None:
+        result: list[str] | None = check.rewrite_arguments(
+            ['ccache.EXE', 'sloppiness=pch_defines,time_macros', r'D:\x\clang++.exe', '-c', '/s/a.cpp'], CLANG, CLANGXX,
+            path_map())
+        self.assertEqual(result, [CLANGXX, '/s/a.cpp', *check.ADDED])
+
+    def test_cmake_commands_parse_quotes_parentheses_and_comments(self) -> None:
+        commands: list[tuple[str, list[str]]] = check.cmake_commands(
+            'set(a "x y" b) # set(no)\nif((A AND B))\nmessage("(#)")\n')
+        self.assertEqual(commands, [('set', ['a', 'x y', 'b']), ('if', ['(A', 'AND', 'B)']), ('message', ['(#)'])])
 
 
 if __name__ == '__main__':

@@ -29,6 +29,16 @@ clang++ (ccache dropped); -o, -c and the dependency flags are removed and
 -fsyntax-only added; every warning flag stays, so a warning that fails CI
 (-Werror) fails here.
 
+CMake's precompile headers: the CI's -Xclang -include-pch is dropped (no
+binary is ever made here) and its force-included <target>.dir/cmake_pch.hxx
+is regenerated under <work>/pch/<target>/ as CMake writes it, from the
+target's list in the source tree's CMake files (target_precompile_headers,
+REUSE_FROM; a list set through a variable target applies to every target
+without a literal one). A file uses its own target's header: the one its own
+compile line names, or for a file that borrows a neighbour's line, the target
+Ninja's progress line or the CMake source lists give it. A list that cannot be
+resolved is a setup error for that file (exit 2), never a pass.
+
 Files run: those changed against --base (committed, staged, unstaged and
 untracked), the sources that include a changed header (by #include name,
 transitively), and every source whose text contains `_WIN32` or whose path
@@ -81,13 +91,28 @@ WINDOWS_PATH: re.Pattern[str] = re.compile(r'^[A-Za-z]:[/\\]')
 JOINED_PATH: re.Pattern[str] = re.compile(r'^(-I|-isystem|-iquote|-idirafter|-F|-[A-Za-z][-A-Za-z0-9_]*=)([A-Za-z]:[/\\].*)$')
 INCLUDE_LINE: re.Pattern[str] = re.compile(r'^\s*#\s*(?:include|import)\s*[<"]([^>"]+)[>"]', re.MULTILINE)
 # A compile line inside a CI log line: the driver (after ccache) to the end.
-LOG_COMPILE: re.Pattern[str] = re.compile(r'(?:\bccache(?:\.exe)?\s+)?(?:"[^"]*clang(?:\+\+)?(?:\.exe)?"|\S*clang(?:\+\+)?(?:\.exe)?)\s+.*\s-c\s+\S+')
+LOG_COMPILE: re.Pattern[str] = re.compile(r'(?:"[^"]*clang(?:\+\+)?(?:\.exe)?"|\S*clang(?:\+\+)?(?:\.exe)?)\s+.*\s-c\s+\S+',
+                                          re.IGNORECASE)
+# Ninja's progress line: the object's target (CMakeFiles/<target>.dir/) and
+# the source's path relative to the project's source folder.
+LOG_PROGRESS: re.Pattern[str] = re.compile(r'Building (?:C|CXX) object CMakeFiles/(?P<target>[^/\s]+)\.dir/(?P<source>\S+)\.obj\b')
+# A launcher's KEY=VALUE settings before the compiler (ccache 4.8 and later).
+LAUNCHER_SETTING: re.Pattern[str] = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
+# CMake's precompile header: <build>/CMakeFiles/<target>.dir/cmake_pch[_<arch>].<h|hxx>.
+PCH_HEADER: re.Pattern[str] = re.compile(r'/CMakeFiles/(?P<target>[^/]+)\.dir/(?P<name>cmake_pch(?:_[A-Za-z0-9]+)?\.(?:hxx|h))$',
+                                         re.IGNORECASE)
+# What CMake writes before the includes for a Clang compiler (CMAKE_PCH_PROLOGUE).
+PCH_PROLOGUE: str = '#pragma clang system_header'
 FIRST_ERROR: re.Pattern[str] = re.compile(r'(?:^|\s)(?:fatal )?error:')
 WINDOWS_NAME: re.Pattern[str] = re.compile(r'(^|/)(windows|win32)(/|$)|_(windows|win32|win)\.[a-z+]+$')
 
 
 class SetupError(Exception):
     """A missing tool, checkout or input: nothing was compiled."""
+
+
+class PchError(Exception):
+    """A target's precompile header list that the CMake sources do not give."""
 
 
 @dataclass
@@ -213,12 +238,17 @@ def driver_name(argument: str) -> str:
     return name[:-4] if name.endswith('.exe') else name
 
 
-def rewrite_arguments(arguments: list[str], clang: str, clangxx: str, paths: PathMap) -> list[str] | None:
+def rewrite_arguments(arguments: list[str], clang: str, clangxx: str, paths: PathMap,
+                      pch: Callable[[str], str] | None = None) -> list[str] | None:
     """The syntax-only form of one compile line, or None when its driver is
-    not a C or C++ compiler (a resource compiler, say)."""
+    not a C or C++ compiler (a resource compiler, say). pch gives the local
+    stand-in for a CI path to CMake's cmake_pch.hxx (it may raise PchError);
+    without it such a path is mapped like any other."""
     remaining: list[str] = list(arguments)
     while remaining and driver_name(remaining[0]) in LAUNCHERS:
         remaining.pop(0)
+        while remaining and LAUNCHER_SETTING.match(remaining[0]):
+            remaining.pop(0)
     if not remaining:
         return None
     driver: str = driver_name(remaining[0])
@@ -240,12 +270,21 @@ def rewrite_arguments(arguments: list[str], clang: str, clangxx: str, paths: Pat
         if argument in DROP_ALONE or (argument[:3] in DROP_WITH_VALUE and len(argument) > 3):
             index += 1
             continue
-        # A precompiled header that this host never built; CMake's
-        # cmake_pch.hxx is still force-included by the -include beside it.
+        # A precompiled header that this host never built. CMake's
+        # cmake_pch.hxx is still force-included by the -include beside it,
+        # regenerated here (pch) since the CI's build tree is not.
         if argument == '-Xclang' and following in ('-include-pch', '-emit-pch'):
             index += 4 if following == '-include-pch' else 2
             continue
         if argument.startswith('@') and argument.endswith('.modmap'):
+            index += 1
+            continue
+        if pch is not None and argument == '-include' and following is not None and is_pch_header(following):
+            result += [argument, pch(following)]
+            index += 2
+            continue
+        if pch is not None and is_pch_header(argument):
+            result.append(pch(argument))
             index += 1
             continue
         if argument in PATH_FLAGS and following is not None:
@@ -270,6 +309,10 @@ def rewrite_arguments(arguments: list[str], clang: str, clangxx: str, paths: Pat
         result.append(bare[0] if bare else argument)
         index += 1
     return result + ADDED
+
+
+def is_pch_header(path: str) -> bool:
+    return WINDOWS_PATH.match(path) is not None and PCH_HEADER.search(path.replace('\\', '/')) is not None
 
 
 def source_argument(arguments: list[str]) -> int | None:
@@ -298,15 +341,28 @@ def log_entries(text: str) -> list[dict[str, object]]:
     return list(entries.values())
 
 
-def template_entry(entry: dict[str, object], recorded_file: str, file: str) -> dict[str, object]:
-    """entry's compile line for another file of the same target (a log names
-    only the files it compiled; the others take the nearest one's flags)."""
+def log_targets(text: str) -> dict[str, str]:
+    """Each compiled source's own target, from Ninja's progress lines:
+    source path (relative to the project's source folder) -> target."""
+    targets: dict[str, str] = {}
+    found: re.Match[str]
+    for found in LOG_PROGRESS.finditer(text):
+        source: str = found.group('source')
+        if not source.startswith('__/'):
+            targets.setdefault(source, found.group('target'))
+    return targets
+
+
+def template_entry(entry: dict[str, object], recorded_file: str, file: str, target: str | None) -> dict[str, object]:
+    """entry's compile line for another file (a log names only the files it
+    compiled; the others take the nearest one's flags). target is the file's
+    own target, whose precompile header it takes; None when unknown."""
     arguments: list[str] = entry_arguments(entry, windows=True)
     position: int | None = source_argument(arguments)
     if position is not None:
         arguments[position] = file
     return {'directory': entry.get('directory', ''), 'file': file, 'arguments': arguments,
-            'templated': recorded_file}
+            'templated': recorded_file, 'target': target, 'target_unknown': target is None}
 
 
 def common_prefix_length(first: str, second: str) -> int:
@@ -382,13 +438,297 @@ class Job:
     arguments: list[str]
     reason: str
     templated: str | None = None
+    # A setup error found for this file (its target's precompile header
+    # list): reported, never compiled, and the run exits 2.
+    error: str | None = None
+
+
+def strip_cmake_comments(text: str) -> str:
+    """CMake text without # and #[[ ]] comments (quoted strings kept)."""
+    result: list[str] = []
+    quoted: bool = False
+    index: int = 0
+    length: int = len(text)
+    while index < length:
+        character: str = text[index]
+        if character == '"' and (index == 0 or text[index - 1] != '\\'):
+            quoted = not quoted
+        elif character == '#' and not quoted:
+            bracket: re.Match[str] | None = re.match(r'#\[(=*)\[', text[index:])
+            if bracket is not None:
+                end: int = text.find(']' + bracket.group(1) + ']', index)
+                index = length if end < 0 else end + len(bracket.group(1)) + 2
+            else:
+                end = text.find('\n', index)
+                index = length if end < 0 else end
+            continue
+        result.append(character)
+        index += 1
+    return ''.join(result)
+
+
+def cmake_commands(text: str) -> list[tuple[str, list[str]]]:
+    """Each command of a CMake file in order: (lower-case name, arguments
+    with quotes removed). Parentheses nest; quoted arguments may hold any."""
+    commands: list[tuple[str, list[str]]] = []
+    clean: str = strip_cmake_comments(text)
+    found: re.Match[str]
+    position: int = 0
+    pattern: re.Pattern[str] = re.compile(r'\b([A-Za-z_][A-Za-z0-9_]*)\s*\(')
+    while True:
+        match: re.Match[str] | None = pattern.search(clean, position)
+        if match is None:
+            break
+        found = match
+        index: int = found.end()
+        depth: int = 1
+        quoted: bool = False
+        current: list[str] = []
+        arguments: list[str] = []
+        present: bool = False
+        while index < len(clean) and depth > 0:
+            character: str = clean[index]
+            if character == '"' and clean[index - 1] != '\\':
+                quoted = not quoted
+                present = True
+            elif quoted:
+                current.append(character)
+            elif character == '(':
+                depth += 1
+                current.append(character)
+            elif character == ')':
+                depth -= 1
+                if depth > 0:
+                    current.append(character)
+            elif character.isspace():
+                if present or current:
+                    arguments.append(''.join(current))
+                current, present = [], False
+            else:
+                current.append(character)
+            index += 1
+        if present or current:
+            arguments.append(''.join(current))
+        commands.append((found.group(1).lower(), arguments))
+        position = index
+    return commands
+
+
+TARGET_KEYWORDS: frozenset[str] = frozenset({'STATIC', 'SHARED', 'MODULE', 'OBJECT', 'INTERFACE', 'EXCLUDE_FROM_ALL',
+                                             'WIN32', 'MACOSX_BUNDLE', 'IMPORTED', 'ALIAS', 'GLOBAL', 'PRIVATE',
+                                             'PUBLIC'})
+
+
+@dataclass
+class PchCall:
+    """One target_precompile_headers list: its items with variables expanded
+    (or the error expanding them), the folder relative items start from."""
+    target: str
+    items: list[str]
+    directory: Path
+    error: str | None = None
+
+
+class PchResolver:
+    """Targets' precompile header lists, read from a source tree's CMake
+    files (target_precompile_headers, REUSE_FROM) without configuring it.
+
+    A call that names its target literally gives that target's list. A call
+    whose target is a variable (a function that groups targets at configure
+    time, like gui_forms_tests' cmake/TestPrecompiledHeader.cmake) gives the
+    list of every target without a literal one, when all such calls agree.
+    Variables are those set() earlier in the same file, plus the source
+    folders; CMAKE_CURRENT_SOURCE_DIR is a CMakeLists.txt's folder, and the
+    tree's root in an included .cmake file. Anything else is a PchError."""
+
+    def __init__(self, root: Path, files: dict[str, str]) -> None:
+        self.root: Path = root
+        self.literal: dict[str, list[PchCall]] = {}
+        self.reuse: dict[str, str] = {}
+        self.dynamic: list[PchCall] = []
+        self.sources: dict[str, list[str]] = {}
+        relative: str
+        text: str
+        for relative, text in sorted(files.items()):
+            self.read(relative, text)
+
+    def read(self, relative: str, text: str) -> None:
+        path: Path = self.root / relative
+        directory: Path = path.parent if path.name == 'CMakeLists.txt' else self.root
+        variables: dict[str, str] = {'CMAKE_CURRENT_SOURCE_DIR': directory.as_posix(),
+                                     'CMAKE_CURRENT_LIST_DIR': path.parent.as_posix(),
+                                     'CMAKE_SOURCE_DIR': self.root.as_posix(),
+                                     'PROJECT_SOURCE_DIR': self.root.as_posix()}
+        name: str
+        arguments: list[str]
+        for name, arguments in cmake_commands(text):
+            if name == 'set' and len(arguments) >= 2 and '${' not in arguments[0]:
+                try:
+                    variables[arguments[0]] = self.expand(arguments[1], variables)
+                except PchError:
+                    variables.pop(arguments[0], None)
+            elif name in ('add_executable', 'add_library', 'target_sources') and arguments and '${' not in arguments[0]:
+                source: str
+                for source in arguments[1:]:
+                    if source in TARGET_KEYWORDS or '$' in source:
+                        continue
+                    try:
+                        local: Path = Path(source) if Path(source).is_absolute() else directory / source
+                        key: str = local.resolve().relative_to(self.root.resolve()).as_posix()
+                    except ValueError:
+                        continue
+                    self.sources.setdefault(key, []).append(arguments[0])
+            elif name == 'target_precompile_headers' and len(arguments) >= 2:
+                self.record(arguments, variables, directory)
+
+    def record(self, arguments: list[str], variables: dict[str, str], directory: Path) -> None:
+        target: str = arguments[0]
+        dynamic: bool = '${' in target
+        if arguments[1] == 'REUSE_FROM':
+            if not dynamic and len(arguments) > 2 and '${' not in arguments[2]:
+                self.reuse[target] = arguments[2]
+            return
+        items: list[str] = []
+        error: str | None = None
+        item: str
+        for item in arguments[1:]:
+            if item in ('PRIVATE', 'PUBLIC', 'INTERFACE'):
+                continue
+            try:
+                items.append(self.expand(item, variables))
+            except PchError as failure:
+                error = str(failure)
+        call: PchCall = PchCall(target, items, directory, error)
+        if dynamic:
+            self.dynamic.append(call)
+        else:
+            self.literal.setdefault(target, []).append(call)
+
+    @staticmethod
+    def expand(value: str, variables: dict[str, str]) -> str:
+        """value with ${NAME} replaced (nested, ten rounds at most)."""
+        reference: re.Pattern[str] = re.compile(r'\$\{([A-Za-z0-9_]+)\}')
+        rounds: int
+        for rounds in range(10):
+            found: re.Match[str] | None = reference.search(value)
+            if found is None:
+                return value
+            if found.group(1) not in variables:
+                raise PchError(f'${{{found.group(1)}}} is not set where the list is')
+            value = value[:found.start()] + variables[found.group(1)] + value[found.end():]
+        raise PchError(f'variables nest too deep in {value}')
+
+    def evaluate(self, call: PchCall, language: str) -> list[str]:
+        """The call's include lines' operands for language (C or CXX)."""
+        if call.error is not None:
+            raise PchError(call.error)
+        result: list[str] = []
+        item: str
+        for item in call.items:
+            value: str = item
+            while True:
+                language_expression: re.Match[str] | None = re.search(
+                    r'\$<\$<COMPILE_LANGUAGE:([A-Za-z,]+)>:([^<>]*)>', value)
+                if language_expression is not None:
+                    keep: str = language_expression.group(2) if language in language_expression.group(1).split(',') else ''
+                    value = value[:language_expression.start()] + keep + value[language_expression.end():]
+                    continue
+                build: re.Match[str] | None = re.search(r'\$<BUILD_INTERFACE:([^<>]*)>', value)
+                if build is not None:
+                    value = value[:build.start()] + build.group(1) + value[build.end():]
+                    continue
+                install: re.Match[str] | None = re.search(r'\$<INSTALL_INTERFACE:[^<>]*>', value)
+                if install is not None:
+                    value = value[:install.start()] + value[install.end():]
+                    continue
+                break
+            if '$<' in value:
+                raise PchError(f'a generator expression this check does not evaluate: {item}')
+            if not value:
+                continue
+            if value[0] in '<"':
+                result.append(value)
+                continue
+            header: Path = Path(value) if Path(value).is_absolute() else call.directory / value
+            if not header.is_file():
+                raise PchError(f'its header {header} is not here')
+            result.append(header.as_posix())
+        return result
+
+    def headers(self, target: str, language: str) -> list[str]:
+        """target's precompile header list for language, or PchError."""
+        seen: set[str] = set()
+        while target in self.reuse and target not in seen:
+            seen.add(target)
+            target = self.reuse[target]
+        if target in self.literal:
+            listed: list[str] = []
+            call: PchCall
+            for call in self.literal[target]:
+                listed += self.evaluate(call, language)
+            if not listed:
+                raise PchError(f'target {target}: its precompile header list is empty for {language}')
+            return listed
+        if not self.dynamic:
+            raise PchError(f'target {target}: no precompile header list for it in the CMake sources')
+        lists: list[list[str]] = [self.evaluate(call, language) for call in self.dynamic]
+        distinct: list[list[str]] = [items for index, items in enumerate(lists) if items not in lists[:index]]
+        if len(distinct) == 1 and not distinct[0]:
+            raise PchError(f'target {target}: the precompile header list set through variables is empty for {language}')
+        if len(distinct) != 1:
+            raise PchError(f'target {target}: {len(distinct)} different precompile header lists are set '
+                           f'through variables, and none names it')
+        return distinct[0]
+
+    def targets_of(self, relative: str) -> list[str]:
+        return list(self.sources.get(relative, []))
+
+
+def pch_text(headers: list[str], language: str) -> str:
+    """What CMake writes into cmake_pch.hxx (cmake_pch.h for C)."""
+    lines: list[str] = ['/* generated by CMake */', '', PCH_PROLOGUE]
+    if language == 'CXX':
+        lines.append('#ifdef __cplusplus')
+    header: str
+    for header in headers:
+        lines.append(f'#include {header}' if header[0] in '<"' else f'#include "{header}"')
+    if language == 'CXX':
+        lines.append('#endif // __cplusplus')
+    return '\n'.join(lines) + '\n'
+
+
+class PchWriter:
+    """Writes each target's cmake_pch.hxx under <work>/pch/<target>/, the
+    stand-in for the CI build tree's; never a precompiled binary."""
+
+    def __init__(self, resolver: PchResolver, folder: Path) -> None:
+        self.resolver: PchResolver = resolver
+        self.folder: Path = folder
+
+    def header(self, ci_path: str, own_target: str | None, unknown: bool) -> str:
+        found: re.Match[str] | None = PCH_HEADER.search(ci_path.replace('\\', '/'))
+        assert found is not None
+        if unknown:
+            raise PchError(f'the borrowed line force-includes {found.group("target")}\'s precompile header, '
+                           'and no CMake target lists this file, so its own is unknown')
+        target: str = own_target or found.group('target')
+        name: str = found.group('name')
+        language: str = 'C' if name.lower().endswith('.h') else 'CXX'
+        text: str = pch_text(self.resolver.headers(target, language), language)
+        path: Path = self.folder / target / name
+        if not path.is_file() or read_text(path) != text:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8')
+        return path.as_posix()
 
 
 def select_jobs(entries: list[dict[str, object]], windows: bool, paths: PathMap, clang: str, clangxx: str,
                 source: Path, changed: set[str], included: set[str], every: bool,
-                read: Callable[[Path], str], missing: list[str]) -> tuple[list[Job], int]:
+                read: Callable[[Path], str], missing: list[str],
+                pch: PchWriter | None = None) -> tuple[list[Job], int]:
     """The jobs to run (one per file, the first entry's flags) and how many
-    entries were considered; files with no local copy go to missing."""
+    entries were considered; files with no local copy go to missing. A file
+    whose precompile header cannot be resolved becomes a job with an error."""
     jobs: list[Job] = []
     done: set[str] = set()
     considered: int = 0
@@ -405,8 +745,8 @@ def select_jobs(entries: list[dict[str, object]], windows: bool, paths: PathMap,
         if not Path(local).is_file():
             missing.append(local)
             continue
-        arguments: list[str] | None = rewrite_arguments(entry_arguments(entry, windows), clang, clangxx, paths)
-        if arguments is None:
+        raw: list[str] = entry_arguments(entry, windows)
+        if rewrite_arguments(raw, clang, clangxx, PathMap(paths.rules, paths.locations)) is None:
             continue
         considered += 1
         relative: str | None = None
@@ -419,6 +759,17 @@ def select_jobs(entries: list[dict[str, object]], windows: bool, paths: PathMap,
             continue
         done.add(local)
         templated: object = entry.get('templated')
+        own: object = entry.get('target')
+        unknown: bool = bool(entry.get('target_unknown'))
+        writer: Callable[[str], str] | None = None
+        if pch is not None:
+            writer = lambda ci_path, own=own, unknown=unknown: pch.header(ci_path, str(own) if own else None, unknown)
+        try:
+            arguments: list[str] | None = rewrite_arguments(raw, clang, clangxx, paths, writer)
+        except PchError as failure:
+            jobs.append(Job(local, [], reason, str(templated) if templated else None, f'setup error: {failure}'))
+            continue
+        assert arguments is not None
         jobs.append(Job(local, arguments, reason, str(templated) if templated else None))
     return jobs, considered
 
@@ -691,6 +1042,7 @@ def check(arguments: argparse.Namespace) -> int:
 
     windows: bool
     entries: list[dict[str, object]]
+    logged_targets: dict[str, str] = {}
     locations: dict[str, list[str]] = {'stxlib': [stxlib.as_posix()], 'libcxx': [overlay.as_posix()],
                                        'repo:stxlib': [stxlib.as_posix()]}
     rules: list[Rule] = []
@@ -727,7 +1079,9 @@ def check(arguments: argparse.Namespace) -> int:
             rules.append(Rule(pattern, f'user:{index}'))
         windows = True
         if arguments.log is not None:
-            entries = log_entries(read_text(arguments.log))
+            log_text: str = read_text(arguments.log)
+            entries = log_entries(log_text)
+            logged_targets = log_targets(log_text)
         elif arguments.compile_commands is not None:
             entries = json.loads(arguments.compile_commands.read_text(encoding='utf-8'))
         elif arguments.fetch:
@@ -740,19 +1094,25 @@ def check(arguments: argparse.Namespace) -> int:
         else:
             raise SetupError('ci-commands needs --compile-commands, --fetch or --log')
     paths: PathMap = PathMap(rules + DEFAULT_RULES, locations)
+    writer: PchWriter | None = None
+    resolver: PchResolver | None = None
+    if windows:
+        resolver = PchResolver(source, cmake_files(source))
+        writer = PchWriter(resolver, work / 'pch')
 
     changed: set[str] = set()
     included: set[str] = set()
     if not arguments.all:
         changed = changed_files(source, arguments.base)
         included = include_closure(changed, repository_includes(source))
-    if windows:
-        entries = entries + missing_entries(entries, paths, source, changed | included)
+    if windows and resolver is not None:
+        entries = entries + missing_entries(entries, paths, source, changed | included,
+                                            target_finder(resolver, logged_targets))
     jobs: list[Job]
     considered: int
     missing: list[str] = []
     jobs, considered = select_jobs(entries, windows, paths, clang.as_posix(), clangxx.as_posix(), source, changed,
-                                   included, arguments.all, read_text, missing)
+                                   included, arguments.all, read_text, missing, writer)
     if missing:
         print(f'win_syntax_check: {len(missing)} entries name files not here (skipped), e.g. {missing[0]}')
     if paths.unmapped:
@@ -766,11 +1126,29 @@ def check(arguments: argparse.Namespace) -> int:
     return run_jobs(jobs, work, arguments.jobs, arguments.timeout)
 
 
-def missing_entries(entries: list[dict[str, object]], paths: PathMap, source: Path,
-                    wanted: set[str]) -> list[dict[str, object]]:
+def cmake_files(repository: Path) -> dict[str, str]:
+    """Every tracked CMakeLists.txt and .cmake file's text."""
+    return {path: read_text(repository / path) for path in git(repository, 'ls-files').splitlines()
+            if Path(path).name == 'CMakeLists.txt' or path.endswith('.cmake')}
+
+
+def target_finder(resolver: PchResolver, logged: dict[str, str]) -> Callable[[str], str | None]:
+    """A source's own target: the log's progress line, else the one CMake
+    target that lists it (None when none or several do)."""
+    def find(relative: str) -> str | None:
+        if relative in logged:
+            return logged[relative]
+        targets: list[str] = resolver.targets_of(relative)
+        return targets[0] if len(set(targets)) == 1 else None
+    return find
+
+
+def missing_entries(entries: list[dict[str, object]], paths: PathMap, source: Path, wanted: set[str],
+                    target_of: Callable[[str], str | None] = lambda relative: None) -> list[dict[str, object]]:
     """Entries for the wanted sources the CI's commands do not name (a log
     names only what it printed; an export predates files added since), each
-    on the flags of the named file nearest it in the tree."""
+    on the flags of the named file nearest it in the tree, and its own
+    target (target_of) for the precompile header."""
     recorded: list[tuple[str, dict[str, object]]] = []
     named: set[str] = set()
     entry: dict[str, object]
@@ -790,7 +1168,8 @@ def missing_entries(entries: list[dict[str, object]], paths: PathMap, source: Pa
             continue
         nearest: tuple[str, dict[str, object]] | None = nearest_entry(recorded, relative_path)
         if nearest is not None:
-            extra.append(template_entry(nearest[1], nearest[0], (source / relative_path).as_posix()))
+            extra.append(template_entry(nearest[1], nearest[0], (source / relative_path).as_posix(),
+                                        target_of(relative_path)))
     return extra
 
 
@@ -801,8 +1180,10 @@ def run_jobs(jobs: list[Job], work: Path, parallel: int, timeout: int) -> int:
     directory: Path = work / 'cwd'
     directory.mkdir(exist_ok=True)
     outcomes: list[Outcome]
+    broken: list[Job] = [job for job in jobs if job.error is not None]
+    runnable: list[Job] = [job for job in jobs if job.error is None]
     with ThreadPoolExecutor(max_workers=max(1, parallel)) as pool:
-        outcomes = list(pool.map(lambda job: run_job(job, directory, timeout), jobs))
+        outcomes = list(pool.map(lambda job: run_job(job, directory, timeout), runnable))
     failed: list[Outcome] = [outcome for outcome in outcomes if outcome.status != 0]
     outcome: Outcome
     for outcome in outcomes:
@@ -812,7 +1193,14 @@ def run_jobs(jobs: list[Job], work: Path, parallel: int, timeout: int) -> int:
     for outcome in failed:
         note: str = f' [flags of {outcome.job.templated}]' if outcome.job.templated else ''
         print(f'{outcome.job.file}{note}: {first_error(outcome.output)}')
-    print(f'win_syntax_check: {len(failed)} failed, {len(outcomes) - len(failed)} passed; logs in {logs}')
+    job: Job
+    for job in broken:
+        note = f' [flags of {job.templated}]' if job.templated else ''
+        print(f'{job.file}{note}: {job.error}')
+    print(f'win_syntax_check: {len(failed)} failed, {len(outcomes) - len(failed)} passed'
+          + (f', {len(broken)} not run (setup error)' if broken else '') + f'; logs in {logs}')
+    if broken:
+        return 2
     return 1 if failed else 0
 
 
