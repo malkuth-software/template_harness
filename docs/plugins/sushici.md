@@ -65,9 +65,9 @@ you do.
 
 !!! note "Foreground in SushiCI 0.2.0"
     SushiCI 0.2.0 starts the supervisor in the foreground, and its skill and
-    `start` block say so; the background start shown above is the form that
-    replaces it. Whichever version you have, follow the `agent` fields that
-    `prepare` prints.
+    `start` block say so; SushiCI 0.3.0 replaces that with the background
+    start shown above. Whichever version you have, follow the `agent` fields
+    that `prepare` prints.
 
 **Permissions.** A subagent runs with its caller's permissions, so the
 caller's settings should allow exactly the `caller_allow` rules `prepare`
