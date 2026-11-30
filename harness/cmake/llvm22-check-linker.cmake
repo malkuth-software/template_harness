@@ -61,7 +61,7 @@ if(CMAKE_LINKER_TYPE AND
     list(PREPEND _harness_check_flags ${_harness_check_type_flags})
 endif()
 execute_process(
-    COMMAND "${_harness_check_driver}" ${_harness_check_flags} -### -x c++ /dev/null
+    COMMAND "${_harness_check_driver}" ${_harness_check_flags} "-###" -x c++ /dev/null
             -o "${CMAKE_BINARY_DIR}/CMakeFiles/harness_linker_probe"
     RESULT_VARIABLE _harness_check_result OUTPUT_VARIABLE _harness_check_output ERROR_VARIABLE _harness_check_jobs)
 # Each planned job is a line ' "<program>" "<argument>" ...'; the compile
