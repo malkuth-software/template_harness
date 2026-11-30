@@ -197,6 +197,13 @@ class LogTests(unittest.TestCase):
             self.assertEqual(extra[0]['arguments'], ['clang++.exe', '-DT', '-c', (source / 'tests/fail_fast_tests.cpp').as_posix()])
             self.assertEqual(extra[0]['templated'], 'tests/x.cpp')
 
+    def test_an_export_entry_templates_from_its_command(self) -> None:
+        recorded: dict[str, object] = sample()[0]
+        templated: dict[str, object] = check.template_entry(recorded, 'src/x.cpp', '/m4/gui_forms/src/surface/windows/new.cpp')
+        arguments: list[str] = templated['arguments']  # type: ignore[assignment]
+        self.assertEqual(arguments[arguments.index('-c') + 1], '/m4/gui_forms/src/surface/windows/new.cpp')
+        self.assertIn('-Werror', arguments)
+
 
 class SelectionTests(unittest.TestCase):
     def setUp(self) -> None:

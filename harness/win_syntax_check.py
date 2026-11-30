@@ -301,7 +301,7 @@ def log_entries(text: str) -> list[dict[str, object]]:
 def template_entry(entry: dict[str, object], recorded_file: str, file: str) -> dict[str, object]:
     """entry's compile line for another file of the same target (a log names
     only the files it compiled; the others take the nearest one's flags)."""
-    arguments: list[str] = [str(argument) for argument in entry['arguments']]  # type: ignore[union-attr]
+    arguments: list[str] = entry_arguments(entry, windows=True)
     position: int | None = source_argument(arguments)
     if position is not None:
         arguments[position] = file
