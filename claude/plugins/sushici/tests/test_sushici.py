@@ -70,6 +70,34 @@ def fixture():
     return data
 
 
+def settled_fixture():
+    """The recorded head with every run and job finished green; tests then fail the jobs they need."""
+    data = fixture()
+    for run in data["runs"]:
+        run["status"], run["conclusion"] = "completed", "success"
+    for jobs in data["jobs"].values():
+        for job in jobs:
+            if job["status"] != "completed":
+                job.update(status="completed", conclusion="success", completed_at="2026-11-30T07:04:00Z")
+    return data
+
+
+def fail_job(data, name):
+    for run_id, jobs in data["jobs"].items():
+        for job in jobs:
+            if job["name"] == name:
+                job["conclusion"] = "failure"
+                for run in data["runs"]:
+                    if str(run["id"]) == run_id:
+                        run["conclusion"] = "failure"
+                return job["id"]
+    raise KeyError(name)
+
+
+HOUSE_STYLE = "house-style"
+WINDOWS = "native (windows-2022, windows-x64, msys2 {0}) / build"
+
+
 def pr_from(data, state="open"):
     return {"state": state, "merged": False, "head_sha": data["pr"]["head"]["sha"], "head_ref": data["pr"]["head"]["ref"],
             "head_repo": data["pr"]["head"]["repo"]["full_name"], "base_ref": data["pr"]["base"]["ref"]}
@@ -261,15 +289,34 @@ class JudgeTests(unittest.TestCase):
         self.assertTrue(line.startswith("gui_forms#500 8bd3704 running:"), line)
         self.assertNotIn("\n", line)
 
-    def test_a_failed_job_fails_the_pr_even_while_others_run(self):
+    def test_a_failed_job_is_failing_until_every_other_job_has_finished(self):
         self.assertEqual(self.data["jobs"]["46367053084"][1]["name"], "house-style")
         self.data["jobs"]["46367053084"][1]["conclusion"] = "failure"
         judged = self.judge()
-        self.assertEqual(judged["state"], "failed")
+        self.assertEqual(judged["state"], "failing")
         self.assertEqual(judged["failed"][0]["name"], "house-style")
         line = sushici.status_line("gui_forms-500", {"repo": "malkuth-software/gui_forms", "number": 500}, judged)
-        self.assertIn("FAILED: house-style", line)
+        self.assertIn("FAILING: house-style failed", line)
+        self.assertNotIn("triage", line.split("FAILING")[0])
+        self.assertNotIn("\n", line)
+
+    def test_a_settled_head_with_two_failed_jobs_is_failed_with_both(self):
+        self.data = settled_fixture()
+        fail_job(self.data, HOUSE_STYLE)
+        fail_job(self.data, WINDOWS)
+        judged = self.judge()
+        self.assertEqual(judged["state"], "failed")
+        self.assertEqual(sorted(job["name"] for job in judged["failed"]), sorted([HOUSE_STYLE, WINDOWS]))
+        line = sushici.status_line("gui_forms-500", {"repo": "malkuth-software/gui_forms", "number": 500}, judged)
+        self.assertIn("and 1 more", line)
         self.assertIn("triage --pr gui_forms-500", line)
+
+    def test_failed_with_an_overdue_job_does_not_wait_for_it(self):
+        self.data["jobs"]["46367053084"][1]["conclusion"] = "failure"
+        self.durations["native (ubuntu-24.04, linux-x64, bash) / build"] = {"n": 5, "median_s": 300, "max_s": 400}
+        judged = self.judge()
+        self.assertEqual(judged["state"], "failed")
+        self.assertTrue(judged["overdue"])
 
     def test_a_job_past_its_timeout_is_overdue(self):
         self.durations["native (ubuntu-24.04, linux-x64, bash) / build"] = {"n": 5, "median_s": 300, "max_s": 400}
@@ -308,7 +355,7 @@ class JudgeTests(unittest.TestCase):
         data = recorded()
         judged = sushici.judge(pr_from(data), data["runs"], data["jobs"], self.durations, NOW,
                                sushici.DEFAULT_CONFIG, self.state)
-        self.assertEqual(judged["state"], "failed")
+        self.assertEqual(judged["state"], "failing")  # deployments were still running
         self.assertEqual(sorted(job["name"] for job in judged["failed"]),
                          ["cache-prune-pull-request", "deployment-linux-x64 / deployment",
                           "deployment-linux-x64 / prepare"])
@@ -360,14 +407,40 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(plan["next"], "escalate")
         self.assertIn("protected", plan["reason"])
 
-    def test_one_unfixable_job_escalates_the_whole_head(self):
+    def test_fixable_jobs_are_fixed_in_the_round_and_the_rest_escalate_after(self):
         bad = {"class": "test-failure", "fixable": False, "problems": ["a test failed"], "summary": "", "steps": [],
                "key_lines": ["FAIL: test_x"]}
         plan = sushici.build_plan([({"name": "house-style", "id": 1}, self.stale), ({"name": "unit", "id": 3}, bad)],
                                   self.state, sushici.DEFAULT_CONFIG)
+        self.assertEqual(plan["next"], "fix")
+        self.assertTrue(plan["escalate_after"])
+        self.assertEqual([job["name"] for job in plan["jobs"]], ["house-style", "unit"])
+        self.assertEqual([job["fixable"] for job in plan["jobs"]], [True, False])
+        self.assertIn("unit (test-failure: a test failed)", plan["reason"])
+        compact = sushici.compact_plan(plan)
+        self.assertEqual(len(compact["jobs"]), 2)
+        self.assertIn("push then escalates", compact["then"])
+
+    def test_nothing_fixable_escalates_with_every_job(self):
+        bad = {"class": "test-failure", "fixable": False, "problems": ["a test failed"], "summary": "", "steps": [],
+               "key_lines": ["FAIL: test_x"]}
+        compile_error = {"class": "compile-error", "fixable": False, "problems": ["a build error"], "summary": "",
+                         "steps": [], "key_lines": ["a.cpp:1:1: error: x"]}
+        plan = sushici.build_plan([({"name": "unit", "id": 3}, bad), ({"name": "windows", "id": 4}, compile_error)],
+                                  self.state, sushici.DEFAULT_CONFIG)
         self.assertEqual(plan["next"], "escalate")
-        self.assertEqual(plan["escalate_job"]["name"], "unit")
-        self.assertEqual(sushici.compact_plan(plan)["key_lines"], ["FAIL: test_x"])
+        self.assertIn("2 of 2 failed jobs", plan["reason"])
+        compact = sushici.compact_plan(plan)
+        self.assertEqual(compact["key_lines"], {"unit": ["FAIL: test_x"], "windows": ["a.cpp:1:1: error: x"]})
+
+    def test_a_repeated_class_blocks_only_that_job(self):
+        self.state["fixes"] = [{"classes": ["stale-generated"]}]
+        plan = sushici.build_plan([({"name": "house-style", "id": 1}, self.stale), ({"name": "tidy", "id": 2}, self.err33)],
+                                  self.state, sushici.DEFAULT_CONFIG)
+        self.assertEqual(plan["next"], "fix")
+        self.assertEqual([step["kind"] for step in plan["steps"]], ["fixer"])
+        self.assertTrue(plan["escalate_after"])
+        self.assertIn("again", plan["jobs"][0]["problems"][0])
 
 
 # ---------------------------------------------------------------- batch, locks, wait, flow
@@ -436,8 +509,8 @@ class LockTests(BatchCase):
 
 class WaitTests(BatchCase):
     def test_wait_prints_one_line_and_returns_on_failure(self):
-        data = fixture()
-        data["jobs"]["46367053084"][1]["conclusion"] = "failure"
+        data = settled_fixture()
+        fail_job(data, HOUSE_STYLE)
         sushici.GH = self.fake_from_fixture(data)
         self.register()
         slept = []
@@ -448,6 +521,22 @@ class WaitTests(BatchCase):
         self.assertEqual(out.count("\n"), 1, out)
         self.assertIn("FAILED: house-style", out)
         self.assertEqual(slept, [120.0])
+
+    def test_a_failing_head_keeps_waiting_for_its_other_jobs(self):
+        data = fixture()
+        data["jobs"]["46367053084"][1]["conclusion"] = "failure"
+        sushici.GH = self.fake_from_fixture(data)
+        self.register(sha_seen_at={fixture()["pr"]["head"]["sha"]: NOW - 600})
+        clock = [0.0]
+
+        def fake_sleep(seconds):
+            clock[0] += seconds
+        args = sushici.build_parser().parse_args(["wait", "--max", "300", "--until-change"])
+        with mock.patch.object(sushici, "sleep", fake_sleep), mock.patch.object(sushici, "wall", lambda: clock[0]):
+            code, out = quiet(sushici.cmd_wait, args)
+        self.assertEqual(clock[0], 300.0)  # did not return at the first check
+        self.assertIn("FAILING: house-style", out)
+        self.assertNotIn("FAILED", out)
 
     def test_wait_without_until_change_checks_once_at_the_end(self):
         sushici.GH = self.fake_from_fixture()
@@ -489,17 +578,97 @@ class SummaryTests(BatchCase):
         self.register()
         os.makedirs(sushici.pr_dir(self.root, "gui_forms-500"))
         sushici.write_json(sushici.plan_path(self.root, "gui_forms-500"), {
-            "next": "escalate", "escalate_job": {"name": "house-style", "id": 9, "class": "test-failure",
-                                                 "key_lines": ["FAIL: test_x"], "log": "/l"}})
+            "next": "escalate", "jobs": [{"name": "house-style", "id": 9, "class": "test-failure", "fixable": False,
+                                          "problems": ["a test failed"], "key_lines": ["FAIL: test_x"], "log": "/l"}]})
         quiet(sushici.cmd_escalate, sushici.build_parser().parse_args(["escalate", "--pr", "500", "--reason", "a test failed"]))
         code, out = quiet(sushici.cmd_summary, sushici.build_parser().parse_args(["summary"]))
         self.assertIn("outcome: escalated", out)
-        self.assertIn("      | FAIL: test_x", out)
-        self.assertEqual(sushici.parse_result_block(out)["prs"][0]["why"], "a test failed")
+        self.assertIn("        | FAIL: test_x", out)
+        parsed = sushici.parse_result_block(out)["prs"][0]
+        self.assertEqual(parsed["why"], "a test failed")
+        self.assertEqual(parsed["jobs"], [{"job": "house-style (9)", "class": "test-failure", "verdict": "a test failed",
+                                           "log": "/l"}])
+
+    def test_an_escalation_recorded_before_job_lists_still_renders(self):
+        self.register(state="escalated", escalation={"reason": "old", "job": "tidy", "job_id": 3, "class": "unknown",
+                                                     "key_lines": ["x"]})
+        code, out = quiet(sushici.cmd_summary, sushici.build_parser().parse_args(["summary"]))
+        self.assertEqual(sushici.parse_result_block(out)["prs"][0]["job"], "tidy (3)")
 
     def test_a_malformed_block_is_rejected(self):
         with self.assertRaises(sushici.SushiError):
             sushici.parse_result_block("=== SUSHICI RESULT ===\noutcome: fine\n=== END SUSHICI ===\n")
+
+
+class TriageTests(BatchCase):
+    """Two failed jobs at one head, served with recorded GitHub logs: one triage call classifies both,
+    and an escalation lists both with their classes and key lines."""
+
+    def serve(self, data, logs):
+        fake = self.fake_from_fixture(data)
+        fake.logs = {str(job_id): read_text(os.path.join(LOGS, name)) for job_id, name in logs.items()}
+        sushici.GH = fake
+        self.register()
+
+    def triage(self, data):
+        sha = data["pr"]["head"]["sha"]
+        with mock.patch.object(sushici, "git", lambda tree, *arguments, **options: sha + "\n"), \
+                mock.patch.object(sushici, "changed_paths", lambda tree: []):
+            code, out = quiet(sushici.cmd_triage, sushici.build_parser().parse_args(["triage", "--pr", "500"]))
+        self.assertEqual(code, 0, out)
+        return json.loads(out)
+
+    def test_one_fixable_and_one_unfixable_job_make_one_round_then_escalate(self):
+        data = settled_fixture()
+        house, windows = fail_job(data, HOUSE_STYLE), fail_job(data, WINDOWS)
+        self.serve(data, {house: "gh_stale_members_render.log", windows: "gh_windows_compile_error.log"})
+        out = self.triage(data)
+        self.assertEqual(out["next"], "fix")
+        self.assertEqual(len(out["jobs"]), 2)
+        self.assertIn("push then escalates", out["then"])
+        self.assertEqual(out["steps"][0]["commands"], ["python3 tools/control_registry.py render"])
+        plan = sushici.read_json(sushici.plan_path(self.root, "gui_forms-500"))
+        self.assertTrue(plan["escalate_after"])
+        self.assertEqual({job["name"]: job["class"] for job in plan["jobs"]},
+                         {HOUSE_STYLE: "stale-generated", WINDOWS: "compile-error"})
+        self.assertTrue(all(os.path.isfile(job["log"]) for job in plan["jobs"]))
+        self.assertIn(WINDOWS, plan["reason"])
+
+    def test_two_unfixable_jobs_escalate_with_both_in_the_result(self):
+        data = settled_fixture()
+        house, windows = fail_job(data, HOUSE_STYLE), fail_job(data, WINDOWS)
+        self.serve(data, {house: "gh_test_failure.log", windows: "gh_windows_compile_error.log"})
+        out = self.triage(data)
+        self.assertEqual(out["next"], "escalate")
+        self.assertEqual(sorted(out["key_lines"]), sorted([HOUSE_STYLE, WINDOWS]))
+        self.assertTrue(all(out["key_lines"].values()))
+        code, line = quiet(sushici.cmd_escalate, sushici.build_parser().parse_args(
+            ["escalate", "--pr", "500", "--reason", out["reason"]]))
+        self.assertIn("with 2 failed job(s)", line)
+        code, block = quiet(sushici.cmd_summary, sushici.build_parser().parse_args(["summary"]))
+        self.assertIn("outcome: escalated", block)
+        self.assertIn("    failed jobs: 2", block)
+        parsed = sushici.parse_result_block(block)["prs"][0]
+        self.assertEqual(sorted(job["class"] for job in parsed["jobs"]), ["compile-error", "test-failure"])
+        self.assertEqual(block.count("      key lines:"), 2)
+
+    def test_a_failing_head_is_not_triaged_yet(self):
+        data = fixture()
+        data["jobs"]["46367053084"][1]["conclusion"] = "failure"
+        self.serve(data, {})
+        out = self.triage(data)
+        self.assertEqual(out["next"], "wait")
+        self.assertIn("every job", out["reason"])
+
+    def test_escalating_a_failing_head_still_classifies_its_failed_jobs(self):
+        data = fixture()  # house-style failed, other jobs still running (as at a wall cap)
+        house = fail_job(data, HOUSE_STYLE)
+        self.serve(data, {house: "gh_test_failure.log"})
+        quiet(sushici.cmd_status, sushici.build_parser().parse_args(["status"]))
+        quiet(sushici.cmd_escalate, sushici.build_parser().parse_args(["escalate", "--pr", "500", "--reason", "WALL CAP"]))
+        escalation = sushici.load_batch(self.root)["prs"]["gui_forms-500"]["escalation"]
+        self.assertEqual([(job["name"], job["class"]) for job in escalation["jobs"]], [(HOUSE_STYLE, "test-failure")])
+        self.assertTrue(escalation["jobs"][0]["key_lines"])
 
 
 class FixFlowTests(BatchCase):
@@ -604,6 +773,38 @@ class FixFlowTests(BatchCase):
         self.assertTrue(out.startswith("gate=failed"), out)
         self.assertIn("FAIL [3]", out)
 
+    def test_a_round_with_unfixable_jobs_is_pushed_then_escalated_with_every_job(self):
+        plan = sushici.read_json(sushici.plan_path(self.root, "gui_forms-500"))
+        plan["steps"][0]["status"] = "applied"
+        plan.update(sha=self.head, escalate_after=True,
+                    reason="1 of 2 failed jobs not fixable here: windows (compile-error: a build error)",
+                    jobs=[{"name": "tidy", "id": 5, "class": "cert-err33-c", "fixable": True, "problems": [],
+                           "key_lines": ["src/a.cpp:2:5: warning: [cert-err33-c]"]},
+                          {"name": "windows", "id": 6, "class": "compile-error", "fixable": False,
+                           "problems": ["a build error"], "key_lines": ["a.cpp(3): error C2065"]}])
+        sushici.write_json(sushici.plan_path(self.root, "gui_forms-500"), plan)
+        with open(self.file, "a", encoding="utf-8") as handle:
+            handle.write("// fixed\n")
+        code, out = self.run_cmd("gate", "--pr", "500")
+        self.assertTrue(out.startswith("gate=ok"), out)
+        code, out = self.run_cmd("push", "--pr", "500")
+        self.assertTrue(out.startswith("push=ok"), out)
+        self.assertIn("ESCALATED gui_forms-500", out)
+        self.assertIn("next: summary", out)
+        pr_state = sushici.load_batch(self.root)["prs"]["gui_forms-500"]
+        self.assertEqual(pr_state["state"], "escalated")
+        sha = pr_state["expected_sha"]
+        code, block = self.run_cmd("summary")
+        self.assertIn("verdict: fixed in %s" % sha[:7], block)
+        self.assertIn("verdict: a build error", block)
+        self.assertIn("  fixes: 1", block)
+
+    def test_push_targets_must_be_plain_branch_names(self):
+        for ref in ("+main", ":main", "a..b", "HEAD:refs/heads/x", "x.lock", ""):
+            with self.assertRaises(sushici.SushiError, msg=ref):
+                sushici.check_ref(ref)
+        self.assertEqual(sushici.check_ref("claude/rollup-1"), "claude/rollup-1")
+
     def test_fixlock_refuses_a_file_outside_the_plan(self):
         code, out = self.run_cmd("fixlock", "--pr", "500", "--file", os.path.join(self.tree, "src", "other.cpp"))
         self.assertEqual(code, 1)
@@ -613,6 +814,12 @@ class FixFlowTests(BatchCase):
 # ---------------------------------------------------------------- hook
 
 class HookTests(BatchCase):
+    """The `claude --agent` start: the supervisor's directory is the batch."""
+
+    def setUp(self):
+        super().setUp()
+        self.register()
+
     def decide(self, tool, tool_input, agent_type="sushici:sushi-ci", agent_id=None, session="s1"):
         payload = {"tool_name": tool, "tool_input": tool_input, "agent_type": agent_type, "cwd": self.root,
                    "session_id": session}
@@ -667,6 +874,110 @@ class HookTests(BatchCase):
         self.assertEqual(process.stdout, "")
 
 
+class ForegroundHookTests(BatchCase):
+    """The Agent-tool start: the supervisor runs in the caller's tree (which has a .sushi/ of its own,
+    as an integrator's SushiBuild workspace does), with the caller's permissions. The batch's
+    settings.json never loads, so the hook alone enforces the denials."""
+
+    DENIED = [
+        # merge, in any form, and auto-merge
+        "gh pr merge 500", "gh pr merge 500 --squash --admin", "gh pr merge --auto 500",
+        "gh pr merge -R malkuth-software/gui_forms 500 --merge", "gh -R malkuth-software/gui_forms pr merge 500",
+        "gh pr view 500 && gh pr merge 500", "gh api -X PUT repos/o/r/pulls/500/merge", "gh api repos/o/r/pulls/500/merge",
+        "gh api graphql -f query='mutation{enablePullRequestAutoMerge}'", "gh api graphql --field query=x",
+        # reruns and cancels
+        "gh run rerun 46367053084", "gh run rerun --failed 1", "gh run cancel 1", "gh workflow run ci.yml",
+        "gh api -X POST repos/o/r/actions/runs/1/rerun", "gh api repos/o/r/actions/runs/1/rerun -XPOST",
+        "gh api repos/o/r/actions/runs/1/cancel",
+        # non-GET gh api
+        "gh api --method DELETE repos/o/r/git/refs/heads/x", "gh api --method=PATCH repos/o/r/pulls/500",
+        "gh api repos/o/r/issues -f title=x", "gh api repos/o/r/issues -ftitle=x", "gh api repos/o/r/issues --field=title=x",
+        "gh api repos/o/r/issues --raw-field title=x", "gh api repos/o/r/x --input body.json",
+        # pushes of every kind (fixes are pushed by sushici.py push), and branch deletion
+        "git push origin HEAD:refs/heads/checkpoint/x", "git push --force origin HEAD:refs/heads/x",
+        "git -C pr500/gui_forms push origin +HEAD:refs/heads/x", "git push origin :refs/heads/x",
+        "git push origin --delete x", "git push --mirror origin", "git push --prune origin", "git push --all origin",
+        "git branch -D checkpoint/x", "git -C pr500/gui_forms branch --delete x", "git branch -d x", "git branch new",
+        "git branch -m a b", "git tag -d v1", "git update-ref -d refs/heads/x", "git reset --hard",
+        "git remote set-url origin x", "git diff --output=pr500/gui_forms/src/a.cpp", "gh pr close 500",
+        "gh pr comment 500 -b x", "gh pr checks 500 --watch",
+    ]
+    ALLOWED = [
+        "gh pr view 500 -R malkuth-software/gui_forms --json headRefOid", "gh pr checks 500", "gh run list -R o/r -L 5",
+        "gh run view 1 --log-failed", "gh api repos/o/r/actions/jobs/1/logs | grep -n error | head -20",
+        "gh api -X GET repos/o/r/pulls/500", "git -C pr500/gui_forms status --porcelain", "git branch",
+        "git branch --show-current", "git branch -a --contains abc", "git remote -v", "git remote get-url origin",
+        "git log -1 --format=%H",
+    ]
+
+    def setUp(self):
+        super().setUp()
+        self.register()
+        self.caller = os.path.join(self.base, "caller")
+        os.makedirs(os.path.join(self.caller, ".sushi", "state", "sushibuild"))
+        self.session = "fg-%s" % self.id()
+
+    def decide(self, tool, tool_input, agent_id="agent-1"):
+        payload = {"tool_name": tool, "tool_input": tool_input, "agent_type": "sushici:sushi-ci",
+                   "agent_id": agent_id, "cwd": self.caller, "session_id": self.session}
+        output = sushici.hook_decision(payload, env={})
+        return None if output is None else output["hookSpecificOutput"]["permissionDecisionReason"]
+
+    def begin(self):
+        self.assertIsNone(self.decide("Bash", {"command": 'python3 "%s" --project %s begin' % (SCRIPT, self.root)}))
+
+    def test_every_script_call_names_the_batch(self):
+        self.assertIsNone(self.decide("Bash", {"command": "python3 %s --project %s playbook" % (SCRIPT, self.root)}))
+        self.assertIn("--project", self.decide("Bash", {"command": "python3 %s status" % SCRIPT}))
+        self.begin()
+        self.assertIsNone(self.decide("Bash", {"command": "python3 %s --project %s wait --max 300 --until-change"
+                                                          % (SCRIPT, self.root)}))
+        other = os.path.join(self.base, "other")
+        os.makedirs(os.path.join(other, ".sushi", "state", "sushici"))
+        sushici.write_json(sushici.batch_path(other), {"prs": {}})
+        self.assertIn("not your batch", self.decide("Bash", {"command": "python3 %s --project %s status" % (SCRIPT, other)}))
+        self.assertIn("caller's step", self.decide("Bash", {"command": "python3 %s --project %s prepare --pr o/r#1 --clone x"
+                                                                      % (SCRIPT, self.root)}))
+
+    def test_the_owners_denials_hold_without_the_batch_settings(self):
+        self.begin()
+        for command in self.DENIED:
+            self.assertIsNotNone(self.decide("Bash", {"command": command}), command)
+        for command in self.ALLOWED:
+            self.assertIsNone(self.decide("Bash", {"command": command}), command)
+
+    def test_the_fixer_needs_the_lock_in_the_batch_not_in_the_callers_tree(self):
+        self.begin()
+        sushici.write_json(os.path.join(self.caller, ".sushi", "state", "sushibuild", "fixlock.json"), {"path": "x"})
+        self.assertIsNotNone(self.decide("Agent", {"subagent_type": "sushibuild:sushi-fixer"}))
+        sushici.write_json(os.path.join(self.root, ".sushi", "state", "sushibuild", "fixlock.json"), {"path": "x"})
+        self.assertIsNone(self.decide("Agent", {"subagent_type": "sushibuild:sushi-fixer"}))
+        self.assertIsNotNone(self.decide("Agent", {"subagent_type": "sushibuild:sushi-fixer", "run_in_background": True}))
+        self.assertIsNotNone(self.decide("Agent", {"subagent_type": "sushici:sushi-ci"}))
+
+    def test_writes_and_redirects_only_into_the_batch_state(self):
+        self.begin()
+        state = os.path.join(self.root, ".sushi", "state", "sushici")
+        self.assertIsNone(self.decide("Write", {"file_path": os.path.join(state, "note.txt")}))
+        self.assertIsNotNone(self.decide("Write", {"file_path": os.path.join(self.caller, "src", "a.cpp")}))
+        self.assertIsNone(self.decide("Bash", {"command": "python3 %s --project %s status > %s/out.txt"
+                                                          % (SCRIPT, self.root, state)}))
+        self.assertIsNotNone(self.decide("Bash", {"command": "python3 %s --project %s status > out.txt" % (SCRIPT, self.root)}))
+
+    def test_the_callers_own_calls_pass(self):
+        payload = {"tool_name": "Bash", "tool_input": {"command": "git push origin HEAD:refs/heads/x"},
+                   "cwd": self.caller, "session_id": self.session}
+        self.assertIsNone(sushici.hook_decision(payload, env={}))
+
+    def test_a_denial_is_never_logged_into_the_callers_sushi(self):
+        payload = {"tool_name": "Bash", "tool_input": {"command": "gh pr merge 500"}, "agent_type": "sushici:sushi-ci",
+                   "agent_id": "a9", "cwd": self.caller, "session_id": self.session}
+        process = subprocess.run([sys.executable, SCRIPT, "hook"], input=json.dumps(payload), capture_output=True,
+                                 text=True, timeout=30)
+        self.assertEqual(json.loads(process.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertFalse(os.path.exists(os.path.join(self.caller, ".sushi", "logs")))
+
+
 class HermeticTests(unittest.TestCase):
     def test_a_call_that_bypasses_the_fake_fails_loudly(self):
         client = sushici.GitHub()
@@ -696,14 +1007,32 @@ class PlaybookTests(unittest.TestCase):
         self.assertIn(SCRIPT, process.stdout)
         self.assertIn("Never rerun", process.stdout)
 
-    def test_start_info_names_a_haiku_session_with_template_harness_plugins(self):
+    def test_playbook_with_project_fills_the_batch_into_every_call(self):
+        process = subprocess.run([sys.executable, SCRIPT, "--project", "/tmp/b500", "playbook"], capture_output=True,
+                                 text=True, timeout=30)
+        self.assertNotIn("<batch>", process.stdout)
+        self.assertIn('sushici.py" --project /tmp/b500 <subcommand>', process.stdout)
+
+    def test_the_agent_definition_allows_only_a_foreground_agent_start(self):
+        text = read_text(os.path.join(os.path.dirname(HERE), "agents", "sushi-ci.md"))
+        front = text.split("---")[1]
+        self.assertNotIn("Never start it with the Agent tool", text)
+        self.assertIn("foreground", front)
+        self.assertIn("never in the background", front)
+        self.assertIn("tools: Bash, Read, Grep, Agent", front)
+
+    def test_start_info_gives_a_foreground_agent_call_and_the_cli_alternative(self):
         info = sushici.start_info("/tmp/b")
         self.assertEqual(info["model"], "haiku")
+        self.assertEqual(info["agent"]["subagent_type"], "sushici:sushi-ci")
+        self.assertIs(info["agent"]["run_in_background"], False)
+        self.assertIn("--project /tmp/b", info["agent"]["prompt"])
+        self.assertNotIn("desktop", info)
+        self.assertIn("Bash(python3 %s *)" % os.path.abspath(SCRIPT), info["caller_allow"])
         self.assertIn("--agent sushici:sushi-ci", info["cli"])
         plugins = os.path.dirname(os.path.dirname(HERE))
         self.assertIn("--plugin-dir %s --plugin-dir %s" % (os.path.join(plugins, "sushibuild"),
                                                             os.path.join(plugins, "sushici")), info["cli"])
-        self.assertIn("wake_when_done=true", info["desktop"])
 
     def test_sushibuild_is_template_harness_copy_beside_sushici(self):
         os.environ.pop("SUSHIBUILD_SCRIPT", None)

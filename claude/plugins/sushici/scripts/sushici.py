@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """SushiCI: a Haiku supervisor that watches GitHub CI for one or more pull requests.
 
-It works like SushiBuild: one handoff in, one result block out. The supervisor runs as its own
-session (not a subagent), sets its own per-job timeouts from recent job durations, checks on an
-interval it chooses, classifies a failed job's log, sends one-file fixes to SushiBuild's
-sushi-fixer, runs the project gate, commits and pushes, and keeps watching until green or until
-it escalates. This script does the bookkeeping and every GitHub, git and gate call.
+It works like SushiBuild: one handoff in, one result block out. The caller starts the supervisor
+with the Agent tool in the foreground (or, as an alternative, as a separate `claude --agent`
+session in the batch directory). It sets its own per-job timeouts from recent job durations,
+checks on an interval it chooses, waits until every job of a failing head has finished, classifies
+every failed job's log in one round, sends one-file fixes to SushiBuild's sushi-fixer, runs the
+project gate, commits and pushes, and keeps watching until green or until it escalates with the
+whole list of failed jobs. This script does the bookkeeping and every GitHub, git and gate call.
 
-Subcommands (run from the batch directory, or pass --project DIR anywhere)
+Subcommands (the supervisor passes --project <batch> on every call; anyone may pass it anywhere)
   prepare --pr OWNER/REPO#N --clone PATH [--push REF]... [--sibling NAME=CLONE[@REF]]... [--config FILE]
           [--takeover]
                         The caller's step: make the batch directory, a worktree for the PR at
@@ -24,8 +26,8 @@ Subcommands (run from the batch directory, or pass --project DIR anywhere)
                         Sleep up to S seconds (at most 570), check, print one line. With
                         --until-change it checks every --every seconds (default 120) and returns
                         as soon as a job finishes or the PR leaves the running state.
-  triage --pr P         Fetch and classify the logs of the failed jobs at the PR head; write the
-                        fix plan; print next: fix | escalate.
+  triage --pr P         Once every job of the head has finished: fetch and classify the log of every
+                        failed job; write one plan for the round; print next: fix | escalate | wait.
   classify LOG [--tree DIR]
                         Classify one log file (JSON).
   log --pr P --job ID   Fetch one job's log, ANSI and timestamps stripped; print its path.
@@ -38,7 +40,8 @@ Subcommands (run from the batch directory, or pass --project DIR anywhere)
   gate --pr P           Run the project gate on the PR tree.
   push --pr P           Commit the gated change and push it to the PR's push targets.
   escalate --pr P --reason R
-                        Set the PR aside as escalated, with the job and key log lines.
+                        Set the PR aside as escalated, with every failed job of the head (class,
+                        verdict, log, key lines), classifying any the last triage did not cover.
   summary [--outcome failed --reason R]
                         Render the SUSHICI RESULT block, release the PR locks, end the batch.
   result [FILE|-]       Check a result block (default: the last summary's) and print its fields.
@@ -418,7 +421,9 @@ def judge(pr, runs, jobs_by_run, durations, now, config, pr_state):
     """Judge the PR's head job by job. Pure: everything it needs is passed in.
 
     Returns {state, sha, counts, jobs, failed, overdue, next_check_s, line_detail}. state is one of
-    closed, head-moved, no-runs, running, failed, overdue, green."""
+    closed, head-moved, no-runs, running, failing, failed, overdue, green. A head with a failed job
+    is `failing` while other jobs still run or queue, and `failed` only once every job has finished
+    (or the rest are overdue): triage then classifies every failed job of the head in one round."""
     sha = pr["head_sha"]
     result = {"sha": sha, "jobs": [], "failed": [], "overdue": [], "next_check_s": 300,
               "counts": {"ok": 0, "running": 0, "queued": 0, "failed": 0}}
@@ -490,11 +495,14 @@ def judge(pr, runs, jobs_by_run, durations, now, config, pr_state):
                     result["overdue"].append(entry)
                 candidates.append(120)
             result["jobs"].append(entry)
-    if result["failed"]:
+    pending = pending_runs or result["counts"]["running"] or result["counts"]["queued"]
+    if result["failed"] and (not pending or result["overdue"]):
         result["state"] = "failed"
+    elif result["failed"]:
+        result["state"] = "failing"
     elif result["overdue"]:
         result["state"] = "overdue"
-    elif pending_runs or result["counts"]["running"] or result["counts"]["queued"]:
+    elif pending:
         result["state"] = "running"
     else:
         previous = set(pr_state.get("previous_workflows") or [])
@@ -521,6 +529,12 @@ def status_line(key, pr_state, judged):
         return "%s %s FAILED: %s (job %s, %s)%s; next: triage --pr %s" % (
             name, sha, job["name"], job.get("id"), job.get("conclusion"),
             (" and %d more" % more) if more > 0 else "", key)
+    if state == "failing":
+        names = ", ".join(job["name"] for job in judged["failed"][:3])
+        more = len(judged["failed"]) - 3
+        return ("%s %s FAILING: %s%s failed, %d running, %d queued; triage waits until every job has "
+                "finished; next %ds" % (name, sha, names, (" and %d more" % more) if more > 0 else "",
+                                         counts.get("running", 0), counts.get("queued", 0), judged["next_check_s"]))
     if state == "overdue":
         if judged.get("overdue"):
             job = judged["overdue"][0]
@@ -776,31 +790,51 @@ def plan_path(root, key):
 
 
 def build_plan(classified_jobs, pr_state, config):
-    """Decide fix or escalate from the classified failed jobs of one head. Pure."""
-    plan = {"next": "escalate", "jobs": [], "steps": [], "classes": [], "reason": None}
-    for job, verdict in classified_jobs:
-        plan["jobs"].append({"name": job["name"], "id": job.get("id"), "class": verdict["class"],
-                             "log": verdict.get("log"), "key_lines": verdict["key_lines"][:24],
-                             "problems": verdict["problems"]})
-    blocking = [(job, verdict) for job, verdict in classified_jobs if not verdict["fixable"]]
-    if blocking:
-        job, verdict = blocking[0]
-        plan["reason"] = "%s: %s (%s)" % (job["name"], "; ".join(verdict["problems"]) or verdict["summary"],
-                                          verdict["class"])
-        plan["escalate_job"] = plan["jobs"][classified_jobs.index((job, verdict))]
-        return plan
+    """Decide one round for every failed job of one head. Pure.
+
+    Every job is listed in plan["jobs"] with its class, whether it is fixable here, its problems and
+    key lines. The fixable ones are merged into one round of steps (one regen, one fixer step per
+    file). next is `fix` when there is anything to fix; `escalate_after` then says that some jobs are
+    not fixable, so the round is pushed and the PR escalated with the whole list. next is `escalate`
+    when nothing can be fixed (no fixable job, fix limit, protected file, nothing in the tree)."""
+    plan = {"next": "escalate", "jobs": [], "steps": [], "classes": [], "reason": None, "escalate_after": False}
     done = [fix["classes"] for fix in pr_state.get("fixes") or []]
     already = set(name for classes in done for name in classes)
-    messages, by_file, regen = [], {}, []
+    fixable = []
     for job, verdict in classified_jobs:
-        if verdict["class"] in already:
-            plan["reason"] = "%s failed again with %s after a fix of that class on this PR" % (job["name"], verdict["class"])
-            plan["escalate_job"] = plan["jobs"][classified_jobs.index((job, verdict))]
-            return plan
+        problems = list(verdict.get("problems") or [])
+        ok = bool(verdict.get("fixable"))
+        if ok and verdict["class"] in already:
+            ok = False
+            problems.append("failed again with %s after a fix of that class on this PR" % verdict["class"])
+        if not ok and not problems:
+            problems.append(verdict.get("summary") or "not fixable here")
+        entry = {"name": job["name"], "id": job.get("id"), "class": verdict["class"], "fixable": ok,
+                 "log": verdict.get("log"), "key_lines": (verdict.get("key_lines") or [])[:24],
+                 "problems": [] if ok else problems}
+        plan["jobs"].append(entry)
+        if ok:
+            fixable.append((entry, verdict))
+    blocked = [entry for entry in plan["jobs"] if not entry["fixable"]]
+    blocked_reason = ("%d of %d failed jobs not fixable here: %s" % (
+        len(blocked), len(plan["jobs"]), "; ".join("%s (%s: %s)" % (entry["name"], entry["class"], entry["problems"][0])
+                                                  for entry in blocked))) if blocked else None
+    if not fixable:
+        plan["reason"] = blocked_reason or "no failed job to classify"
+        return plan
+
+    def escalate(reason):
+        plan["reason"] = reason + (("; " + blocked_reason) if blocked_reason else "")
+        return plan
+
+    if len(done) + 1 > int(config["max_fixes"]):
+        return escalate("fix limit reached (%d fixes on this PR)" % len(done))
+    messages, by_file, regen = [], {}, []
+    for entry, verdict in fixable:
         if verdict["class"] not in plan["classes"]:
             plan["classes"].append(verdict["class"])
-            messages.append(verdict["message"])
-        for step in verdict["steps"]:
+            messages.append(verdict.get("message"))
+        for step in verdict.get("steps") or []:
             if step["kind"] == "regen":
                 regen.extend(command for command in step["commands"] if command not in regen)
             elif step["kind"] == "fixer":
@@ -808,27 +842,21 @@ def build_plan(classified_jobs, pr_state, config):
                 merged["errors"].extend(error for error in step["errors"] if error not in merged["errors"])
                 if step["fix"] not in merged["fixes"]:
                     merged["fixes"].append(step["fix"])
-    if len(done) + 1 > int(config["max_fixes"]):
-        plan["reason"] = "fix limit reached (%d fixes on this PR)" % len(done)
-        plan["escalate_job"] = plan["jobs"][0]
-        return plan
     for path in by_file:
         relative = os.path.relpath(path, pr_state["tree"])
         if protected(relative, config):
-            plan["reason"] = "the fix would edit %s, which is protected (tests, baselines, thresholds, workflows)" % relative
-            plan["escalate_job"] = plan["jobs"][0]
-            return plan
+            return escalate("the fix would edit %s, which is protected (tests, baselines, thresholds, workflows)" % relative)
     if regen:
         plan["steps"].append({"kind": "regen", "commands": regen, "status": "pending"})
     for step in by_file.values():
         plan["steps"].append({"kind": "fixer", "file": step["file"], "errors": step["errors"],
                               "fix": "; ".join(step["fixes"]), "status": "pending"})
     if not plan["steps"]:
-        plan["reason"] = "nothing to fix in the tree"
-        plan["escalate_job"] = plan["jobs"][0]
-        return plan
+        return escalate("nothing to fix in the tree")
     plan["next"] = "fix"
     plan["message"] = "; ".join(message for message in messages if message)
+    plan["escalate_after"] = bool(blocked)
+    plan["reason"] = blocked_reason
     return plan
 
 
@@ -837,18 +865,65 @@ def protected(relative, config):
     return any(fnmatch.fnmatch(relative, pattern) for pattern in config.get("protected_paths") or [])
 
 
+def job_brief(entry):
+    text = "%s (%s): %s" % (entry["name"], entry.get("id"), entry["class"])
+    if entry.get("fixable"):
+        return text + ", fixable"
+    return text + ", not fixable: " + "; ".join(entry.get("problems") or [])[:200]
+
+
 def compact_plan(plan):
-    out = {"next": plan["next"], "classes": plan.get("classes"), "reason": plan.get("reason")}
+    out = {"next": plan["next"], "classes": plan.get("classes"), "reason": plan.get("reason"),
+           "jobs": [job_brief(entry) for entry in plan.get("jobs") or []]}
     if plan["next"] == "fix":
         out["steps"] = [{"kind": step["kind"], "file": step.get("file"), "commands": step.get("commands"),
                          "fix": step.get("fix")} for step in plan["steps"]]
-        out["then"] = ("regen (if a regen step), fixlock/Agent/fixunlock per fixer file, then gate, then push")
+        out["then"] = "regen (if a regen step), fixlock/Agent/fixunlock per fixer file, then gate, then push"
+        if plan.get("escalate_after"):
+            out["then"] += ("; push then escalates this PR with every failed job, since some are not fixable "
+                            "here (do not wait on it after push)")
     else:
-        job = plan.get("escalate_job") or {}
-        out["job"] = "%s (%s)" % (job.get("name"), job.get("id"))
-        out["key_lines"] = (job.get("key_lines") or [])[-12:]
+        out["key_lines"] = {entry["name"]: (entry.get("key_lines") or [])[-6:]
+                            for entry in plan.get("jobs") or [] if not entry.get("fixable")}
         out["then"] = "escalate --pr <P> --reason <one line>"
     return out
+
+
+def overdue_verdict(job):
+    what = "queued" if job.get("queued") else "running"
+    return {"class": "overdue", "fixable": False, "summary": "the job ran past the timeout SushiCI set",
+            "problems": ["%s %s, timeout %s; SushiCI never cancels or reruns" % (
+                what, minutes(job.get("elapsed_s")), minutes(job.get("timeout_s")))],
+            "steps": [], "key_lines": []}
+
+
+def classify_jobs(root, key, pr_state, config, judged):
+    """[(job, verdict)] for every failed and overdue job of a judged head; a log that cannot be
+    fetched makes that job `unknown`, never stops the others."""
+    classified = []
+    for job in judged.get("failed") or []:
+        if job.get("id") is None:
+            verdict = {"class": "run-failure", "fixable": False, "summary": "a run failed without a failed job",
+                       "problems": ["run %s concluded %s without a failed job (workflow file or startup)" % (
+                           job["run_id"], job.get("conclusion"))], "steps": [], "key_lines": []}
+        elif job.get("conclusion") == "cancelled":
+            verdict = {"class": "cancelled", "fixable": False, "summary": "the job was cancelled",
+                       "problems": ["the job was cancelled; SushiCI never reruns"], "steps": [], "key_lines": []}
+        else:
+            try:
+                path = fetch_log(root, key, pr_state["repo"], job["id"])
+            except SushiError as error:
+                verdict = {"class": "unknown", "fixable": False, "summary": "no log",
+                           "problems": ["the log could not be fetched: %s" % str(error)[:200]], "steps": [],
+                           "key_lines": []}
+            else:
+                with open(path, encoding="utf-8", errors="replace") as handle:
+                    verdict = classify_text(handle.read(), {"tree": pr_state["tree"], "config": config})
+                verdict["log"] = path
+        classified.append((job, verdict))
+    for job in judged.get("overdue") or []:
+        classified.append((job, overdue_verdict(job)))
+    return classified
 
 
 # ---------------------------------------------------------------- git, gate and push
@@ -858,6 +933,16 @@ def git(tree, *arguments, check=True):
     if check and process.returncode != 0:
         raise SushiError("git %s failed: %s" % (" ".join(arguments), (process.stderr or process.stdout).strip()[-400:]))
     return process.stdout
+
+
+RE_REF = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")
+
+
+def check_ref(ref):
+    """A push target is a plain branch name: no leading '+' (force) or ':' (delete), no refspec."""
+    if not RE_REF.match(ref or "") or ".." in ref or ref.endswith((".lock", "/", ".")) or "//" in ref:
+        raise SushiError("refusing push target %r: SushiCI pushes only plain branch names" % ref)
+    return ref
 
 
 def changed_paths(tree):
@@ -1028,7 +1113,7 @@ def cmd_prepare(args):
     batch = load_batch(root)
     batch.setdefault("created", time.time())
     previous = (batch.get("prs") or {}).get(key) or {}
-    push = list(args.push or []) or [pr["head_ref"]]
+    push = [check_ref(ref) for ref in (args.push or [])] or [pr["head_ref"]]
     if pr["head_ref"] not in push:
         push.insert(0, pr["head_ref"])
     entry = {"repo": repo, "number": number, "tree": tree, "clone": clone, "head_ref": pr["head_ref"],
@@ -1068,24 +1153,35 @@ def release_lock(root, repo, number, config):
         os.remove(path)
 
 
+def supervisor_prompt(root):
+    return ("You are the SushiCI supervisor for the batch %s. Your working directory may be another tree: "
+            "pass --project %s on every sushici.py call, exactly as the playbook writes SC, and never cd. "
+            "First run `python3 %s --project %s playbook` and follow it exactly, in one turn. End only with "
+            "the SUSHICI RESULT block." % (root, root, os.path.abspath(__file__), root))
+
+
+def caller_allow_rules():
+    """Bash rules the caller's settings need so a foreground supervisor runs without prompts (a subagent
+    uses its parent's permissions, not the batch's .claude/settings.json)."""
+    script = os.path.abspath(__file__)
+    return ["Bash(python3 %s *)" % script, "Bash(python3 \"%s\" *)" % script, "Bash(gh pr view *)",
+            "Bash(gh pr checks *)", "Bash(gh run view *)", "Bash(gh run list *)", "Bash(gh api repos/*)"]
+
+
 def start_info(root):
     script = os.path.abspath(__file__)
     try:
         sushibuild_dir = os.path.dirname(os.path.dirname(find_sushibuild()))
     except SushiError:
         sushibuild_dir = os.path.join(os.path.dirname(PLUGIN_ROOT), "sushibuild")
-    prompt = ("You are the SushiCI supervisor for the batch in %s. First run `python3 %s playbook` and follow "
-              "it exactly, in one turn: run every command from %s and never cd. End only with the SUSHICI "
-              "RESULT block." % (root, script, root))
+    prompt = supervisor_prompt(root)
     return {
-        "cwd": root,
+        "batch": root,
         "model": "haiku",
         "prompt": prompt,
-        "desktop": ("start_session: cwd=%s, model=<a Haiku model id>, wake_when_done=true, prompt=<prompt>. "
-                    "A desktop session takes no plugin directories: it gets sushibuild and sushici from "
-                    "template_harness only if the fransushi marketplace the app knows is %s (today it is the "
-                    "deprecated ~/Developer/fransushi) with sushibuild@fransushi and sushici@fransushi enabled; "
-                    "otherwise use the cli line." % (root, os.path.dirname(os.path.dirname(PLUGIN_ROOT)))),
+        "agent": {"subagent_type": "sushici:sushi-ci", "description": "SushiCI: %s" % os.path.basename(root),
+                  "run_in_background": False, "prompt": prompt},
+        "caller_allow": caller_allow_rules(),
         "cli": "cd %s && claude --plugin-dir %s --plugin-dir %s --agent sushici:sushi-ci --model haiku %s" % (
             shlex.quote(root), shlex.quote(sushibuild_dir), shlex.quote(PLUGIN_ROOT), shlex.quote(prompt)),
         "result": "python3 %s --project %s result" % (script, shlex.quote(root)),
@@ -1102,7 +1198,10 @@ def cmd_playbook(args):
         text = handle.read()
     if text.startswith("---"):
         text = text.split("---", 2)[2].lstrip("\n")
-    sys.stdout.write(text.replace("${CLAUDE_PLUGIN_ROOT}", PLUGIN_ROOT))
+    text = text.replace("${CLAUDE_PLUGIN_ROOT}", PLUGIN_ROOT)
+    if PROJECT_OVERRIDE:
+        text = text.replace("<batch>", os.path.abspath(os.path.expanduser(PROJECT_OVERRIDE)))
+    sys.stdout.write(text)
     return 0
 
 
@@ -1209,7 +1308,7 @@ def cmd_wait(args):
                 return 1
             continue
         done = wall() - started >= limit - 1
-        settled = any(judged["state"] not in ("running", "no-runs") for judged in results.values())
+        settled = any(judged["state"] not in ("running", "no-runs", "failing") for judged in results.values())
         changed = args.until_change and any(
             key in before and before[key] != (judged.get("sha"), completed_count(judged))
             and before[key][0] == judged.get("sha")
@@ -1236,19 +1335,24 @@ def cmd_log(args):
 def cmd_classify(args):
     with open(args.logfile, encoding="utf-8", errors="replace") as handle:
         text = handle.read()
-    root = find_batch_root(os.getcwd())
+    root = batch_root() if PROJECT_OVERRIDE else find_batch_root(os.getcwd())
     verdict = classify_text(text, {"tree": args.tree, "config": load_config(root)})
     emit(verdict)
     return 0
 
 
 def cmd_triage(args):
+    """One round for every failed job of the head: fetch and classify each job's log, then plan."""
     root = batch_root()
     batch = load_batch(root)
     key = resolve_pr(batch, args.pr)
     pr_state = batch["prs"][key]
     config = load_config(root, pr_state["repo"])
     judged = check_pr(root, key, config)
+    if judged["state"] == "failing":
+        emit({"next": "wait", "reason": "%d job(s) failed but others still run; triage waits until every job of "
+                                        "the head has finished, so one round covers them all" % len(judged["failed"])})
+        return 0
     if judged["state"] != "failed":
         emit({"next": "wait", "reason": "the PR is %s, not failed" % judged["state"]})
         return 0
@@ -1257,25 +1361,11 @@ def cmd_triage(args):
         raise SushiError("the PR tree is at %s but the PR head is %s" % (head[:7], judged["sha"][:7]))
     if changed_paths(pr_state["tree"]):
         raise SushiError("the PR tree has uncommitted changes from an earlier attempt: %s" % ", ".join(changed_paths(pr_state["tree"])[:5]))
-    classified = []
-    for job in judged["failed"]:
-        if job.get("id") is None:
-            verdict = {"class": "run-failure", "fixable": False, "summary": "a run failed without a failed job",
-                       "problems": ["run %s concluded %s without a failed job (workflow file or startup)" % (
-                           job["run_id"], job.get("conclusion"))], "steps": [], "key_lines": []}
-        elif job.get("conclusion") == "cancelled":
-            verdict = {"class": "cancelled", "fixable": False, "summary": "the job was cancelled",
-                       "problems": ["the job was cancelled; SushiCI never reruns"], "steps": [], "key_lines": []}
-        else:
-            path = fetch_log(root, key, pr_state["repo"], job["id"])
-            with open(path, encoding="utf-8", errors="replace") as handle:
-                verdict = classify_text(handle.read(), {"tree": pr_state["tree"], "config": config})
-            verdict["log"] = path
-        classified.append((job, verdict))
-    plan = build_plan(classified, pr_state, config)
+    plan = build_plan(classify_jobs(root, key, pr_state, config, judged), pr_state, config)
     plan["sha"] = judged["sha"]
     write_json(plan_path(root, key), plan)
-    append_log(root, "triage %s at %s: %s %s" % (key, judged["sha"][:7], plan["next"], plan.get("reason") or plan.get("classes")))
+    append_log(root, "triage %s at %s: %s %d jobs, %s" % (key, judged["sha"][:7], plan["next"], len(plan["jobs"]),
+                                                       plan.get("reason") or plan.get("classes")))
     emit(compact_plan(plan))
     return 0
 
@@ -1345,9 +1435,6 @@ def cmd_fixlock(args):
     if step is None:
         raise SushiError("%s is not a fixer file in the plan; the plan's files: %s" % (
             args.file, ", ".join(step["file"] for step in plan["steps"] if step["kind"] == "fixer") or "none"))
-    if os.path.realpath(os.getcwd()) != os.path.realpath(root):
-        raise SushiError("run fixlock from the batch directory %s (the fixer's lock is read from the session's "
-                         "directory); never cd" % root)
     code, data = sushibuild_call(root, config, "lock", step["file"], "--fix", step["fix"][:900],
                                  "--error", step["errors"][0][:300])
     if code != 0 or not data.get("ok"):
@@ -1464,6 +1551,7 @@ def cmd_push(args):
     sha = git(tree, "rev-parse", "HEAD").strip()
     failures = []
     for ref in pr_state["push"]:
+        check_ref(ref)
         process = subprocess.run(["git", "-C", tree, "push", "-q", config["remote"], "HEAD:refs/heads/%s" % ref],
                                  capture_output=True, text=True, timeout=300)
         if process.returncode != 0:
@@ -1471,6 +1559,13 @@ def cmd_push(args):
             if ref == pr_state["head_ref"]:
                 break
     pushed_head = not any(failure.startswith(pr_state["head_ref"] + ":") for failure in failures)
+    escalated = None
+    if pushed_head and not failures and plan.get("escalate_after"):
+        # The round fixed what it could; the jobs it could not fix go back with the whole list.
+        pr_state["state"] = "escalated"
+        pr_state["escalation"] = escalation_record(plan.get("reason") or "some failed jobs are not fixable here",
+                                                   plan.get("sha"), plan.get("jobs") or [], fixed_sha=sha)
+        escalated = pr_state["escalation"]["reason"]
     if pushed_head:
         previous = read_json(os.path.join(pr_dir(root, key), "status.json")) or {}
         pr_state["previous_workflows"] = previous.get("workflow_ids") or []
@@ -1485,33 +1580,55 @@ def cmd_push(args):
         sys.stdout.write("push=failed: %s; escalate\n" % "; ".join(failures))
     elif failures:
         sys.stdout.write("push=partial: %s pushed to %s, failed: %s; escalate\n" % (sha[:7], pr_state["head_ref"], "; ".join(failures)))
+    elif escalated:
+        left = [other for other, item in batch["prs"].items() if item.get("state") == "watching"]
+        sys.stdout.write("push=ok %s to %s (fix %d of %d); ESCALATED %s: %s; %s\n" % (
+            sha[:7], ", ".join(pr_state["push"]), len(pr_state["fixes"]), int(config["max_fixes"]), key, escalated,
+            ("still watching " + ", ".join(left)) if left else "next: summary"))
     else:
         sys.stdout.write("push=ok %s to %s (fix %d of %d); next: wait\n" % (
             sha[:7], ", ".join(pr_state["push"]), len(pr_state["fixes"]), int(config["max_fixes"])))
     return 0
 
 
+def escalation_record(reason, sha, jobs, fixed_sha=None):
+    """The escalation kept in batch.json and rendered in the result: every failed job of the head, each
+    with its class, verdict, log and key lines."""
+    listed = []
+    for job in jobs:
+        if job.get("fixable") and fixed_sha:
+            verdict = "fixed in %s" % fixed_sha[:7]
+        elif job.get("fixable"):
+            verdict = "fixable, not fixed (see why)"
+        else:
+            verdict = "; ".join(job.get("problems") or []) or "not fixable here"
+        listed.append({"name": job.get("name"), "id": job.get("id"), "class": job.get("class"), "verdict": verdict,
+                       "log": job.get("log"), "key_lines": (job.get("key_lines") or [])[-15:]})
+    return {"reason": reason, "sha": sha, "fixed_sha": fixed_sha, "jobs": listed}
+
+
 def cmd_escalate(args):
+    """Set a PR aside with every failed (and overdue) job of its head classified: from the triage plan of
+    that head when there is one, else classified now from the last status (a FAILING head at the wall
+    cap, an OVERDUE head, a gate or push that failed after triage)."""
     root = batch_root()
     batch = load_batch(root)
     key = resolve_pr(batch, args.pr)
     pr_state = batch["prs"][key]
     plan = read_json(plan_path(root, key)) or {}
     status = read_json(os.path.join(pr_dir(root, key), "status.json")) or {}
-    job = plan.get("escalate_job") or (plan.get("jobs") or [None])[0]
-    if job is None:
-        candidates = (status.get("failed") or []) + (status.get("overdue") or [])
-        job = {"name": candidates[0]["name"], "id": candidates[0].get("id"), "class": status.get("state"),
-               "key_lines": []} if candidates else {"name": None, "id": None, "class": status.get("state"), "key_lines": []}
+    jobs = plan.get("jobs") if plan.get("jobs") and plan.get("sha") == status.get("sha") else None
+    if jobs is None and (status.get("failed") or status.get("overdue")):
+        config = load_config(root, pr_state["repo"])
+        jobs = build_plan(classify_jobs(root, key, pr_state, config, status), pr_state, config)["jobs"]
     pr_state["state"] = "escalated"
-    pr_state["escalation"] = {"reason": args.reason, "job": job.get("name"), "job_id": job.get("id"),
-                              "class": job.get("class"), "log": job.get("log"),
-                              "key_lines": (job.get("key_lines") or [])[-15:], "sha": status.get("sha")}
+    pr_state["escalation"] = escalation_record(args.reason, status.get("sha") or plan.get("sha"), jobs or [])
     batch["prs"][key] = pr_state
     save_batch(root, batch)
-    append_log(root, "escalate %s: %s" % (key, args.reason))
+    append_log(root, "escalate %s: %s (%d jobs)" % (key, args.reason, len(jobs or [])))
     left = [other for other, item in batch["prs"].items() if item.get("state") == "watching"]
-    sys.stdout.write("escalated %s; %s\n" % (key, ("still watching " + ", ".join(left)) if left else "next: summary"))
+    sys.stdout.write("escalated %s with %d failed job(s); %s\n" % (
+        key, len(jobs or []), ("still watching " + ", ".join(left)) if left else "next: summary"))
     return 0
 
 
@@ -1543,15 +1660,27 @@ def render_summary(root, batch, outcome, reason=None):
                 lines.append("    - %s: %s%s" % (job["name"], minutes(job["seconds"]), flag(job["seconds"], config)))
         escalation = pr_state.get("escalation")
         if escalation:
+            jobs = escalation.get("jobs")
+            if jobs is None and escalation.get("job"):  # recorded before every job was listed
+                jobs = [{"name": escalation.get("job"), "id": escalation.get("job_id"), "class": escalation.get("class"),
+                         "verdict": "", "log": escalation.get("log"), "key_lines": escalation.get("key_lines")}]
+            jobs = jobs or []
             lines.append("  escalation:")
-            lines.append("    job: %s (%s)" % (escalation.get("job"), escalation.get("job_id")))
-            lines.append("    class: %s" % escalation.get("class"))
             lines.append("    why: %s" % escalation.get("reason"))
-            if escalation.get("log"):
-                lines.append("    log: %s" % escalation["log"])
-            if escalation.get("key_lines"):
-                lines.append("    key lines:")
-                lines.extend("      | " + line for line in escalation["key_lines"])
+            if escalation.get("sha"):
+                lines.append("    at: %s" % escalation["sha"][:7])
+            lines.append("    failed jobs: %d" % len(jobs))
+            limit = 15 if len(jobs) == 1 else 8
+            for job in jobs:
+                lines.append("    - job: %s (%s)" % (job.get("name"), job.get("id")))
+                lines.append("      class: %s" % job.get("class"))
+                if job.get("verdict"):
+                    lines.append("      verdict: %s" % job["verdict"])
+                if job.get("log"):
+                    lines.append("      log: %s" % job["log"])
+                if job.get("key_lines"):
+                    lines.append("      key lines:")
+                    lines.extend("        | " + line for line in job["key_lines"][-limit:])
     lines.append(RESULT_END)
     return "\n".join(lines) + "\n"
 
@@ -1600,8 +1729,13 @@ def parse_result_block(text):
             current[name] = value
         elif current is not None and line.startswith("    why: "):
             current["why"] = line.split(": ", 1)[1]
-        elif current is not None and line.startswith("    job: "):
-            current["job"] = line.split(": ", 1)[1]
+        elif current is not None and line.startswith("    - job: "):
+            job = {"job": line.split(": ", 1)[1]}
+            current.setdefault("jobs", []).append(job)
+            current.setdefault("job", job["job"])
+        elif current is not None and current.get("jobs") and re.match(r"^      (class|verdict|log): ", line):
+            name, value = line.strip().split(": ", 1)
+            current["jobs"][-1][name] = value
     if result.get("outcome") not in ("green", "escalated", "failed"):
         raise SushiError("the block has no valid outcome line")
     return result
@@ -1623,14 +1757,33 @@ def cmd_result(args):
 
 
 # ---------------------------------------------------------------- hook
+#
+# The hook is the layer that holds in every start mode. A foreground subagent runs with its parent's
+# directory and permissions, so the batch's .claude/settings.json never loads for it; the hook
+# keys on the agent type instead, finds the batch from the supervisor's `--project`, and enforces
+# the same denials (and more: everything not on its allow list).
 
 ALLOWED_PROGRAMS = {"gh", "git", "grep", "egrep", "rg", "head", "tail", "cat", "wc", "ls", "sed", "awk", "jq",
                     "date", "echo", "printf", "sort", "uniq", "cut", "tr", "true", "test", "[", "python3", "python"}
 GIT_READ = {"status", "log", "diff", "show", "rev-parse", "branch", "remote", "ls-files", "blame", "describe"}
+GIT_BRANCH_READ_FLAGS = {"-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "--show-current", "-l", "--list",
+                         "--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--format", "--sort",
+                         "--color", "--no-color", "--column", "--no-column"}
+GIT_BRANCH_PATTERN_FLAGS = {"-l", "--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at",
+                            "--format", "--sort"}
+GIT_REMOTE_READ = {"get-url", "show"}
+# gh: reads only. Fixes are pushed by `sushici.py push` (plain HEAD:refs/heads/<target>), never by gh.
+GH_READ = {("pr", "view"), ("pr", "checks"), ("pr", "diff"), ("pr", "list"), ("pr", "status"), ("run", "view"),
+           ("run", "list"), ("workflow", "list"), ("workflow", "view"), ("auth", "status")}
 GH_FORBIDDEN = [("run", "rerun"), ("run", "cancel"), ("run", "watch"), ("run", "delete"), ("workflow", "run"),
                 ("workflow", "enable"), ("workflow", "disable"), ("pr", "merge"), ("pr", "close"), ("pr", "ready"),
-                ("pr", "edit"), ("pr", "review"), ("pr", "checkout"), ("repo", None), ("secret", None),
-                ("variable", None), ("cache", "delete")]
+                ("pr", "edit"), ("pr", "review"), ("pr", "checkout"), ("pr", "reopen"), ("pr", "comment"),
+                ("pr", "update-branch"), ("repo", None), ("secret", None), ("variable", None), ("cache", "delete")]
+GH_VALUE_FLAGS = {"-R", "--repo"}
+GH_API_WRITE_PATH = re.compile(r"(?:^|/)(?:graphql|merge|merges|rerun|rerun-failed-jobs|cancel|force-cancel|dispatches|"
+                               r"approve|pending_deployments|auto-merge)(?:$|[/?])")
+SCRIPT_CALLER_ONLY = {"prepare", "hook"}
+SCRIPT_NO_BATCH = {"playbook", "result", "classify", "start"}
 SEPARATORS = {";", "&", "&&", "|", "||", "|&", "(", ")", "\n"}
 
 
@@ -1664,12 +1817,98 @@ def command_segments(command):
     return segments
 
 
-def supervisor_bash_problem(command, state, cwd=None):
+def is_batch(root):
+    return bool(root) and os.path.isfile(batch_path(root))
+
+
+def script_call(words):
+    """(subcommand, --project value or None) of one `python3 .../sushici.py ...` segment."""
+    project, rest = take_project_option(words[2:])
+    subcommand = next((word for word in rest if not word.startswith("-")), "")
+    return subcommand, project
+
+
+def gh_problem(words):
+    rest, index = [], 1
+    while index < len(words):
+        word = words[index]
+        if word in GH_VALUE_FLAGS:
+            index += 2
+            continue
+        if not word.startswith("-"):
+            rest.append(word)
+        index += 1
+    for group, action in GH_FORBIDDEN:
+        for position, word in enumerate(rest):
+            if word == group and (action is None or rest[position + 1:position + 2] == [action]):
+                return "gh %s %s (never merge, rerun, cancel or change the repository)" % (group, action or "")
+    if any(word == "--auto" or word.startswith("--auto=") for word in words):
+        return "gh --auto (auto-merge is the integrator's or coordinator's decision)"
+    if any(word == "--watch" for word in words):
+        return "gh --watch (wait with sushici.py wait)"
+    if rest[:1] == ["api"]:
+        for position, word in enumerate(words):
+            method = None
+            if word in ("-X", "--method"):
+                method = words[position + 1] if position + 1 < len(words) else ""
+            elif word.startswith("--method="):
+                method = word.split("=", 1)[1]
+            elif word.startswith("-X") and len(word) > 2:
+                method = word[2:]
+            if method is not None and method.upper() != "GET":
+                return "a writing gh api call (method %s)" % (method or "?")
+            if re.match(r"^-[fF]", word) or word.startswith(("--field", "--raw-field", "--input")):
+                return "a writing gh api call (%s sends a body)" % word.split("=", 1)[0]
+        if any(GH_API_WRITE_PATH.search(word) for word in rest[1:]):
+            return "gh api on a merge, rerun, cancel, dispatch or graphql path"
+        return None
+    if tuple(rest[:2]) in GH_READ:
+        return None
+    return "gh %s (the supervisor runs gh reads only: pr view|checks|diff|list|status, run view|list, " \
+           "workflow list|view, api GET)" % " ".join(rest[:2])
+
+
+def git_problem(words):
+    verbs, index = [], 1
+    while index < len(words):
+        word = words[index]
+        if word == "-C" and not verbs:
+            index += 2
+            continue
+        if not word.startswith("-"):
+            verbs.append(word)
+        index += 1
+    verb = verbs[0] if verbs else ""
+    after = words[words.index(verb) + 1:] if verb in words else []
+    if verb not in GIT_READ:
+        return ("git %s (commits and pushes go through `sushici.py push`, which pushes plain HEAD:refs/heads/<target>; "
+                "never force, delete, mirror, prune or all)" % verb)
+    if any(word.startswith("--output") for word in after):
+        return "git %s --output (writes a file)" % verb
+    if verb == "branch":
+        flags = [word.split("=", 1)[0] for word in after if word.startswith("-")]
+        bad = [flag for flag in flags if flag not in GIT_BRANCH_READ_FLAGS]
+        if bad:
+            return "git branch %s (the supervisor only lists branches)" % bad[0]
+        if any(not word.startswith("-") for word in after) and not set(flags) & GIT_BRANCH_PATTERN_FLAGS:
+            return "git branch <name> (the supervisor only lists branches)"
+    if verb == "remote":
+        sub = [word for word in after if not word.startswith("-")]
+        if sub and sub[0] not in GIT_REMOTE_READ:
+            return "git remote %s (the supervisor only reads remotes)" % sub[0]
+    return None
+
+
+def supervisor_bash_problem(command, state, cwd=None, batch=None):
+    """Why this Bash command is not allowed for the supervisor, or None. state: the batch's state
+    directory (redirects may land only there); batch: the supervisor's batch, when known."""
     if "$(" in command or "`" in command:
         return "command substitution"
     segments = command_segments(command)
     if segments is None:
         return "a command the hook cannot parse"
+    cwd_batch = find_batch_root(cwd or os.getcwd())
+    cwd_batch = cwd_batch if is_batch(cwd_batch) else None
     for words in segments:
         while words and re.match(r"^\w+=", words[0]):
             words = words[1:]
@@ -1679,34 +1918,56 @@ def supervisor_bash_problem(command, state, cwd=None):
             if word in (">", ">>", ">|", "&>"):
                 target = words[index + 1] if index + 1 < len(words) else ""
                 resolved = os.path.realpath(os.path.join(cwd or os.getcwd(), target))
-                if target != "/dev/null" and not resolved.startswith(os.path.realpath(state) + os.sep) \
-                        and not re.match(r"^&?\d$", target):
+                inside = bool(state) and resolved.startswith(os.path.realpath(state) + os.sep)
+                if target != "/dev/null" and not inside and not re.match(r"^&?\d$", target):
                     return "a redirect into %s" % target
         program = os.path.basename(words[0])
         if program not in ALLOWED_PROGRAMS:
-            return "%s (the supervisor runs sushici.py, gh and read-only tools only; never cd, sleep, build or edit)" % program
+            return "%s (the supervisor runs sushici.py, gh reads and read-only tools only; never cd, sleep, build or edit)" % program
         if program in ("python3", "python"):
             if len(words) < 2 or os.path.basename(words[1]) != "sushici.py":
                 return "python other than sushici.py"
+            subcommand, project = script_call(words)
+            if subcommand in SCRIPT_CALLER_ONLY:
+                return "sushici.py %s (the caller's step, not the supervisor's)" % subcommand
+            target = os.path.abspath(os.path.join(cwd or os.getcwd(), os.path.expanduser(project))) if project else cwd_batch
+            if subcommand not in SCRIPT_NO_BATCH:
+                if not target:
+                    return "sushici.py %s without --project <batch> (your directory is not the batch)" % subcommand
+                if batch and os.path.realpath(target) != os.path.realpath(batch):
+                    return "sushici.py on %s, not your batch %s" % (target, batch)
         if program == "sed" and any(word.startswith("-i") or word == "--in-place" for word in words[1:]):
             return "sed -i"
         if program == "git":
-            verbs = [word for word in words[1:] if not word.startswith("-")]
-            verb = verbs[0] if verbs else ""
-            if words[1:2] == ["-C"] and len(verbs) > 1:
-                verb = verbs[1]
-            if verb not in GIT_READ:
-                return "git %s (commits and pushes go through `sushici.py push`)" % verb
+            problem = git_problem(words)
+            if problem:
+                return problem
         if program == "gh":
-            rest = [word for word in words[1:] if not word.startswith("-")]
-            for group, action in GH_FORBIDDEN:
-                if rest[:1] == [group] and (action is None or rest[1:2] == [action]):
-                    return "gh %s %s (never rerun, cancel, merge or change the repository)" % (group, action or "")
-            if rest[:1] == ["api"]:
-                joined = " ".join(words)
-                if re.search(r"/(?:rerun|rerun-failed-jobs|cancel|force-cancel|merge|dispatches|approve)\b", joined) or \
-                        re.search(r"(?:-X|--method)\s*(?:POST|PUT|PATCH|DELETE)|\s-[fF]\s|--field|--raw-field|--input", joined):
-                    return "a writing gh api call"
+            problem = gh_problem(words)
+            if problem:
+                return problem
+    return None
+
+
+def supervisor_record_path(config, session_id, agent_id):
+    name = hashlib.sha256(("%s|%s" % (session_id or "", agent_id or "")).encode()).hexdigest()[:32]
+    return os.path.join(os.path.dirname(os.path.expanduser(config["lock_dir"])), "supervisors", name + ".json")
+
+
+def begun_batch(command, cwd):
+    """The batch a `sushici.py ... begin` command names (its --project, else the cwd's batch), or None."""
+    for words in command_segments(command) or []:
+        while words and re.match(r"^\w+=", words[0]):
+            words = words[1:]
+        if len(words) >= 2 and os.path.basename(words[0]) in ("python3", "python") and \
+                os.path.basename(words[1]) == "sushici.py":
+            subcommand, project = script_call(words)
+            if subcommand == "begin":
+                if project:
+                    target = os.path.abspath(os.path.join(cwd, os.path.expanduser(project)))
+                else:
+                    target = find_batch_root(cwd)
+                return target if is_batch(target) else None
     return None
 
 
@@ -1716,23 +1977,30 @@ def hook_decision(payload, env=None):
     tool_input = payload.get("tool_input") or {}
     agent_type = payload.get("agent_type")
     agent_id = payload.get("agent_id")
+    session_id = payload.get("session_id")
     cwd = payload.get("cwd") or env.get("CLAUDE_PROJECT_DIR") or os.getcwd()
-    root = find_batch_root(cwd)
-    config = load_config(root)
+    cwd_root = find_batch_root(cwd)
+    config = load_config(cwd_root)
     if agent_matches(agent_type, config["fixer_agent_types"]):
         return None  # SushiBuild's own hook governs its fixer
-    state = os.path.join(root, *STATE_PARTS) if root else None
     is_supervisor = agent_matches(agent_type, config["supervisor_agent_types"])
-    if not is_supervisor and state and os.path.isdir(state) and not agent_id:
+    batch = None
+    if is_supervisor:
+        # Started by the Agent tool (foreground, the caller's directory) or by `claude --agent` in the batch.
+        record = read_json(supervisor_record_path(config, session_id, agent_id)) or {}
+        batch = record.get("batch") if is_batch(record.get("batch")) else (cwd_root if is_batch(cwd_root) else None)
+    elif is_batch(cwd_root) and not agent_id:
+        # A plain session in the batch directory (no agent type sent) becomes the supervisor with `begin`.
+        state = os.path.join(cwd_root, *STATE_PARTS)
         record = read_json(os.path.join(state, "supervisor.json")) or {}
-        if record.get("session_id") and record.get("session_id") == payload.get("session_id"):
-            is_supervisor = True
+        if record.get("session_id") and record.get("session_id") == session_id:
+            is_supervisor, batch = True, cwd_root
         elif tool == "Bash" and re.search(r"sushici\.py\b.*\bbegin\b", tool_input.get("command") or ""):
-            # The supervisor's first call names this session as the supervisor.
-            write_json(os.path.join(state, "supervisor.json"), {"session_id": payload.get("session_id"), "at": time.time()})
+            write_json(os.path.join(state, "supervisor.json"), {"session_id": session_id, "at": time.time()})
             return None
     if not is_supervisor:
         return None
+    state = os.path.join(batch, *STATE_PARTS) if batch else None
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         raw = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
         target = os.path.realpath(os.path.join(cwd, raw)) if raw else ""
@@ -1741,20 +2009,26 @@ def hook_decision(payload, env=None):
         return deny("SushiCI: the supervisor does not edit files. One-file fixes go to sushibuild:sushi-fixer "
                     "(sushici.py fixlock first); regeneration goes through sushici.py regen.")
     if tool == "Bash":
-        problem = supervisor_bash_problem(tool_input.get("command") or "", state or cwd, cwd)
+        command = tool_input.get("command") or ""
+        problem = supervisor_bash_problem(command, state, cwd, batch)
         if problem:
-            return deny("SushiCI: not allowed for the supervisor: %s. Use `python3 .../sushici.py <subcommand>` "
-                        "from the batch directory." % problem)
+            return deny("SushiCI: not allowed for the supervisor: %s. Use `python3 .../sushici.py --project <batch> "
+                        "<subcommand>`." % problem)
+        if agent_matches(agent_type, config["supervisor_agent_types"]) and not batch:
+            begun = begun_batch(command, cwd)
+            if begun:
+                write_json(supervisor_record_path(config, session_id, agent_id),
+                           {"batch": begun, "session_id": session_id, "agent_id": agent_id, "at": time.time()})
         return None
     if tool in ("Agent", "Task"):
         subagent = tool_input.get("subagent_type") or ""
         if not agent_matches(subagent, config["fixer_agent_types"]):
-            return deny("SushiCI: the supervisor may start only sushibuild:sushi-fixer, not %r. It is never "
-                        "started as a subagent itself, and it starts no other agents." % subagent)
+            return deny("SushiCI: the supervisor may start only sushibuild:sushi-fixer, not %r; it starts no "
+                        "other agents." % subagent)
         if tool_input.get("run_in_background"):
             return deny("SushiCI: run the fixer in the foreground.")
-        if not root or not os.path.exists(os.path.join(root, *SUSHIBUILD_LOCK_PARTS)):
-            return deny("SushiCI: lock the file first with `sushici.py fixlock --pr P --file F`, from the batch directory.")
+        if not batch or not os.path.exists(os.path.join(batch, *SUSHIBUILD_LOCK_PARTS)):
+            return deny("SushiCI: lock the file first with `sushici.py --project <batch> fixlock --pr P --file F`.")
         return None
     return None
 
@@ -1764,6 +2038,7 @@ def cmd_hook(args):
     try:
         payload = json.loads(sys.stdin.read() or "{}")
         root = find_batch_root(payload.get("cwd") or os.getcwd())
+        root = root if is_batch(root) else None  # never log into a caller's own .sushi/
         output = hook_decision(payload)
         if output is not None:
             if root:

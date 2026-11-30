@@ -604,6 +604,30 @@ class HookTests(ProjectCase):
         self.lock()
         self.assertDenied(self.decide("Edit", {"file_path": self.other}, "sushi-fixer"))
 
+    def test_fixer_edits_a_file_locked_above_it_from_another_session_directory(self):
+        # SushiCI's foreground start: the fixer's session directory is the caller's tree, and the
+        # lock sits in the batch directory above the file (sushibuild.py --project <batch> lock).
+        batch = tempfile.mkdtemp(prefix="sushibuild-batch-")
+        self.addCleanup(shutil.rmtree, batch, True)
+        target = os.path.join(batch, "pr1", "repo", "src", "a.cpp")
+        other = os.path.join(batch, "pr1", "repo", "src", "b.cpp")
+        os.makedirs(os.path.dirname(target))
+        for path in (target, other):
+            with open(path, "w") as handle:
+                handle.write("int a;\n")
+        os.makedirs(os.path.join(batch, ".sushi", "state", "sushibuild"))
+        with open(os.path.join(batch, ".sushi", "state", "sushibuild", "fixlock.json"), "w") as handle:
+            json.dump({"path": target, "realpath": os.path.realpath(target), "fix": "x"}, handle)
+        self.assertIsNone(self.decide("Edit", {"file_path": target}, self.FIXER))
+        self.assertIsNone(self.decide("Read", {"file_path": target}, self.FIXER))
+        self.assertDenied(self.decide("Edit", {"file_path": other}, self.FIXER))
+        self.assertDenied(self.decide("Read", {"file_path": other}, self.FIXER))
+        # The session's own lock still governs files below the session root.
+        self.lock()
+        self.assertIsNone(self.decide("Edit", {"file_path": self.main}, self.FIXER))
+        self.assertIsNone(self.decide("Edit", {"file_path": target}, self.FIXER))
+        self.assertDenied(self.decide("Edit", {"file_path": self.other}, self.FIXER))
+
     def test_fixer_read_restricted(self):
         self.lock()
         self.assertIsNone(self.decide("Read", {"file_path": self.main}, self.FIXER))
