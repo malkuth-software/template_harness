@@ -1,0 +1,203 @@
+# Scripts and options
+
+Every script below is in this repository; the options are taken from its
+`argparse` definition. Most harness tools read the project through
+`HARNESS_PROJECT` and the workspace through `HARNESS_WORKSPACE`
+([The harness](harness.md#the-project-file)). Run `--help` on any of them
+for the full text.
+
+Scripts marked provisional in [The harness contract](contract.md) may
+change without a breaking-change entry.
+
+## Entry points
+
+### `bootstrap.sh`, `bootstrap.ps1` → `harness/bootstrap.py`
+
+Set up a workspace for one product. See [Getting started](getting-started.md#an-existing-product-the-bootstrap).
+
+| Option | Meaning |
+|---|---|
+| `--workspace DIR` | The workspace root (required) |
+| `--project NAME` | `projects/NAME.toml` in this repository |
+| `--project-file PATH` | A project file elsewhere, instead of `--project` |
+| `--in-house` | Also clone the private projects repository |
+| `--dry-run` | Print every step; change nothing |
+| `--platform P` | `windows-x64`, `linux-x64`, `linux-arm64` or `macos-arm64` |
+| `--no-restore` | Skip the toolchain, cache and runtime restore |
+| `--no-smoke` | Skip the smoke build |
+| `--github-base URL` | The base URL of the repositories (tests) |
+
+### `new_app.sh`, `new_app.ps1` → `harness/new_app.py`
+
+One command to a harnessed GUI.Forms app. See [Getting started](getting-started.md#a-new-application-new_app).
+
+| Option | Meaning |
+|---|---|
+| `--name APP` | The app name, snake case (required) |
+| `--workspace DIR` | The sibling-layout workspace (required) |
+| `--title T` | The window title and display name (default: from `--name`) |
+| `--namespace N` | The C++ namespace (default: `--name`) |
+| `--dry-run` | Print every step; change nothing |
+| `--remote-base URL` | Repositories are `<base>/<name>.git` (default `https://github.com/malkuth-software`) |
+| `--create-repo` | Create the app repository when missing |
+| `--harness DIR` | The template_harness clone to commit the project file from (default: this one) |
+| `--no-restore` | Skip the toolchain and cache restore |
+| `--smoke` | Run the smoke build here (it compiles) |
+| `--skip-workspace` | Skip step 6, the workspace |
+| `--build-host H` | Run the bootstrap smoke there over ssh (step 7) |
+| `--build-host-workspace DIR` | The workspace on the build host |
+| `--claude PATH` | The Claude Code CLI for `plugin validate` |
+| `--license L` | `proprietary` (default), `mit`, `polyform-noncommercial` or `none` |
+| `--licensor NAME` | The copyright holder (default: your git `user.name`) |
+| `--build-wrapper CMD` | The build-host wrapper agents build through (default `m4ws`) |
+| `--workers-dir`, `--projects-dir`, `--notes-dir` | Where agent files say the worker clones, projects and notes live |
+
+### `checkpoint/checkpoint.py`
+
+The local checkpoint tool (provisional). See [Checkpoints and merging](checkpoints.md).
+
+| Command | Options |
+|---|---|
+| `init` | `--from URL` (default: the project repository) |
+| `fold <clone>:<branch> ...` | `--title [N=]TEXT` (repeatable) |
+| `regenerate <clone>:<branch>` | |
+| `verify` | |
+| `push` | `--dry-run` |
+| `after-merge` | |
+
+## The pin and the project
+
+### `harness/lock.py`
+
+Global options `--lock PATH` (default `./harness.lock`) and
+`--github-base URL`, before the command.
+
+| Command | Options |
+|---|---|
+| `show` | |
+| `checkout DIR` | |
+| `bump` | `--to REF` (default `main`) |
+
+### `harness/project.py`
+
+| Command | Prints |
+|---|---|
+| `show` | The loaded project |
+| `linux-packages PROFILE` | A package profile |
+| `variable NAME` | `<env_prefix>_NAME` |
+
+## Toolchain and local restore
+
+### `harness/restore_local.py`
+
+`restore_local.py {toolchain,cache,runtime,env} --platform P`
+
+| Option | Meaning |
+|---|---|
+| `--platform P` | Required |
+| `--dry-run` | Print instead of downloading or writing |
+| `--set NAME=VALUE` | `env`: one more variable (repeatable) |
+| `--revision SHA` | `cache`: that commit's cache instead of the newest |
+
+### `harness/windows_toolchain.py`
+
+`windows_toolchain.py {restore,pack,fetch-recorded} [--root DIR]`; `--root`
+is the installed `msys64` directory to package.
+
+### `harness/compiler_identity.py`
+
+Run as a script; identifies and verifies the LLVM compiler and, on macOS
+and Linux, lld of the same release. It writes `identity`, `version`,
+`linker` and `environment`.
+
+### `harness/build_macos_runtimes.py`
+
+`--work DIR --prefix DIR` (required), `--jobs N` (default 4).
+
+### `harness/build_linux_runtimes.py`
+
+`--work DIR --prefix DIR` (required), `--libc {glibc,musl}` (default: the
+host's), `--jobs N` (default 4).
+
+### `harness/macos_runtime_manifest.py`, `harness/linux_runtime_manifest.py`
+
+Run with a runtime prefix to verify it; `linux_runtime_manifest.py
+--directory-name` prints the host's runtime directory name.
+
+### `harness/audit_macos_minimum.py`
+
+`audit_macos_minimum.py ROOT... [--compiler-plugin NAME]... [--compiler PATH]`:
+audits Mach-O images under the roots. `--compiler` is required with
+`--compiler-plugin`.
+
+### `harness/install_linux_ci_packages.sh`
+
+`install_linux_ci_packages.sh <profile> <archive directory>`: installs one
+of the project's Ubuntu package profiles.
+
+### `harness/lockstep.py`
+
+Global option `--root DIR` (default: `HARNESS_LOCKSTEP_ROOT`, else
+`D:/malkuth` on Windows and `~/malkuth` elsewhere), before the command.
+
+| Command | Options |
+|---|---|
+| `init` | `--repository`, `--reference DIR`, `--seed DIR` (repeatable), `--github-base URL` |
+| `advance` | `--to REF` (required), `--from REMOTE` (default `origin`), `--github-base URL` |
+| `build` | `--target T`, `--jobs N` |
+| `prefix` | `--target T`, `--json` |
+| `status` | `--target T` |
+
+## Caches and reuse (CI)
+
+| Script | Usage |
+|---|---|
+| `harness/ci_cache.py` | `evict --since EPOCH_SECONDS`; `prune [--repo OWNER/NAME] [--ref REF] [--apply]` (`--ref` default `refs/heads/main`; lists only without `--apply`) |
+| `harness/ci_reuse.py` | `{identity,lookup,restore,record} [--platform P] [--compiler ID] [--environment E] [--artifact-id N] [--wait-seconds S]` (`--wait-seconds` default 1800) |
+| `harness/ci_promote.py` | `{lookup,archive,seed,restore-seed} [--platform P]` |
+| `harness/ci_sanitizer_seed.py` | `{find,restore,pack} [--artifact-id N]` |
+| `harness/ci_tree_receipt.py` | `write --kind K --out DIR [--build-record FILE] [--carried-from RUN] [--coverage {nothing,selected,everything}]`; `lookup --kind K --job NAME [--repo OWNER/NAME]` |
+| `harness/publish_cache.py` | `--platform P` (required) |
+| `harness/prune_cache_releases.py` | `[--repo OWNER/NAME] [--keep N] [--pinned FILE] [--apply]` (deletes only with `--apply`) |
+| `harness/native_tests.py` | `select --manifest FILE --build-dir DIR` |
+| `harness/change_selection.py` | `--base REF [--tree DIR] [--format {regex,areas}]` (`--tree` is needed for `regex`, the default) |
+| `harness/bootstrap_proof.py` | The harness's own CI tool: `matrix`, `receipt`, `snapshot`, `first`, `again`; products do not run it |
+
+## Checkers
+
+| Script | Usage |
+|---|---|
+| `harness/check_house_style.py` | `PATH...`: the house-style spelling check; fails on any finding |
+| `harness/check_lifetime_rules.py` | `PATH...`: the lifetime-rule check; fails on any finding |
+| `harness/check_state_machines.py` | `[--root DIR] [--build-dir DIR] [--jobs N] [--json FILE] [--changed-from REV] [--list-changed] [--gate] [--cache FILE] [--cache-salt S]`. Without `--build-dir` only checks C1 to C3 run; `--gate` exits 1 on any F1 or F2 in scope, a unit whose front end fails, or a unit meant not to compile that compiles. Needs the project's `[state_machines]` table |
+| `harness/check_loop_branches.py` | `--build-dir DIR [--root DIR] [--jobs N] [--paths P...] [--decisions FILE] [--json FILE] [--report FILE]` |
+| `harness/check_copies.py` | Same options as `check_loop_branches.py` |
+| `harness/check_const_restrict.py` | Same options as `check_loop_branches.py` |
+| `harness/codemod_records.py` | `--spec FILE --root DIR --compile-database FILE [--jobs N] [--report FILE] [--json FILE] [--apply]` (writes edits only with `--apply`) |
+| `harness/ic_declarations.py` | `{generate,check,list} --config FILE [--root DIR]`; exit 0 current, 1 findings, 2 error ([Constraint declarations](ic_declarations.md)) |
+
+The three reviews (`check_loop_branches.py`, `check_copies.py`,
+`check_const_restrict.py`) need a configured Ninja tree's compile database,
+and read recorded decisions from the project file when `--decisions` is
+not given.
+
+## The example app
+
+| Script | Usage |
+|---|---|
+| `example_app/fetch_sdk.py` | `{fetch,prefix,pin} [TAG] [--target P] [--cache DIR] [--jobs N] [--allow-network-inputs]`: downloads, verifies and builds the pinned GUI.Forms source SDK; `pin TAG` pins a release |
+| `example_app/ci_build.py` | `[--configure-only] [--jobs N] [--cache DIR] [--target P] [--allow-network-inputs] [--gui-forms-prefix DIR]`: builds and tests the example app |
+
+A generated app has the same two scripts at its root.
+
+## Tests
+
+```sh
+python3 -B -m unittest discover -s harness -p "test_*.py"
+python3 -B -m unittest discover -s checkpoint -p "test_*.py"
+python3 -B -m unittest discover -s example_app -p "test_*.py"
+```
+
+`harness/test_contract.py` checks that every script, command and
+project-file field in [The harness contract](contract.md) still exists.
+`harness/test_fransushi.py` runs each plugin's tests.

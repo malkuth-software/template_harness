@@ -1,0 +1,47 @@
+site_name: template_harness
+site_description: How to use template_harness, the shared build harness, and what it provides.
+repo_url: https://github.com/malkuth-software/template_harness
+edit_uri: blob/main/docs/
+docs_dir: docs
+strict: true
+theme:
+  name: readthedocs
+  navigation_depth: 3
+markdown_extensions:
+  - toc:
+      permalink: true
+  - admonition
+  - tables
+  - fenced_code
+validation:
+  nav:
+    omitted_files: warn
+    not_found: warn
+  links:
+    not_found: warn
+    anchors: warn
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - The harness: harness.md
+  - CI templates and the CI budget: ci.md
+  - Checkpoints and merging: checkpoints.md
+  - FranSushi plugins:
+      - Overview and installing: plugins/index.md
+      - SushiBuild: plugins/sushibuild.md
+      - SushiCI: plugins/sushici.md
+      - SushiComms: plugins/sushicomms.md
+      - SushiDelivery: plugins/sushidelivery.md
+      - SushiRice: plugins/sushirice.md
+      - SushiStyle: plugins/sushistyle.md
+      - SushiWrap: plugins/sushiwrap.md
+      - Wasabi: plugins/wasabi.md
+  - Troubleshooting: troubleshooting.md
+  - Reference:
+      - Scripts and options: reference.md
+      - The harness contract: contract.md
+  - Guides in depth:
+      - Adopting the harness: adopting.md
+      - new_app in detail: new_app.md
+      - The checkpoint workflow: workflow.md
+      - Constraint declarations (IC): ic_declarations.md

@@ -7,21 +7,33 @@ and new form. Provisional rows there may change without an entry.
 ## Unreleased
 
 ### Added
+- A documentation site for adopting and using the harness, for Read the
+  Docs: MkDocs (`mkdocs.yml`, the built-in `readthedocs` theme, `mkdocs==1.6.1`
+  pinned in `docs/requirements.txt`) over plain Markdown in `docs/`, built
+  by `.readthedocs.yaml`. Pages: getting started (`new_app` and the
+  bootstrap), the harness (pin, toolchain, lld, caches, bootstrap proof),
+  the CI templates and the CI budget, checkpoints and merging, one page per
+  FranSushi plugin, troubleshooting, and a reference of every script's
+  options; the existing guides join it unchanged in substance. The new
+  `docs.yml` workflow runs `mkdocs build --strict`, only when `docs/`,
+  `mkdocs.yml` or `.readthedocs.yaml` change.
 - SushiCI (`claude/plugins/sushici`), a SushiBuild-style supervisor for
   GitHub CI (owner, 2026-11-30: "it can only be cheaper if it works like
-  sushibuild"). The caller prepares a batch directory and calls the Haiku
-  `sushi-ci` agent once with the Agent tool in the foreground, as it calls
-  sushi-build; every script call names the batch (`--project`), and the
-  plugin's hook enforces the denials (merge in any form, auto-merge, rerun,
-  cancel, non-GET `gh api`, pushes and branch deletion from Bash) because the
-  batch's settings do not load for a subagent. It sets per-job timeouts from
-  recent job durations, checks job by job on intervals it picks, waits for
-  every job of a failing head, classifies every failed job in one round,
-  fixes stale generated files and cert-err33-c stderr prints (through
-  SushiBuild's sushi-fixer), gates, commits, pushes, and returns one SUSHICI
-  RESULT block that lists every failed job of an escalated head. SushiBuild's
-  hook accepts a fixer lock held in a directory above the file, so the lock
-  stays in the batch. Not enabled by `new_app`.
+  sushibuild"). The caller prepares a batch directory and starts the Haiku
+  `sushi-ci` agent once with the Agent tool in the background (owner: in the
+  foreground it "constantly wakes the integrator"); its one wake is the
+  completion notification carrying the SUSHICI RESULT block. Every GitHub
+  read goes through `sushici.py` (status, wait, triage, log), so the caller
+  allows one rule, `Bash(python3 *sushici/scripts/sushici.py *)`; the
+  plugin's hook denies the supervisor any direct gh, git or other command,
+  cleanly, since a background run can answer no prompt. It sets per-job
+  timeouts from recent job durations, checks job by job on intervals it
+  picks, waits for every job of a failing head, classifies every failed job
+  in one round, fixes stale generated files and cert-err33-c stderr prints
+  (through SushiBuild's sushi-fixer), gates, commits, pushes, and returns one
+  block that lists every failed job of an escalated head. SushiBuild's hook
+  accepts a fixer lock held in a directory above the file, so the lock stays
+  in the batch. Not enabled by `new_app`.
 - lld of the pinned release on macOS and Linux (owner, 2026-11-29: lld on
   every platform). GUI.Forms' `[linux_packages.toolkit]` installs `lld-22`
   from the same apt.llvm.org repository as `clang-22`; `harness-native.yml`
@@ -51,6 +63,12 @@ and new form. Provisional rows there may change without an entry.
   llvm@22 lld@22`).
 
 ### Fixed
+- The bootstrap proof reads the pinned harness's current cache and macOS
+  runtime lines ("Restored the cache of <tag> and its runtime into ...",
+  "The macOS runtime comes with the cache, or ..."), which it had missed
+  since the cache bootstrap, failing with "no cache outcome".
+- `llvm22-check-linker.cmake` quotes `-###`; unquoted, CMake read `#` as a
+  comment and clang refused the bare `-`.
 - FranSushi plugin tests on Linux. sushirice's live watchdog tests found
   their fake compilers by the full path in `ps -o comm=`, which Linux gives
   as a 15-character basename, so `test_sigterm_to_wrapper_releases_paused_jobs`
