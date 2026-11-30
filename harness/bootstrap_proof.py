@@ -109,10 +109,18 @@ HARNESS_FETCHED: re.Pattern[str] = re.compile(r'Fetching [0-9a-f]{12} into ')
 # restore_local.py.
 TOOLCHAIN_RESTORED: re.Pattern[str] = re.compile(r'Restored the Windows toolchain ')
 TOOLCHAIN_IN_PLACE: re.Pattern[str] = re.compile(r'The Windows toolchain [0-9a-f]+ is already at ')
-CACHE_RESTORED: re.Pattern[str] = re.compile(r'Restored the cache of (\S+) into ')
+# restore_cache names the runtime it restored with the cache (' and its runtime', since b553f72);
+# group 1 is the release tag either way.
+CACHE_RESTORED: re.Pattern[str] = re.compile(r'Restored the cache of (\S+)(?: and its runtime)? into ')
 CACHE_IN_PLACE: re.Pattern[str] = re.compile(r'The cache of \S+ is already restored')
 CACHE_NOT_PUBLISHED: re.Pattern[str] = re.compile(r'No published ')
 RUNTIME_IN_PLACE: re.Pattern[str] = re.compile(r'The macOS runtime at .* matches its manifest')
+# The macOS toolchain step's runtime command, "<build command>; then set NAME=<runtime>", which
+# bootstrap.yml runs after installing LLVM: worded so since 56821b3, and as "Build the macOS runtime
+# yourself: " by an older pinned harness. bootstrap.yml's "Read the macOS runtime step" reads both.
+RUNTIME_STEP: re.Pattern[str] = re.compile(
+    r'(?:The macOS runtime comes with the cache, or restore_local\.py runtime builds it|'
+    r'Build the macOS runtime yourself): \S.*; then set \S+=')
 # The smoke command's interpreter placeholder (bootstrap.PYTHON_ARGUMENT).
 PYTHON_ARGUMENT: str = '{python}'
 SCRIPT_SUFFIXES: tuple[str, ...] = ('.py', '.sh', '.ps1', '.cmd', '.bat', '.cmake')
@@ -535,6 +543,9 @@ def first_failures(lines: list[str], platform: str, notes_branch: str, locked: b
         require(lines, pattern, failures)
     if platform == 'windows-x64':
         require(lines, TOOLCHAIN_RESTORED, failures)
+    if platform.startswith('macos-') and not any_matching(lines, (RUNTIME_STEP, RUNTIME_IN_PLACE)):
+        failures.append('the log names no macOS runtime step (' + repr(RUNTIME_STEP.pattern) + ') and no runtime in '
+                        'place')
     if not any_matching(lines, (CACHE_RESTORED, CACHE_NOT_PUBLISHED, CACHE_SKIPPED)):
         failures.append('the log shows no cache outcome: restored, unpublished, or none published by the project')
     return failures
