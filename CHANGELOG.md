@@ -7,6 +7,16 @@ and new form. Provisional rows there may change without an entry.
 ## Unreleased
 
 ### Added
+- A documentation site for adopting and using the harness, for Read the
+  Docs: MkDocs (`mkdocs.yml`, the built-in `readthedocs` theme, `mkdocs==1.6.1`
+  pinned in `docs/requirements.txt`) over plain Markdown in `docs/`, built
+  by `.readthedocs.yaml`. Pages: getting started (`new_app` and the
+  bootstrap), the harness (pin, toolchain, lld, caches, bootstrap proof),
+  the CI templates and the CI budget, checkpoints and merging, one page per
+  FranSushi plugin, troubleshooting, and a reference of every script's
+  options; the existing guides join it unchanged in substance. The new
+  `docs.yml` workflow runs `mkdocs build --strict`, only when `docs/`,
+  `mkdocs.yml` or `.readthedocs.yaml` change.
 - SushiCI (`claude/plugins/sushici`), a SushiBuild-style supervisor for
   GitHub CI (owner, 2026-11-30: "it can only be cheaper if it works like
   sushibuild"). The caller prepares a batch directory and calls the Haiku
@@ -51,6 +61,12 @@ and new form. Provisional rows there may change without an entry.
   llvm@22 lld@22`).
 
 ### Fixed
+- The bootstrap proof reads the pinned harness's current cache and macOS
+  runtime lines ("Restored the cache of <tag> and its runtime into ...",
+  "The macOS runtime comes with the cache, or ..."), which it had missed
+  since the cache bootstrap, failing with "no cache outcome".
+- `llvm22-check-linker.cmake` quotes `-###`; unquoted, CMake read `#` as a
+  comment and clang refused the bare `-`.
 - FranSushi plugin tests on Linux. sushirice's live watchdog tests found
   their fake compilers by the full path in `ps -o comm=`, which Linux gives
   as a 15-character basename, so `test_sigterm_to_wrapper_releases_paused_jobs`
