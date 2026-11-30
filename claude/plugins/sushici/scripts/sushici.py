@@ -903,8 +903,10 @@ def classify_jobs(root, key, pr_state, config, judged):
     classified = []
     for job in judged.get("failed") or []:
         if job.get("id") is None:
-            verdict = {"class": "run-failure", "fixable": False, "summary": "a run failed without a failed job",
-                       "problems": ["run %s concluded %s without a failed job (workflow file or startup)" % (
+            # Its own entry, never dropped: no log to fetch, never fixable, so the head always escalates.
+            verdict = {"class": "run-failure", "fixable": False,
+                       "summary": "run failed before any job: workflow or startup",
+                       "problems": ["run failed before any job: workflow or startup (run %s, %s)" % (
                            job["run_id"], job.get("conclusion"))], "steps": [], "key_lines": []}
         elif job.get("conclusion") == "cancelled":
             verdict = {"class": "cancelled", "fixable": False, "summary": "the job was cancelled",

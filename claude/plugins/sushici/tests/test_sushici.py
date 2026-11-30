@@ -361,12 +361,42 @@ class JudgeTests(unittest.TestCase):
                           "deployment-linux-x64 / prepare"])
         self.assertTrue(all(job["conclusion"] == "cancelled" for job in judged["failed"]))
 
-    def test_a_run_failed_without_a_failed_job_fails(self):
+    def test_a_run_failed_without_a_failed_job_waits_for_the_other_runs_then_fails(self):
         self.data["runs"][1].update(status="completed", conclusion="startup_failure")
         self.data["jobs"][str(self.data["runs"][1]["id"])] = []
-        judged = self.judge()
+        judged = self.judge()  # other runs still going
+        self.assertEqual(judged["state"], "failing")
+        self.assertIsNone(judged["failed"][0]["id"])
+        startup_run = self.data["runs"][1]["id"]
+        self.data = settled_fixture()
+        for run in self.data["runs"]:
+            if run["id"] == startup_run:
+                run.update(status="completed", conclusion="startup_failure")
+        self.data["jobs"][str(startup_run)] = []
+        judged = self.judge()  # every run has ended
+        self.assertEqual(judged["state"], "failed")
+        self.assertEqual([job["run_id"] for job in judged["failed"]], [startup_run])
+
+    def test_a_lone_startup_failure_with_nothing_running_is_failed_at_once(self):
+        run = dict(self.data["runs"][0], status="completed", conclusion="startup_failure")
+        judged = sushici.judge(self.pr, [run], {str(run["id"]): []}, self.durations, NOW, sushici.DEFAULT_CONFIG,
+                               self.state)
         self.assertEqual(judged["state"], "failed")
         self.assertIsNone(judged["failed"][0]["id"])
+
+    def test_triage_lists_a_startup_failure_as_its_own_unfixable_entry(self):
+        entry = {"name": "ci", "workflow": "ci", "id": None, "run_id": 7, "status": "completed",
+                 "conclusion": "startup_failure", "elapsed_s": 0}
+        classified = sushici.classify_jobs("/nonexistent", "k", {"repo": "o/r", "tree": "/nonexistent"},
+                                           sushici.DEFAULT_CONFIG, {"failed": [entry]})
+        self.assertEqual(len(classified), 1)
+        verdict = classified[0][1]
+        self.assertEqual(verdict["class"], "run-failure")
+        self.assertFalse(verdict["fixable"])
+        self.assertIn("run failed before any job: workflow or startup", verdict["problems"][0])
+        plan = sushici.build_plan(classified, {"tree": "/nonexistent", "fixes": []}, sushici.DEFAULT_CONFIG)
+        self.assertEqual(plan["next"], "escalate")
+        self.assertEqual(plan["jobs"][0]["class"], "run-failure")
 
 
 # ---------------------------------------------------------------- plans
