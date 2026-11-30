@@ -17,6 +17,9 @@ and new form. Provisional rows there may change without an entry.
   leaving `<user>vm...`; it now replaces the longer name first.
 
 ### Changed
+- GUI.Forms' Linux toolkit packages add clang-tidy-22, for the CERT
+  clang-tidy gate GUI.Forms' `tools/ci_build.py` runs after the plain Linux
+  x64 build (`tools/check_cert_tidy.py`, STXC A6 and A7).
 - Linux links the harness's own C++ runtime, on every distribution.
   `harness/build_linux_runtimes.py` builds libc++, libc++abi and libunwind
   from the pinned LLVM 22.1.8 as position-independent, hermetic static
