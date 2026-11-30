@@ -682,6 +682,22 @@ class TriageTests(BatchCase):
         self.assertEqual(sorted(job["class"] for job in parsed["jobs"]), ["compile-error", "test-failure"])
         self.assertEqual(block.count("      key lines:"), 2)
 
+    def test_log_reads_a_job_log_through_the_script(self):
+        data = settled_fixture()
+        windows = fail_job(data, WINDOWS)
+        self.serve(data, {windows: "gh_windows_compile_error.log"})
+        args = sushici.build_parser().parse_args(["log", "--pr", "500", "--job", str(windows), "--grep", "error"])
+        code, out = quiet(sushici.cmd_log, args)
+        data = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertTrue(os.path.isfile(data["log"]))
+        self.assertTrue(data["shown"])
+        self.assertTrue(all("error" in line.lower() for line in data["shown"]))
+        self.assertLessEqual(len(data["shown"]), 200)
+        args = sushici.build_parser().parse_args(["log", "--pr", "500", "--job", str(windows), "--tail", "3"])
+        code, out = quiet(sushici.cmd_log, args)
+        self.assertEqual(len(json.loads(out)["shown"]), 3)
+
     def test_a_failing_head_is_not_triaged_yet(self):
         data = fixture()
         data["jobs"]["46367053084"][1]["conclusion"] = "failure"
@@ -859,18 +875,18 @@ class HookTests(BatchCase):
         return None if output is None else output["hookSpecificOutput"]["permissionDecisionReason"]
 
     def test_supervisor_bash(self):
-        allowed = ['python3 "%s" wait --max 300 --until-change' % SCRIPT,
-                   "gh run view 123 -R malkuth-software/gui_forms --json jobs",
-                   "gh api repos/o/r/actions/jobs/1/logs | grep -n error | head -20",
-                   "git -C pr500/gui_forms status --porcelain", "python3 %s status 2>&1" % SCRIPT,
-                   "python3 %s status > .sushi/state/sushici/out.txt" % SCRIPT]
+        allowed = ["python3 %s wait --max 300 --until-change" % SCRIPT,
+                   "python3 %s log --pr 500 --job 1 --grep error | head -20" % SCRIPT,
+                   "python3 %s status 2>&1" % SCRIPT, "python3 %s status > .sushi/state/sushici/out.txt" % SCRIPT,
+                   "python3 %s --project %s status" % (SUSHIBUILD, self.root)]
         for command in allowed:
             self.assertIsNone(self.decide("Bash", {"command": command}), command)
         denied = ["gh run rerun 123", "gh run cancel 123", "gh pr merge 500", "gh api -X POST repos/o/r/actions/runs/1/rerun",
                   "gh api repos/o/r/actions/runs/1/rerun-failed-jobs -f x=1", "git -C t push origin HEAD:x",
                   "git commit -am x", "cd pr500/gui_forms", "sleep 300", "make -j8", "sed -i s/a/b/ f.cpp",
                   "echo x > pr500/gui_forms/src/a.cpp", "python3 -c 'open(\"f\",\"w\")'", "rm -rf pr500",
-                  "gh run watch 123", "echo $(rm x)"]
+                  "gh run watch 123", "echo $(rm x)", "gh pr view 500", "gh api repos/o/r/actions/jobs/1/logs",
+                  "git -C pr500/gui_forms status --porcelain", "cat x.log", "python3 %s lock f --fix x" % SUSHIBUILD]
         for command in denied:
             self.assertIsNotNone(self.decide("Bash", {"command": command}), command)
 
@@ -932,12 +948,16 @@ class ForegroundHookTests(BatchCase):
         "git remote set-url origin x", "git diff --output=pr500/gui_forms/src/a.cpp", "gh pr close 500",
         "gh pr comment 500 -b x", "gh pr checks 500 --watch",
     ]
+    # Direct gh and git are denied whole: every GitHub read goes through sushici.py.
+    DENIED += ["gh pr view 500 -R malkuth-software/gui_forms --json headRefOid", "gh pr checks 500",
+               "gh run list -R o/r -L 5", "gh run view 1 --log-failed", "gh api repos/o/r/actions/jobs/1/logs",
+               "gh api -X GET repos/o/r/pulls/500", "git -C pr500/gui_forms status --porcelain", "git branch",
+               "git log -1 --format=%H"]
     ALLOWED = [
-        "gh pr view 500 -R malkuth-software/gui_forms --json headRefOid", "gh pr checks 500", "gh run list -R o/r -L 5",
-        "gh run view 1 --log-failed", "gh api repos/o/r/actions/jobs/1/logs | grep -n error | head -20",
-        "gh api -X GET repos/o/r/pulls/500", "git -C pr500/gui_forms status --porcelain", "git branch",
-        "git branch --show-current", "git branch -a --contains abc", "git remote -v", "git remote get-url origin",
-        "git log -1 --format=%H",
+        "python3 %s --project {batch} status" % SCRIPT,
+        "python3 %s --project {batch} log --pr 500 --job 1 --grep error" % SCRIPT,
+        "python3 %s --project {batch} log --pr 500 --job 1 --tail 40 | grep -n error | head -20" % SCRIPT,
+        "python3 %s --project {batch} result" % SUSHIBUILD,
     ]
 
     def setUp(self):
@@ -974,6 +994,7 @@ class ForegroundHookTests(BatchCase):
         for command in self.DENIED:
             self.assertIsNotNone(self.decide("Bash", {"command": command}), command)
         for command in self.ALLOWED:
+            command = command.format(batch=self.root)
             self.assertIsNone(self.decide("Bash", {"command": command}), command)
 
     def test_the_fixer_needs_the_lock_in_the_batch_not_in_the_callers_tree(self):
@@ -1041,28 +1062,51 @@ class PlaybookTests(unittest.TestCase):
         process = subprocess.run([sys.executable, SCRIPT, "--project", "/tmp/b500", "playbook"], capture_output=True,
                                  text=True, timeout=30)
         self.assertNotIn("<batch>", process.stdout)
-        self.assertIn('sushici.py" --project /tmp/b500 <subcommand>', process.stdout)
+        self.assertIn("python3 %s --project /tmp/b500 <subcommand>" % os.path.abspath(SCRIPT), process.stdout)
 
-    def test_the_agent_definition_allows_only_a_foreground_agent_start(self):
+    @staticmethod
+    def owner_rule_matches(command):
+        # The caller's one rule, matched as Claude Code documents Bash rules (`*` is any text, whole command).
+        import re
+        body = sushici.CALLER_ALLOW_RULE[len("Bash("):-1]
+        return re.fullmatch("".join(".*" if char == "*" else re.escape(char) for char in body), command, re.S) is not None
+
+    def test_every_command_the_playbook_emits_matches_the_callers_one_rule(self):
+        import re
+        self.assertEqual(sushici.CALLER_ALLOW_RULE, "Bash(python3 *sushici/scripts/sushici.py *)")
+        process = subprocess.run([sys.executable, SCRIPT, "--project", "/tmp/b500", "playbook"], capture_output=True,
+                                 text=True, timeout=30)
+        text = process.stdout
+        prefix = "python3 %s --project /tmp/b500" % os.path.abspath(SCRIPT)
+        self.assertIn("    %s <subcommand>" % prefix, text)
+        commands = ["%s %s" % (prefix, body) for body in re.findall(r"`SC ([^`]+)`", text)]
+        self.assertGreater(len(commands), 10)
+        for command in commands:
+            self.assertTrue(self.owner_rule_matches(command), command)
+        self.assertNotIn("`gh ", text)
+        for command in (sushici.supervisor_prompt("/tmp/b500").split("`")[1], sushici.start_info("/tmp/b500")["result"]):
+            self.assertTrue(self.owner_rule_matches(command), command)
+        self.assertFalse(self.owner_rule_matches('python3 "%s" --project /tmp/b500 begin' % os.path.abspath(SCRIPT)))
+
+    def test_the_agent_definition_starts_it_only_in_the_background(self):
         text = read_text(os.path.join(os.path.dirname(HERE), "agents", "sushi-ci.md"))
         front = text.split("---")[1]
-        self.assertNotIn("Never start it with the Agent tool", text)
-        self.assertIn("foreground", front)
-        self.assertIn("never in the background", front)
-        self.assertIn("tools: Bash, Read, Grep, Agent", front)
+        self.assertIn("in the background (run_in_background: true)", front)
+        self.assertIn("never in the foreground and never as a side session", front)
+        self.assertIn("tools: Bash, Agent\n", front)
+        skill = read_text(os.path.join(os.path.dirname(HERE), "skills", "sushici", "SKILL.md"))
+        self.assertIn("`run_in_background`: `true`", skill)
+        self.assertNotIn("Bash(gh", skill)
 
-    def test_start_info_gives_a_foreground_agent_call_and_the_cli_alternative(self):
+    def test_start_info_gives_a_background_agent_call_and_one_caller_rule(self):
         info = sushici.start_info("/tmp/b")
         self.assertEqual(info["model"], "haiku")
         self.assertEqual(info["agent"]["subagent_type"], "sushici:sushi-ci")
-        self.assertIs(info["agent"]["run_in_background"], False)
+        self.assertIs(info["agent"]["run_in_background"], True)
         self.assertIn("--project /tmp/b", info["agent"]["prompt"])
+        self.assertEqual(info["caller_allow"], ["Bash(python3 *sushici/scripts/sushici.py *)"])
+        self.assertNotIn("cli", info)
         self.assertNotIn("desktop", info)
-        self.assertIn("Bash(python3 %s *)" % os.path.abspath(SCRIPT), info["caller_allow"])
-        self.assertIn("--agent sushici:sushi-ci", info["cli"])
-        plugins = os.path.dirname(os.path.dirname(HERE))
-        self.assertIn("--plugin-dir %s --plugin-dir %s" % (os.path.join(plugins, "sushibuild"),
-                                                            os.path.join(plugins, "sushici")), info["cli"])
 
     def test_sushibuild_is_template_harness_copy_beside_sushici(self):
         os.environ.pop("SUSHIBUILD_SCRIPT", None)

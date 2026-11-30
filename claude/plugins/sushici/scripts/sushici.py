@@ -2,8 +2,9 @@
 """SushiCI: a Haiku supervisor that watches GitHub CI for one or more pull requests.
 
 It works like SushiBuild: one handoff in, one result block out. The caller starts the supervisor
-with the Agent tool in the foreground (or, as an alternative, as a separate `claude --agent`
-session in the batch directory). It sets its own per-job timeouts from recent job durations,
+with the Agent tool in the background; its one wake is the completion notification carrying the
+block. Every GitHub read the supervisor needs (PR, checks, runs, jobs, logs) goes through this
+script, so the caller's settings need one rule, `Bash(python3 *sushici/scripts/sushici.py *)`. It sets its own per-job timeouts from recent job durations,
 checks on an interval it chooses, waits until every job of a failing head has finished, classifies
 every failed job's log in one round, sends one-file fixes to SushiBuild's sushi-fixer, runs the
 project gate, commits and pushes, and keeps watching until green or until it escalates with the
@@ -14,8 +15,8 @@ Subcommands (the supervisor passes --project <batch> on every call; anyone may p
           [--takeover]
                         The caller's step: make the batch directory, a worktree for the PR at
                         <batch>/pr<N>/<repo> on the PR head, take the PR lock, print how to start
-                        the supervisor session.
-  start                 Print how to start the supervisor session for this batch.
+                        the supervisor (a background Agent-tool call).
+  start                 Print how to start the supervisor for this batch.
   playbook              Print the supervisor's playbook (agents/sushi-ci.md) with paths filled in.
   begin                 The supervisor's first call: starts the wall clock.
   durations [--pr P] [--refresh]
@@ -30,7 +31,9 @@ Subcommands (the supervisor passes --project <batch> on every call; anyone may p
                         failed job; write one plan for the round; print next: fix | escalate | wait.
   classify LOG [--tree DIR]
                         Classify one log file (JSON).
-  log --pr P --job ID   Fetch one job's log, ANSI and timestamps stripped; print its path.
+  log --pr P --job ID [--grep RE | --range A:B | --tail N]
+                        Fetch one job's log, ANSI and timestamps stripped; print its path and up to
+                        200 of its lines.
   regen --pr P          Run the plan's regenerate commands in the PR tree.
   fixlock --pr P --file F
                         Lock F for SushiBuild's sushi-fixer (through sushibuild.py lock) and print
@@ -1155,38 +1158,38 @@ def release_lock(root, repo, number, config):
         os.remove(path)
 
 
+CALLER_ALLOW_RULE = "Bash(python3 *sushici/scripts/sushici.py *)"
+
+
+def script_command(*arguments):
+    """How the playbook and prompts spell a call: `python3 <path>/sushici.py ...`, unquoted, so it matches the
+    caller's one allow rule `Bash(python3 *sushici/scripts/sushici.py *)`."""
+    return " ".join(["python3", os.path.abspath(__file__)] + [shlex.quote(argument) for argument in arguments])
+
+
 def supervisor_prompt(root):
     return ("You are the SushiCI supervisor for the batch %s. Your working directory may be another tree: "
             "pass --project %s on every sushici.py call, exactly as the playbook writes SC, and never cd. "
-            "First run `python3 %s --project %s playbook` and follow it exactly, in one turn. End only with "
-            "the SUSHICI RESULT block." % (root, root, os.path.abspath(__file__), root))
+            "First run `%s` and follow it exactly, in one turn. End only with the SUSHICI RESULT block."
+            % (root, root, script_command("--project", root, "playbook")))
 
 
 def caller_allow_rules():
-    """Bash rules the caller's settings need so a foreground supervisor runs without prompts (a subagent
-    uses its parent's permissions, not the batch's .claude/settings.json)."""
-    script = os.path.abspath(__file__)
-    return ["Bash(python3 %s *)" % script, "Bash(python3 \"%s\" *)" % script, "Bash(gh pr view *)",
-            "Bash(gh pr checks *)", "Bash(gh run view *)", "Bash(gh run list *)", "Bash(gh api repos/*)"]
+    """The one Bash rule the caller's settings need: the supervisor runs in the background with its parent's
+    permissions and can answer no prompt, and every call it makes is this script."""
+    return [CALLER_ALLOW_RULE]
 
 
 def start_info(root):
-    script = os.path.abspath(__file__)
-    try:
-        sushibuild_dir = os.path.dirname(os.path.dirname(find_sushibuild()))
-    except SushiError:
-        sushibuild_dir = os.path.join(os.path.dirname(PLUGIN_ROOT), "sushibuild")
     prompt = supervisor_prompt(root)
     return {
         "batch": root,
         "model": "haiku",
         "prompt": prompt,
         "agent": {"subagent_type": "sushici:sushi-ci", "description": "SushiCI: %s" % os.path.basename(root),
-                  "run_in_background": False, "prompt": prompt},
+                  "run_in_background": True, "prompt": prompt},
         "caller_allow": caller_allow_rules(),
-        "cli": "cd %s && claude --plugin-dir %s --plugin-dir %s --agent sushici:sushi-ci --model haiku %s" % (
-            shlex.quote(root), shlex.quote(sushibuild_dir), shlex.quote(PLUGIN_ROOT), shlex.quote(prompt)),
-        "result": "python3 %s --project %s result" % (script, shlex.quote(root)),
+        "result": script_command("--project", root, "result"),
     }
 
 
@@ -1200,7 +1203,7 @@ def cmd_playbook(args):
         text = handle.read()
     if text.startswith("---"):
         text = text.split("---", 2)[2].lstrip("\n")
-    text = text.replace("${CLAUDE_PLUGIN_ROOT}", PLUGIN_ROOT)
+    text = text.replace("${CLAUDE_PLUGIN_ROOT}", os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     if PROJECT_OVERRIDE:
         text = text.replace("<batch>", os.path.abspath(os.path.expanduser(PROJECT_OVERRIDE)))
     sys.stdout.write(text)
@@ -1324,13 +1327,31 @@ def cmd_wait(args):
 
 
 def cmd_log(args):
+    """One job's log through the script, so the supervisor never calls gh or reads files itself: the path
+    and line count, plus up to 200 lines (a range, a tail, or the lines matching --grep)."""
     root = batch_root()
     batch = load_batch(root)
     key = resolve_pr(batch, args.pr)
     path = fetch_log(root, key, batch["prs"][key]["repo"], args.job)
-    with open(path, encoding="utf-8") as handle:
-        count = sum(1 for _ in handle)
-    emit({"log": path, "lines": count})
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        lines = handle.read().splitlines()
+    out = {"log": path, "lines": len(lines)}
+    picked = []
+    if args.grep:
+        pattern = re.compile(args.grep, re.I)
+        picked = ["%d: %s" % (number, line) for number, line in enumerate(lines, 1) if pattern.search(line)]
+    elif args.range:
+        first, _, last = args.range.partition(":")
+        first = max(1, int(first or 1))
+        last = min(len(lines), int(last or len(lines)))
+        picked = ["%d: %s" % (number, lines[number - 1]) for number in range(first, last + 1)]
+    elif args.tail:
+        start = max(0, len(lines) - args.tail)
+        picked = ["%d: %s" % (number, line) for number, line in enumerate(lines[start:], start + 1)]
+    if picked:
+        out["shown"] = [line[:300] for line in picked[:200]]
+        out["more"] = max(0, len(picked) - 200)
+    emit(out)
     return 0
 
 
@@ -1760,30 +1781,15 @@ def cmd_result(args):
 
 # ---------------------------------------------------------------- hook
 #
-# The hook is the layer that holds in every start mode. A foreground subagent runs with its parent's
-# directory and permissions, so the batch's .claude/settings.json never loads for it; the hook
-# keys on the agent type instead, finds the batch from the supervisor's `--project`, and enforces
-# the same denials (and more: everything not on its allow list).
+# The hook is the layer that holds wherever the supervisor runs. A background subagent runs with its
+# parent's directory and permissions and can answer no prompt, so the batch's .claude/settings.json
+# never loads for it and anything not allowed must be denied here cleanly. Its Bash is limited to this
+# script (on its own batch), sushibuild.py's read-only subcommands and read-only text tools; gh, git
+# and everything else are denied, since every GitHub read and write goes through sushici.py.
 
-ALLOWED_PROGRAMS = {"gh", "git", "grep", "egrep", "rg", "head", "tail", "cat", "wc", "ls", "sed", "awk", "jq",
-                    "date", "echo", "printf", "sort", "uniq", "cut", "tr", "true", "test", "[", "python3", "python"}
-GIT_READ = {"status", "log", "diff", "show", "rev-parse", "branch", "remote", "ls-files", "blame", "describe"}
-GIT_BRANCH_READ_FLAGS = {"-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose", "--show-current", "-l", "--list",
-                         "--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--format", "--sort",
-                         "--color", "--no-color", "--column", "--no-column"}
-GIT_BRANCH_PATTERN_FLAGS = {"-l", "--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at",
-                            "--format", "--sort"}
-GIT_REMOTE_READ = {"get-url", "show"}
-# gh: reads only. Fixes are pushed by `sushici.py push` (plain HEAD:refs/heads/<target>), never by gh.
-GH_READ = {("pr", "view"), ("pr", "checks"), ("pr", "diff"), ("pr", "list"), ("pr", "status"), ("run", "view"),
-           ("run", "list"), ("workflow", "list"), ("workflow", "view"), ("auth", "status")}
-GH_FORBIDDEN = [("run", "rerun"), ("run", "cancel"), ("run", "watch"), ("run", "delete"), ("workflow", "run"),
-                ("workflow", "enable"), ("workflow", "disable"), ("pr", "merge"), ("pr", "close"), ("pr", "ready"),
-                ("pr", "edit"), ("pr", "review"), ("pr", "checkout"), ("pr", "reopen"), ("pr", "comment"),
-                ("pr", "update-branch"), ("repo", None), ("secret", None), ("variable", None), ("cache", "delete")]
-GH_VALUE_FLAGS = {"-R", "--repo"}
-GH_API_WRITE_PATH = re.compile(r"(?:^|/)(?:graphql|merge|merges|rerun|rerun-failed-jobs|cancel|force-cancel|dispatches|"
-                               r"approve|pending_deployments|auto-merge)(?:$|[/?])")
+ALLOWED_PROGRAMS = {"python3", "python", "grep", "egrep", "head", "tail", "wc", "sort", "uniq", "cut", "tr", "echo",
+                    "printf", "true", "test", "["}
+SUSHIBUILD_READ = {"status", "result"}
 SCRIPT_CALLER_ONLY = {"prepare", "hook"}
 SCRIPT_NO_BATCH = {"playbook", "result", "classify", "start"}
 SEPARATORS = {";", "&", "&&", "|", "||", "|&", "(", ")", "\n"}
@@ -1830,77 +1836,6 @@ def script_call(words):
     return subcommand, project
 
 
-def gh_problem(words):
-    rest, index = [], 1
-    while index < len(words):
-        word = words[index]
-        if word in GH_VALUE_FLAGS:
-            index += 2
-            continue
-        if not word.startswith("-"):
-            rest.append(word)
-        index += 1
-    for group, action in GH_FORBIDDEN:
-        for position, word in enumerate(rest):
-            if word == group and (action is None or rest[position + 1:position + 2] == [action]):
-                return "gh %s %s (never merge, rerun, cancel or change the repository)" % (group, action or "")
-    if any(word == "--auto" or word.startswith("--auto=") for word in words):
-        return "gh --auto (auto-merge is the integrator's or coordinator's decision)"
-    if any(word == "--watch" for word in words):
-        return "gh --watch (wait with sushici.py wait)"
-    if rest[:1] == ["api"]:
-        for position, word in enumerate(words):
-            method = None
-            if word in ("-X", "--method"):
-                method = words[position + 1] if position + 1 < len(words) else ""
-            elif word.startswith("--method="):
-                method = word.split("=", 1)[1]
-            elif word.startswith("-X") and len(word) > 2:
-                method = word[2:]
-            if method is not None and method.upper() != "GET":
-                return "a writing gh api call (method %s)" % (method or "?")
-            if re.match(r"^-[fF]", word) or word.startswith(("--field", "--raw-field", "--input")):
-                return "a writing gh api call (%s sends a body)" % word.split("=", 1)[0]
-        if any(GH_API_WRITE_PATH.search(word) for word in rest[1:]):
-            return "gh api on a merge, rerun, cancel, dispatch or graphql path"
-        return None
-    if tuple(rest[:2]) in GH_READ:
-        return None
-    return "gh %s (the supervisor runs gh reads only: pr view|checks|diff|list|status, run view|list, " \
-           "workflow list|view, api GET)" % " ".join(rest[:2])
-
-
-def git_problem(words):
-    verbs, index = [], 1
-    while index < len(words):
-        word = words[index]
-        if word == "-C" and not verbs:
-            index += 2
-            continue
-        if not word.startswith("-"):
-            verbs.append(word)
-        index += 1
-    verb = verbs[0] if verbs else ""
-    after = words[words.index(verb) + 1:] if verb in words else []
-    if verb not in GIT_READ:
-        return ("git %s (commits and pushes go through `sushici.py push`, which pushes plain HEAD:refs/heads/<target>; "
-                "never force, delete, mirror, prune or all)" % verb)
-    if any(word.startswith("--output") for word in after):
-        return "git %s --output (writes a file)" % verb
-    if verb == "branch":
-        flags = [word.split("=", 1)[0] for word in after if word.startswith("-")]
-        bad = [flag for flag in flags if flag not in GIT_BRANCH_READ_FLAGS]
-        if bad:
-            return "git branch %s (the supervisor only lists branches)" % bad[0]
-        if any(not word.startswith("-") for word in after) and not set(flags) & GIT_BRANCH_PATTERN_FLAGS:
-            return "git branch <name> (the supervisor only lists branches)"
-    if verb == "remote":
-        sub = [word for word in after if not word.startswith("-")]
-        if sub and sub[0] not in GIT_REMOTE_READ:
-            return "git remote %s (the supervisor only reads remotes)" % sub[0]
-    return None
-
-
 def supervisor_bash_problem(command, state, cwd=None, batch=None):
     """Why this Bash command is not allowed for the supervisor, or None. state: the batch's state
     directory (redirects may land only there); batch: the supervisor's batch, when known."""
@@ -1925,9 +1860,17 @@ def supervisor_bash_problem(command, state, cwd=None, batch=None):
                     return "a redirect into %s" % target
         program = os.path.basename(words[0])
         if program not in ALLOWED_PROGRAMS:
-            return "%s (the supervisor runs sushici.py, gh reads and read-only tools only; never cd, sleep, build or edit)" % program
+            return ("%s (the supervisor runs only sushici.py and read-only text tools; every GitHub read goes "
+                    "through sushici.py status, wait, triage and log; never gh, git, cd, sleep, builds or edits)"
+                    % program)
         if program in ("python3", "python"):
-            if len(words) < 2 or os.path.basename(words[1]) != "sushici.py":
+            script = os.path.basename(words[1]) if len(words) >= 2 else ""
+            if script == "sushibuild.py":
+                subcommand, _ = script_call(words)
+                if subcommand not in SUSHIBUILD_READ:
+                    return "sushibuild.py %s (the supervisor reads SushiBuild's status or result only)" % subcommand
+                continue
+            if script != "sushici.py":
                 return "python other than sushici.py"
             subcommand, project = script_call(words)
             if subcommand in SCRIPT_CALLER_ONLY:
@@ -1938,16 +1881,6 @@ def supervisor_bash_problem(command, state, cwd=None, batch=None):
                     return "sushici.py %s without --project <batch> (your directory is not the batch)" % subcommand
                 if batch and os.path.realpath(target) != os.path.realpath(batch):
                     return "sushici.py on %s, not your batch %s" % (target, batch)
-        if program == "sed" and any(word.startswith("-i") or word == "--in-place" for word in words[1:]):
-            return "sed -i"
-        if program == "git":
-            problem = git_problem(words)
-            if problem:
-                return problem
-        if program == "gh":
-            problem = gh_problem(words)
-            if problem:
-                return problem
     return None
 
 
@@ -1988,7 +1921,7 @@ def hook_decision(payload, env=None):
     is_supervisor = agent_matches(agent_type, config["supervisor_agent_types"])
     batch = None
     if is_supervisor:
-        # Started by the Agent tool (foreground, the caller's directory) or by `claude --agent` in the batch.
+        # Started by the Agent tool in the background, in the caller's directory.
         record = read_json(supervisor_record_path(config, session_id, agent_id)) or {}
         batch = record.get("batch") if is_batch(record.get("batch")) else (cwd_root if is_batch(cwd_root) else None)
     elif is_batch(cwd_root) and not agent_id:
@@ -2014,8 +1947,8 @@ def hook_decision(payload, env=None):
         command = tool_input.get("command") or ""
         problem = supervisor_bash_problem(command, state, cwd, batch)
         if problem:
-            return deny("SushiCI: not allowed for the supervisor: %s. Use `python3 .../sushici.py --project <batch> "
-                        "<subcommand>`." % problem)
+            return deny("SushiCI: not allowed for the supervisor: %s. Use `python3 <plugin>/scripts/sushici.py "
+                        "--project <batch> <subcommand>`." % problem)
         if agent_matches(agent_type, config["supervisor_agent_types"]) and not batch:
             begun = begun_batch(command, cwd)
             if begun:
@@ -2087,6 +2020,9 @@ def build_parser():
     p = sub.add_parser("log")
     p.add_argument("--pr")
     p.add_argument("--job", required=True)
+    p.add_argument("--grep")
+    p.add_argument("--range")
+    p.add_argument("--tail", type=int)
     for name in ("regen", "gate", "push"):
         p = sub.add_parser(name)
         p.add_argument("--pr")
