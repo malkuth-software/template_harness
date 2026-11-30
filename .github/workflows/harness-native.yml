@@ -27,7 +27,9 @@ name: Harness native build
 # - Windows: the CLANG64 toolchain the project's [toolchain] repository
 #   publishes, restored without MSYS2 mirrors (harness/windows_toolchain.py);
 #   it puts msys2.cmd on PATH, so shell 'msys2 {0}' works after it.
-# - macOS: Homebrew's llvm@22, and the macOS 14 minimum runtimes built by
+# - macOS: Homebrew's llvm@22 and lld@22 (ld64.lld of the same release, in
+#   its own keg, which a toolchain file finds beside llvm@22's; not put on
+#   PATH), and the macOS 14 minimum runtimes built by
 #   harness/build_macos_runtimes.py into .build/toolchain/ (cached), whose
 #   prefix is <env_prefix>_LLVM_RUNTIME, the variable harness/cmake/llvm22.cmake
 #   reads.
@@ -40,7 +42,7 @@ name: Harness native build
 #   <env_prefix>_LLVM_RUNTIME, as on macOS.
 #
 # Every host then checks the compiler (harness/compiler_identity.py: clang
-# 22.1.8 and ccache), restores the installs named by install_cache_paths
+# 22.1.8, ccache, and on macOS and Linux lld 22.1.8 when installed), restores the installs named by install_cache_paths
 # (keyed by the compiler identity and install_cache_key_files) and the ccache
 # directory, runs build_command from the workspace root with HARNESS_CACHE
 # and HARNESS_TOOLCHAIN_IDENTITY set, and saves the ccache directory on a
@@ -195,7 +197,7 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          brew install cmake ninja ccache llvm@22
+          brew install cmake ninja ccache llvm@22 lld@22
           echo "$(brew --prefix llvm@22)/bin" >> "$GITHUB_PATH"
       # llvm22.cmake reads $HARNESS_ENV_PREFIX_LLVM_RUNTIME.
       - name: Select the macOS 14 runtime prefix

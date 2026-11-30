@@ -29,10 +29,14 @@ The harness provides:
 - **The toolchain:** `windows_toolchain.py` restores the Windows toolchain,
   `build_macos_runtimes.py` builds the macOS 14 runtimes,
   `install_linux_ci_packages.sh` installs the Ubuntu packages and
-  apt.llvm.org's clang-22 (the bootstrap compiler), and
+  apt.llvm.org's clang-22 (the bootstrap compiler) and lld-22, and
   `build_linux_runtimes.py` builds the static position-independent C++
   runtime every Linux build links. `compiler_identity.py` verifies the compiler,
-  and `cmake/llvm22.cmake` is the CMake toolchain file.
+  and `cmake/llvm22.cmake` is the CMake toolchain file. It links with lld of
+  clang's release on macOS and Linux, by path, and refuses any other linker
+  (`cmake/llvm22-check-linker.cmake`), so a product's CI installs lld beside
+  clang: `lld-22` from apt.llvm.org (the project file's package lists carry
+  it), `lld@22` from Homebrew, `lld22` on Alpine.
 - **Caches and reuse:** `ci_cache.py`, `ci_reuse.py`, `ci_promote.py`,
   `ci_sanitizer_seed.py`, `ci_tree_receipt.py`, `publish_cache.py`,
   `prune_cache_releases.py` and `cache_manifest.py`.

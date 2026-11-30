@@ -315,7 +315,7 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          sh harness/.github/scripts/proof_step.sh macos-brew brew install cmake ninja ccache llvm@22
+          sh harness/.github/scripts/proof_step.sh macos-brew brew install cmake ninja ccache llvm@22 lld@22
           echo "$(brew --prefix llvm@22)/bin" >> "$GITHUB_PATH"
       - name: Read the macOS runtime step the first bootstrap named
         id: runtime-step
