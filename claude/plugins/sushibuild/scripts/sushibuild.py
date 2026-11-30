@@ -1305,6 +1305,22 @@ def same_file(candidate, lock):
         return False
 
 
+def lock_above(target):
+    """A lock held in the .sushi/state/sushibuild/ of an ancestor directory of target that names
+    target, else None. A caller (SushiCI) that runs its fixer from a session whose directory is
+    elsewhere takes the lock with --project <its own root>, so the lock sits above the file, not
+    in the session's root. Only an exact match counts, so this widens nothing but that one file."""
+    directory = os.path.dirname(target)
+    while True:
+        lock = read_json(os.path.join(directory, *STATE_PARTS + ("fixlock.json",)))
+        if lock and same_file(target, lock):
+            return lock
+        parent = os.path.dirname(directory)
+        if parent == directory:
+            return None
+        directory = parent
+
+
 def is_within(path, directory):
     directory = os.path.realpath(directory)
     return path == directory or path.startswith(directory.rstrip(os.sep) + os.sep)
@@ -1455,6 +1471,8 @@ def hook_decision(payload, env=None):
             raw = tool_input.get("file_path") or ""
             if lock and raw and same_file(resolve_path(raw, cwd), lock):
                 return None
+            if raw and lock_above(resolve_path(raw, cwd)):
+                return None
             return deny("SushiBuild: the fixer reads only the locked file%s. If you need another file to "
                         "make the fix, stop and report status not-one-file."
                         % ((" " + lock.get("path")) if lock else ""))
@@ -1463,6 +1481,8 @@ def hook_decision(payload, env=None):
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         raw = tool_input.get("file_path") or tool_input.get("notebook_path") or tool_input.get("path")
         if is_fixer or fallback:
+            if raw and is_fixer and lock_above(resolve_path(raw, cwd)):
+                return None  # locked by a caller in a directory above the file (SushiCI's batch)
             if not lock:
                 return deny("SushiBuild: no file is locked for the fixer, so it may not edit anything.")
             if not raw:

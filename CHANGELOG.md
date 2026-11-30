@@ -9,12 +9,19 @@ and new form. Provisional rows there may change without an entry.
 ### Added
 - SushiCI (`claude/plugins/sushici`), a SushiBuild-style supervisor for
   GitHub CI (owner, 2026-11-30: "it can only be cheaper if it works like
-  sushibuild"). The caller prepares a batch directory and starts a separate
-  Haiku session there; it sets per-job timeouts from recent job durations,
-  checks job by job on intervals it picks, fixes stale generated files and
-  cert-err33-c stderr prints (through SushiBuild's sushi-fixer), gates,
-  commits, pushes, and returns one SUSHICI RESULT block. Not enabled by
-  `new_app`.
+  sushibuild"). The caller prepares a batch directory and calls the Haiku
+  `sushi-ci` agent once with the Agent tool in the foreground, as it calls
+  sushi-build; every script call names the batch (`--project`), and the
+  plugin's hook enforces the denials (merge in any form, auto-merge, rerun,
+  cancel, non-GET `gh api`, pushes and branch deletion from Bash) because the
+  batch's settings do not load for a subagent. It sets per-job timeouts from
+  recent job durations, checks job by job on intervals it picks, waits for
+  every job of a failing head, classifies every failed job in one round,
+  fixes stale generated files and cert-err33-c stderr prints (through
+  SushiBuild's sushi-fixer), gates, commits, pushes, and returns one SUSHICI
+  RESULT block that lists every failed job of an escalated head. SushiBuild's
+  hook accepts a fixer lock held in a directory above the file, so the lock
+  stays in the batch. Not enabled by `new_app`.
 - lld of the pinned release on macOS and Linux (owner, 2026-11-29: lld on
   every platform). GUI.Forms' `[linux_packages.toolkit]` installs `lld-22`
   from the same apt.llvm.org repository as `clang-22`; `harness-native.yml`

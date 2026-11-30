@@ -147,8 +147,11 @@ diagnostic. The triage agent makes the final call.
   enabled, and it decides by the hook input's `agent_type`:
   - **`sushi-fixer` agent** (`sushibuild:sushi-fixer`): **denies** (`permissionDecision:
     "deny"`) any Read, Edit, Write, MultiEdit or NotebookEdit of a path other than the
-    locked file, with paths resolved relative to the session cwd and through symlinks. It
-    denies all edits when no file is locked, and denies all Bash and Agent calls.
+    locked file, with paths resolved relative to the session cwd and through symlinks. The
+    locked file is the one named by the lock in the session's project root, or by a lock in
+    the `.sushi/state/sushibuild/` of a directory above the file itself (SushiCI locks with
+    `--project <batch>` while its fixer runs in the caller's directory); only an exact match
+    counts. It denies all edits when no file is locked, and denies all Bash and Agent calls.
   - **`sushi-build` agent**: **denies** writes outside `.sushi/state/sushibuild/`. It
     denies Bash commands that run a build tool directly instead of `sushibuild.py run`
     (make, ninja, cmake, clang, gcc, xcodebuild, msbuild, ... also inside `ssh` or `sh -c`)
