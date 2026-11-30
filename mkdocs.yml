@@ -26,6 +26,7 @@ nav:
   - The harness: harness.md
   - CI templates and the CI budget: ci.md
   - Checkpoints and merging: checkpoints.md
+  - The Windows syntax check: windows-syntax-check.md
   - FranSushi plugins:
       - Overview and installing: plugins/index.md
       - SushiBuild: plugins/sushibuild.md

@@ -23,6 +23,15 @@ and new form. Provisional rows there may change without an entry.
   and `main_cache_run` (a covered push saves that cache into main's scope
   under build's key instead of building, unless main's scope lacks the
   installs that run used); without them nothing changes.
+- `harness/win_syntax_check.py`: compiles the Windows (`x86_64-pc-windows-msvc`,
+  STXlib's own runtime) sources with Homebrew llvm@22's `clang++ -fsyntax-only`
+  on a Mac, from flags CMake exports (`stxlib`: STXlib configured through
+  GUI.Forms' toolchain; `ci-commands`: the Windows CI's `compile_commands.json`
+  or a CI log, with the CI's paths mapped to local checkouts); changed and
+  `_WIN32` files by default. Downloads nothing but the CI artifact, links
+  nothing. A header that is generated or fetched and missing here is reported
+  once as a setup note (exit 2), not as one finding per file. Page:
+  `docs/windows-syntax-check.md`.
 - A documentation site for adopting and using the harness, for Read the
   Docs: MkDocs (`mkdocs.yml`, the built-in `readthedocs` theme, `mkdocs==1.6.1`
   pinned in `docs/requirements.txt`) over plain Markdown in `docs/`, built
