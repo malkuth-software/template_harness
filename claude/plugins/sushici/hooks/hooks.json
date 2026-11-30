@@ -1,0 +1,13 @@
+{
+  "description": "SushiCI enforcement: the supervisor session (the sushi-ci agent, or the session that ran `sushici.py begin`) edits nothing outside its state, runs only sushici.py, gh reads and read-only tools in Bash (no rerun, cancel, merge, push, cd or sleep), and starts only SushiBuild's sushi-fixer, in the foreground, while a lock is held. Calls from anyone else pass untouched.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|Agent|Task",
+        "hooks": [
+          {"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/sushici.py\" hook", "timeout": 10}
+        ]
+      }
+    ]
+  }
+}

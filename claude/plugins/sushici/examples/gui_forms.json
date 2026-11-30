@@ -1,0 +1,30 @@
+{
+  "siblings": [
+    {
+      "name": "template_harness",
+      "clone": "~/Developer/template_harness",
+      "ref": "origin/main"
+    }
+  ],
+  "gate_command": "ssh -o BatchMode=yes m4mini 'mkdir -p /Volumes/Storage/sushici/{key}/.int' && rsync -rlpc --delete --exclude=.git --exclude=.sushi --exclude=.int {pr_dir}/ m4mini:/Volumes/Storage/sushici/{key}/ && rsync -c ~/Developer/gui_forms_integration/stxc-batch/.int/house-style.sh m4mini:/Volumes/Storage/sushici/{key}/.int/ && ssh -o BatchMode=yes m4mini 'cd /Volumes/Storage/sushici/{key} && zsh .int/house-style.sh'",
+  "gate_ok_regex": "house-style: \\d+ commands, 0 failed",
+  "regen_map": [
+    {
+      "match": "control_registry",
+      "commands": [
+        "python3 -B tools/control_registry.py members",
+        "python3 -B tools/control_registry.py render",
+        "python3 -B tools/generate_library_docs.py"
+      ]
+    },
+    {
+      "match": "generate_library_docs",
+      "commands": [
+        "python3 -B tools/control_registry.py members",
+        "python3 -B tools/control_registry.py render",
+        "python3 -B tools/generate_library_docs.py"
+      ]
+    }
+  ],
+  "commit_trailer": "Co-Authored-By: Claude <noreply@anthropic.com>"
+}

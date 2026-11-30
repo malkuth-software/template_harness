@@ -1,0 +1,9 @@
+{
+  "name": "sushici",
+  "version": "0.1.0",
+  "description": "Hand a pull request's CI to a Haiku supervisor session. It sets per-job timeouts from recent runs, checks job by job on its own interval, sends known one-file fixes to SushiBuild's fixer, gates, commits and pushes, and returns one result block: green with job times, or escalated with the key log lines.",
+  "author": {"name": "Malkuth Software"},
+  "homepage": "https://malkuthsoft.com",
+  "license": "MIT",
+  "keywords": ["ci", "github-actions", "supervisor", "triage"]
+}
