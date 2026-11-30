@@ -320,8 +320,10 @@ reuse, seeding, sanitizers, packaging and release. Each job:
    - run: sh template_harness/harness/install_linux_ci_packages.sh toolkit "$RUNNER_TEMP/apt-archives"
    ```
 
-The harness has no CI of its own yet. Until it does, GUI.Forms'
-house-style job also runs the pinned harness's whole test suite
+The harness runs its own CI (`example.yml`: its whole test suite, then
+the three reusable workflows over `example_app/`; `bootstrap.yml`, the
+bootstrap proof; `plugins.yml`; `docs.yml`). GUI.Forms' house-style job
+also runs the pinned harness's whole test suite
 (`python3 -B -m unittest discover -s ../template_harness/harness -p "test_*.py"`),
 so a bump is tested against the harness it pins.
 
