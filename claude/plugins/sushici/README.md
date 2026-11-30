@@ -42,13 +42,39 @@ python3 $SC --project ~/Developer/work/sushici/b500 prepare \
 
 It prints a `start` block. Start the supervisor from it:
 
-- **Desktop app**: a new session with `cwd` = the batch, a Haiku model, `wake_when_done: true`,
-  and the printed `prompt` (which tells the session to print and follow
-  `sushici.py playbook`, the text of `agents/sushi-ci.md`). The session must be allowed to run
-  `gh`, `git` and the script without prompts.
-- **CLI**: the printed `cli` line, in its own terminal:
-  `cd <batch> && claude --plugin-dir <this plugin> --agent sushici:sushi-ci --model haiku "<prompt>"`.
-  `--plugin-dir` loads SushiCI for that session only; nothing else in your setup changes.
+- **CLI** (preferred): the printed `cli` line, in its own terminal:
+  `cd <batch> && claude --plugin-dir <template_harness>/claude/plugins/sushibuild --plugin-dir <template_harness>/claude/plugins/sushici --agent sushici:sushi-ci --model haiku "<prompt>"`.
+  Both plugins come from template_harness for that session only, so `sushi-fixer` and
+  SushiBuild's hook are template_harness's fixed copy; nothing else in your setup changes.
+- **Desktop app**: a session there takes no plugin directories. It gets the template_harness
+  plugins only if the `fransushi` marketplace the app knows is `<template_harness>/claude` (a
+  directory source) with `sushibuild@fransushi` and `sushici@fransushi` enabled. Today that
+  marketplace is the deprecated `~/Developer/fransushi`, so switching it is a setup change for
+  the coordinator. With it: a new session with `cwd` = the batch, a Haiku model,
+  `wake_when_done: true`, and the printed `prompt` (which prints and follows `sushici.py playbook`).
+
+SushiCI always calls template_harness's `sushibuild.py` (the plugin beside it, with `--project
+<batch>`), never an installed copy. `sushibuild_script` or `$SUSHIBUILD_SCRIPT` may name another
+checkout of the same source.
+
+## Permissions
+
+`prepare` writes `<batch>/.claude/settings.json` (project settings of the supervisor's session).
+Allowed: `python3` on `sushici.py` and template_harness's `sushibuild.py`; `gh pr view|checks|diff`,
+`gh run view|list`, `gh api repos/...` reads; `git status|diff|log|show`, and in the PR tree
+`fetch`, `add`, `commit`, `checkout` and `push origin HEAD:refs/heads/<each push target>` (plain);
+`git -C <clone> worktree add ... <batch>/...`; `ssh m4mini ...`; `rsync ... m4mini:/Volumes/Storage/sushici/...`.
+Denied (deny wins over allow): `gh pr merge` in every form, `gh api` on a merge path or graphql
+(auto-merge), `gh run rerun|cancel`, `gh workflow run`, `gh api` with `-X`, `--method`, `-f`, `-F`,
+`--field`, `--raw-field` or `--input`; `git push` with `--force`, `--force-with-lease`, `-f`, a `+`
+refspec, `--delete`, `-d`, `:<ref>`, `--mirror`, `--prune`; `git reset --hard` (everywhere: an
+allow rule can't exempt the batch from a deny); `git branch -d|-D|--delete`, `git tag -d`,
+`git update-ref -d`. Merging belongs only to the integrator or the coordinator.
+
+These are Claude Code Bash rules: they match the command text Claude writes, so a form written
+differently (another flag order Claude Code can't normalise, a variable, a wrapper) is not matched;
+the plugin hook and the playbook are the other two layers. Project `allow` rules apply only after
+the batch folder is trusted; `deny` rules apply at once.
 
 Read the result with the printed `result` command if the final message is not a well-formed block.
 

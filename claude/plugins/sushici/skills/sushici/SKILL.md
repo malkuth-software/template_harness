@@ -27,11 +27,18 @@ Pick a fresh batch directory, then for each PR:
 
 ## 2. Start the supervisor session
 Use the `start` block `prepare` printed:
-- Desktop app: start a separate session with `cwd` = the batch directory, a Haiku model,
-  `wake_when_done: true`, and the printed `prompt`. Start it in a permission mode that lets it
-  run `gh`, `git` and its script unattended, or it will stall on prompts.
-- CLI: run the printed `cli` line in its own terminal (it loads the plugin for that session only
-  and starts the `sushici:sushi-ci` agent on Haiku).
+- CLI (preferred): run the printed `cli` line in its own terminal. It loads sushibuild and
+  sushici from template_harness (`--plugin-dir` twice) for that session only and starts the
+  `sushici:sushi-ci` agent on Haiku.
+- Desktop app: a session there cannot take plugin directories. Use it only when the app's
+  `fransushi` marketplace is template_harness's `claude/` with both plugins enabled; then start a
+  separate session with `cwd` = the batch directory, a Haiku model, `wake_when_done: true`, and
+  the printed `prompt`.
+
+`prepare` writes the batch's `.claude/settings.json`: it allows only the gh reads, git steps,
+ssh and rsync forms the supervisor needs, and denies merging (yours or the coordinator's call
+alone), reruns, cancels, writing `gh api` calls, forced or deleting pushes, hard resets and ref
+deletion. Trust the batch folder when asked, so its allow rules apply.
 
 Add to the prompt anything the supervisor must know (for example "report to session X with
 SendMessage"); by default it ends its turn with the block and you are woken once.

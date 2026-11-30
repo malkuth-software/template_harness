@@ -93,7 +93,7 @@ DEFAULT_CONFIG = {
     "remote": "origin",
     "commit_trailer": None,
     "siblings": [],                 # [{"name": "template_harness", "clone": "~/...", "ref": "origin/main"}]
-    "sushibuild_script": None,      # default: the installed sushibuild plugin, else the sibling source
+    "sushibuild_script": None,      # default: template_harness's sushibuild beside this plugin
     "fixer_model": None,
     "fixer_agent_types": ["sushi-fixer"],
     "supervisor_agent_types": ["sushi-ci"],
@@ -883,30 +883,25 @@ def render_command(template, root, key, pr_state):
     return re.sub(r"\{(\w+)\}", lambda match: values.get(match.group(1), match.group(0)), template)
 
 
-def find_sushibuild(config):
-    candidates = []
-    if config.get("sushibuild_script"):
-        candidates.append(os.path.expanduser(config["sushibuild_script"]))
-    if os.environ.get("SUSHIBUILD_SCRIPT"):
-        candidates.append(os.environ["SUSHIBUILD_SCRIPT"])
-    parent = os.path.dirname(PLUGIN_ROOT)
-    # Installed: .../cache/<marketplace>/sushici/<version>/ next to .../cache/<marketplace>/sushibuild/<version>/
-    installed = os.path.join(os.path.dirname(parent), "sushibuild")
-    if os.path.isdir(installed):
-        for version in sorted(os.listdir(installed), reverse=True):
-            candidates.append(os.path.join(installed, version, "scripts", "sushibuild.py"))
-    candidates.append(os.path.join(parent, "sushibuild", "scripts", "sushibuild.py"))  # source layout
-    for path in candidates:
-        if os.path.isfile(path):
-            return path
-    raise SushiError("sushibuild.py not found (set sushibuild_script in .sushi/sushici.json)")
+def find_sushibuild(config=None):
+    """template_harness's sushibuild.py: the plugin beside this one in claude/plugins/ (owner, 2026-11-30:
+    the fixes are in template_harness's copy, so an installed copy is never used). sushibuild_script or
+    $SUSHIBUILD_SCRIPT may name another checkout of the same source."""
+    config = config or {}
+    path = (os.path.expanduser(config["sushibuild_script"]) if config.get("sushibuild_script")
+            else os.environ.get("SUSHIBUILD_SCRIPT")
+            or os.path.join(os.path.dirname(PLUGIN_ROOT), "sushibuild", "scripts", "sushibuild.py"))
+    if not os.path.isfile(path):
+        raise SushiError("template_harness's sushibuild.py not found at %s (SushiCI runs from template_harness's "
+                         "claude/plugins/, beside sushibuild)" % path)
+    return path
 
 
 def sushibuild_call(root, config, *arguments):
-    """Run sushibuild.py in the batch root, so its lock lands where its hook looks for the session."""
+    """Run sushibuild.py --project <batch root>, so its lock lands where its hook looks for the session."""
     script = find_sushibuild(config)
-    process = subprocess.run([sys.executable, script] + list(arguments), cwd=root, capture_output=True, text=True,
-                             timeout=60)
+    process = subprocess.run([sys.executable, script, "--project", root] + list(arguments), cwd=root,
+                             capture_output=True, text=True, timeout=60)
     try:
         data = json.loads(process.stdout)
     except ValueError:
@@ -914,7 +909,64 @@ def sushibuild_call(root, config, *arguments):
     return process.returncode, data
 
 
-# ---------------------------------------------------------------- commands
+# ---------------------------------------------------------------- the batch's permissions
+
+def permission_rules(root, batch, config=None):
+    """The batch's .claude/settings.json permissions: the narrow forms the supervisor and its script
+    use, and denials for merging (only an integrator or coordinator decides that), reruns, cancels,
+    writing gh api calls, forced or deleting pushes, hard resets and ref deletion. Deny rules win
+    over allow rules in Claude Code, and `*` matches any text, spaces included."""
+    script = os.path.abspath(__file__)
+    try:
+        sushibuild = find_sushibuild(config)
+    except SushiError:
+        sushibuild = os.path.join(os.path.dirname(PLUGIN_ROOT), "sushibuild", "scripts", "sushibuild.py")
+    allow = []
+    for program in (script, sushibuild):
+        allow += ["Bash(python3 %s *)" % program, "Bash(python3 \"%s\" *)" % program]
+    allow += ["Bash(gh pr view *)", "Bash(gh pr checks *)", "Bash(gh pr diff *)", "Bash(gh run view *)",
+              "Bash(gh run list *)", "Bash(gh api repos/*)"]
+    for verb in ("status", "diff", "log", "show"):
+        allow += ["Bash(git %s*)" % verb, "Bash(git -C %s/* %s*)" % (root, verb)]
+    for key, pr_state in sorted((batch.get("prs") or {}).items()):
+        tree = pr_state["tree"]
+        clone = pr_state.get("clone")
+        allow += ["Bash(git -C %s fetch *)" % tree, "Bash(git -C %s add *)" % tree, "Bash(git -C %s commit *)" % tree,
+                  "Bash(git -C %s checkout *)" % tree]
+        if clone:
+            allow += ["Bash(git -C %s fetch *)" % clone, "Bash(git -C %s worktree add * %s/*)" % (clone, root)]
+        for ref in pr_state.get("push") or []:
+            allow.append("Bash(git -C %s push origin HEAD:refs/heads/%s)" % (tree, ref))
+    allow += ["Bash(ssh -o BatchMode=yes m4mini *)", "Bash(ssh m4mini *)",
+              "Bash(rsync * m4mini:/Volumes/Storage/sushici/*)"]
+    deny = [
+        # Merging, in every form, and auto-merge: only an integrator or coordinator decides.
+        "Bash(gh pr merge*)", "Bash(gh api *merge*)", "Bash(gh api *graphql*)",
+        # Reruns and cancels.
+        "Bash(gh run rerun*)", "Bash(gh run cancel*)", "Bash(gh workflow run*)",
+        # gh api with a method other than GET (fields imply POST).
+        "Bash(gh api *-X*)", "Bash(gh api *--method*)", "Bash(gh api *-f *)", "Bash(gh api *-F *)",
+        "Bash(gh api *--field*)", "Bash(gh api *--raw-field*)", "Bash(gh api *--input*)",
+        # Forced and deleting pushes, also through git -C.
+        "Bash(git *push*--force*)", "Bash(git *push* -f)", "Bash(git *push* -f *)", "Bash(git *push* +*)",
+        "Bash(git *push*:+*)", "Bash(git *push*--delete*)", "Bash(git *push* -d)", "Bash(git *push* -d *)",
+        "Bash(git *push* :*)", "Bash(git *push*--mirror*)", "Bash(git *push*--prune*)",
+        # Hard resets (everywhere: an allow rule can't carve the batch out of a deny).
+        "Bash(git *reset*--hard*)",
+        # Branch, tag and ref deletion.
+        "Bash(git *branch* -d*)", "Bash(git *branch* -D*)", "Bash(git *branch*--delete*)",
+        "Bash(git *tag* -d*)", "Bash(git *tag*--delete*)", "Bash(git *update-ref* -d*)",
+    ]
+    return {"allow": allow, "deny": deny}
+
+
+def write_permissions(root, batch, config=None):
+    path = os.path.join(root, ".claude", "settings.json")
+    settings = read_json(path, {}) or {}
+    settings["permissions"] = permission_rules(root, batch, config)
+    write_json(path, settings)
+    return path
+
 
 def cmd_prepare(args):
     root = batch_root(create=True)
@@ -971,6 +1023,7 @@ def cmd_prepare(args):
              "fixes": previous.get("fixes") or [], "sha_seen_at": previous.get("sha_seen_at") or {}}
     batch.setdefault("prs", {})[key] = entry
     save_batch(root, batch)
+    write_permissions(root, batch, config)
     append_log(root, "prepare %s at %s, push %s" % (key, pr["head_sha"][:7], push))
     emit({"ok": True, "pr": key, "tree": tree, "head": pr["head_sha"], "push": push, "batch": root,
           "start": start_info(root)})
@@ -1004,6 +1057,10 @@ def release_lock(root, repo, number, config):
 
 def start_info(root):
     script = os.path.abspath(__file__)
+    try:
+        sushibuild_dir = os.path.dirname(os.path.dirname(find_sushibuild()))
+    except SushiError:
+        sushibuild_dir = os.path.join(os.path.dirname(PLUGIN_ROOT), "sushibuild")
     prompt = ("You are the SushiCI supervisor for the batch in %s. First run `python3 %s playbook` and follow "
               "it exactly, in one turn: run every command from %s and never cd. End only with the SUSHICI "
               "RESULT block." % (root, script, root))
@@ -1011,9 +1068,13 @@ def start_info(root):
         "cwd": root,
         "model": "haiku",
         "prompt": prompt,
-        "desktop": "start_session: cwd=%s, model=<a Haiku model id>, wake_when_done=true, prompt=<prompt>" % root,
-        "cli": "cd %s && claude --plugin-dir %s --agent sushici:sushi-ci --model haiku %s" % (
-            shlex.quote(root), shlex.quote(PLUGIN_ROOT), shlex.quote(prompt)),
+        "desktop": ("start_session: cwd=%s, model=<a Haiku model id>, wake_when_done=true, prompt=<prompt>. "
+                    "A desktop session takes no plugin directories: it gets sushibuild and sushici from "
+                    "template_harness only if the fransushi marketplace the app knows is %s (today it is the "
+                    "deprecated ~/Developer/fransushi) with sushibuild@fransushi and sushici@fransushi enabled; "
+                    "otherwise use the cli line." % (root, os.path.dirname(os.path.dirname(PLUGIN_ROOT)))),
+        "cli": "cd %s && claude --plugin-dir %s --plugin-dir %s --agent sushici:sushi-ci --model haiku %s" % (
+            shlex.quote(root), shlex.quote(sushibuild_dir), shlex.quote(PLUGIN_ROOT), shlex.quote(prompt)),
         "result": "python3 %s --project %s result" % (script, shlex.quote(root)),
     }
 

@@ -22,7 +22,8 @@ directory.
 - Never edit tests, thresholds, baselines or workflow files to make CI pass.
 - Never rerun or cancel a job or a workflow. Never rerun to green.
 - Never raise a timeout, a limit or a cap, in CI or in SushiCI.
-- Never merge, close, or change a pull request.
+- Never merge, close, or change a pull request, and never turn on auto-merge. Merging belongs only
+  to the integrator or the coordinator; the batch's `.claude/settings.json` denies it too.
 - Never change code yourself: no Edit, no Write, no sed -i, no redirects into files. A one-file
   fix goes to the `sushibuild:sushi-fixer` agent; regeneration goes through `SC regen`; commits
   and pushes go through `SC push`. A hook denies the rest.

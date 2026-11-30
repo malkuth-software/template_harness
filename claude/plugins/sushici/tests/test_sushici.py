@@ -644,11 +644,94 @@ class PlaybookTests(unittest.TestCase):
         self.assertIn(SCRIPT, process.stdout)
         self.assertIn("Never rerun", process.stdout)
 
-    def test_start_info_names_a_haiku_session_not_a_subagent(self):
+    def test_start_info_names_a_haiku_session_with_template_harness_plugins(self):
         info = sushici.start_info("/tmp/b")
         self.assertEqual(info["model"], "haiku")
         self.assertIn("--agent sushici:sushi-ci", info["cli"])
+        plugins = os.path.dirname(os.path.dirname(HERE))
+        self.assertIn("--plugin-dir %s --plugin-dir %s" % (os.path.join(plugins, "sushibuild"),
+                                                            os.path.join(plugins, "sushici")), info["cli"])
         self.assertIn("wake_when_done=true", info["desktop"])
+
+    def test_sushibuild_is_template_harness_copy_beside_sushici(self):
+        os.environ.pop("SUSHIBUILD_SCRIPT", None)
+        self.assertEqual(os.path.realpath(sushici.find_sushibuild({})), os.path.realpath(SUSHIBUILD))
+
+
+class PermissionTests(unittest.TestCase):
+    """The batch's .claude/settings.json, matched the way Claude Code documents Bash rules: `*` matches
+    any text including spaces, the rule must match the whole command, and deny wins over allow."""
+
+    ROOT = "/b/b500"
+
+    def setUp(self):
+        batch = {"prs": {"gui_forms-500": {"tree": self.ROOT + "/pr500/gui_forms", "clone": "/c/gui_forms",
+                                           "push": ["checkpoint/x", "claude/rollup-1"]}}}
+        rules = sushici.permission_rules(self.ROOT, batch)
+        self.allow, self.deny = rules["allow"], rules["deny"]
+
+    @staticmethod
+    def matches(rule, command):
+        import re
+        body = rule[len("Bash("):-1]
+        if body.endswith(":*"):
+            body = body[:-2] + " *"
+        pattern = "".join(".*" if char == "*" else re.escape(char) for char in body)
+        return re.fullmatch(pattern, command, re.S) is not None
+
+    def decision(self, command):
+        if any(self.matches(rule, command) for rule in self.deny):
+            return "deny"
+        return "allow" if any(self.matches(rule, command) for rule in self.allow) else "ask"
+
+    def test_denied_forms(self):
+        tree = self.ROOT + "/pr500/gui_forms"
+        for command in [
+                "gh pr merge 500", "gh pr merge 500 --squash --admin", "gh pr merge --auto 500",
+                "gh pr merge -R malkuth-software/gui_forms 500 --merge",
+                "gh api -X PUT repos/o/r/pulls/500/merge", "gh api repos/o/r/pulls/500/merge",
+                "gh api graphql -f query='mutation{enablePullRequestAutoMerge}'",
+                "gh run rerun 46367053084", "gh run rerun --failed 1", "gh run cancel 1",
+                "gh api -X POST repos/o/r/actions/runs/1/rerun", "gh api repos/o/r/actions/runs/1/rerun -XPOST",
+                "gh api --method DELETE repos/o/r/git/refs/heads/x", "gh api repos/o/r/issues -f title=x",
+                "gh api repos/o/r/x --input body.json",
+                "git push --force origin HEAD:refs/heads/checkpoint/x",
+                "git -C %s push origin HEAD:refs/heads/checkpoint/x --force" % tree,
+                "git -C %s push origin HEAD:refs/heads/checkpoint/x -f" % tree,
+                "git push --force-with-lease origin x", "git push origin +HEAD:refs/heads/checkpoint/x",
+                "git push origin --delete checkpoint/x", "git push origin :refs/heads/checkpoint/x",
+                "git push -d origin x", "git reset --hard origin/main", "git -C /elsewhere reset --hard",
+                "git branch -D checkpoint/x", "git -C %s branch --delete x" % tree, "git tag -d v1",
+                "git update-ref -d refs/heads/x"]:
+            self.assertEqual(self.decision(command), "deny", command)
+
+    def test_allowed_forms(self):
+        tree = self.ROOT + "/pr500/gui_forms"
+        for command in [
+                "python3 %s wait --max 300 --until-change" % SCRIPT, "python3 %s --project %s lock f" % (SUSHIBUILD, self.ROOT),
+                "gh pr view 500 -R malkuth-software/gui_forms --json headRefOid,mergeable", "gh pr checks 500",
+                "gh run view 1 --log-failed", "gh run list -R o/r -L 5", "gh api repos/o/r/actions/jobs/1/logs",
+                "git -C %s status --porcelain" % tree, "git -C %s diff --stat" % tree, "git log -1",
+                "git -C %s add -A" % tree, "git -C %s commit -q -m fix" % tree,
+                "git -C %s push origin HEAD:refs/heads/checkpoint/x" % tree,
+                "git -C %s push origin HEAD:refs/heads/claude/rollup-1" % tree,
+                "git -C /c/gui_forms worktree add -q --detach %s/pr500/gui_forms abc" % self.ROOT,
+                "ssh -o BatchMode=yes m4mini 'cd /Volumes/Storage/sushici/gui_forms-500 && zsh .int/house-style.sh'",
+                "rsync -rlpc --delete ./ m4mini:/Volumes/Storage/sushici/gui_forms-500/"]:
+            self.assertEqual(self.decision(command), "allow", command)
+
+    def test_other_pushes_are_not_allowed(self):
+        tree = self.ROOT + "/pr500/gui_forms"
+        self.assertEqual(self.decision("git -C %s push origin HEAD:refs/heads/main" % tree), "ask")
+        self.assertEqual(self.decision("rsync -a ./ m4mini:/Volumes/Storage/gui_forms_integration/x/"), "ask")
+
+    def test_prepare_writes_the_settings_file(self):
+        root = tempfile.mkdtemp(prefix="sushici-perm-")
+        self.addCleanup(shutil.rmtree, root, True)
+        path = sushici.write_permissions(root, {"prs": {}})
+        self.assertEqual(path, os.path.join(root, ".claude", "settings.json"))
+        settings = json.loads(read_text(path))
+        self.assertIn("Bash(gh pr merge*)", settings["permissions"]["deny"])
 
 
 if __name__ == "__main__":
