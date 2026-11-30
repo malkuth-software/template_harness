@@ -29,24 +29,44 @@ to `<source>/.build/win-syntax` (`--work`).
 
 ## Before each push
 
-Run the line for each repository the batch touches, from the M4. Exit status
-0 means every selected file compiled; 1 means at least one failed, and the
-summary prints each failing file with its first error (full output under
-`<work>/logs`); 2 means a setup problem, and nothing was compiled.
+Run the line for each repository the batch touches, from the M4.
+
+The summary has two lists:
+
+- **Findings** are files compiled on their own CI compile line, with the
+  flags the Windows build used, so a failure there is a real Windows failure.
+- **Advisory** files are not counted. These are files the CI's lines don't
+  name, compiled on a neighbour's line with their own target's flags added. A
+  failure there may come from the flags rather than the code.
+
+Exit status 0 means no findings; 1 means at least one finding, each printed
+with its first error (full output under `<work>/logs`); 2 means a setup
+problem in a file on its own line (an unresolvable precompile header), or no
+compile commands at all.
+
+If the input holds no compile line (for example a log whose build failed
+before compiling anything, or a repository whose export hasn't landed yet),
+the run stops with exit 2 and says "no compile commands for <repo>". It never
+reports 0 files as clean.
 
 ```sh
 H=<template_harness checkout>
 # STXlib: configures it for the Windows target through GUI.Forms' toolchain
-# and runs the exported compile commands.
+# and runs the exported compile commands. Its tests are off, as in GUI.Forms'
+# Windows build (stx's subproject); -D STXLIB_TESTS=ON adds them, except the C
+# reference models under tests/reference/ (they call pthreads).
 python3 -B $H/harness/win_syntax_check.py stxlib --source <stxlib> --gui-forms <gui_forms>
 
 # GUI.Forms: the commands of its newest Windows CI build.
 python3 -B $H/harness/win_syntax_check.py ci-commands --fetch --source <gui_forms> \
     --stxlib <stxlib> --generated <Mac gui_forms build>/generated
 
-# gui_forms_tests: the same, with --gui-forms at the commit gui_forms.lock pins.
+# gui_forms_tests: the same, with --gui-forms at the commit gui_forms.lock pins;
+# --test-cache (an unpacked test cache) gives advisory files their linked
+# libraries' include folders and definitions.
 python3 -B $H/harness/win_syntax_check.py ci-commands --fetch --source <gui_forms_tests> \
-    --gui-forms <gui_forms> --stxlib <stxlib> --generated <Mac gui_forms build>/generated
+    --gui-forms <gui_forms> --stxlib <stxlib> --generated <Mac gui_forms build>/generated \
+    [--test-cache <unpacked test cache>]
 ```
 
 Use the STXlib checkout at the commit the batch's stx pin takes; the CI
@@ -59,6 +79,40 @@ and every source whose text contains `_WIN32` or whose path names Windows.
 `--all` runs every entry. A changed source that the CI's commands don't name,
 such as a file added since that run, takes the flags of the named file nearest
 it in the tree. The summary marks it `[flags of …]`.
+
+### Advisory files and their flags
+
+A changed source or a `_WIN32` source that has no CI line of its own is
+compiled on the nearest named file's line (a C file only on a C line). The
+check adds what its own target contributes:
+
+- from the source tree's CMake: `target_include_directories`,
+  `target_compile_definitions`, `target_compile_options`,
+  `target_link_libraries`, and the source's own `set_source_files_properties`
+  options and definitions. `GUI_FORMS_SOURCE_DIR` and `GUI_FORMS_BINARY_DIR`
+  expand to `--gui-forms` and the Mac build.
+- with `--test-cache`: the linked libraries' usage requirements as
+  `GUIFormsTestCache.cmake` records them, followed through their links.
+
+A Windows-only library (gui_forms_host_windows) is only in a Windows test
+cache, so a Mac cache leaves those advisory files short of its include
+folders.
+
+Files the Windows build does not compile are skipped with a note, not run:
+
+- with `--log`, a file with no Ninja progress line in that log. This covers
+  targets the Windows test cache doesn't have, X11 and macOS host tests,
+  module consumers, cast-pass fixtures, and example inputs;
+- otherwise, a file no CMake target lists;
+- a C file with no C line to borrow from.
+
+### Include order
+
+Include order: `<stxlib>/include` comes before the stx package's include
+folder on every line, so the batch's STXlib headers win over the copy packaged
+at the CI's pin. When an advisory file's include folder holds another copy of
+`stxlib/` or `gui_forms/` headers (a test cache's package or prefix), the
+folder is replaced by the checkout's, not appended.
 
 ### Where the commands come from
 

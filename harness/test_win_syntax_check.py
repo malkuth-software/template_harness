@@ -200,7 +200,8 @@ class LogTests(unittest.TestCase):
                                          'arguments': ['clang++.exe', '-DT', '-c', 'D:/a/gui_forms_tests/gui_forms_tests/gui_forms_tests/tests/x.cpp']}
             paths: check.PathMap = path_map(**{'repo:gui_forms_tests': [source.as_posix()]})
             extra: list[dict[str, object]] = check.missing_entries(
-                [logged], paths, source, {'tests/fail_fast_tests.cpp', 'tests/support/c_stream_lock.hpp', 'tools/other.cpp'})
+                [logged], paths, source, {'tests/fail_fast_tests.cpp', 'tests/support/c_stream_lock.hpp', 'tools/other.cpp'},
+                lambda relative: 'gui_forms_fail_fast_tests')
             self.assertEqual([entry['file'] for entry in extra], [(source / 'tests/fail_fast_tests.cpp').as_posix()])
             self.assertEqual(extra[0]['arguments'], ['clang++.exe', '-DT', '-c', (source / 'tests/fail_fast_tests.cpp').as_posix()])
             self.assertEqual(extra[0]['templated'], 'tests/x.cpp')
@@ -454,13 +455,31 @@ class PchTests(unittest.TestCase):
                          self.expected(['<vector>', (self.source / 'tests/own/own_pch.hpp').as_posix()]))
         self.assertEqual(Path(self.forced(reuser)).parent.name, 'reuses_own')
 
-    def test_unlisted_file_borrowing_a_header_is_a_setup_error(self) -> None:
-        entries: list[dict[str, object]] = check.log_entries(PCH_LOG.read_text())
-        entries += check.missing_entries(entries, self.paths, self.source, {'tests/unlisted_tests.cpp'},
-                                         check.target_finder(self.resolver, {}))
-        job: check.Job = self.jobs(entries)['tests/unlisted_tests.cpp']
-        self.assertIn('gui_forms_png_color_tests_objects', job.error or '')
-        self.assertEqual(job.arguments, [])
+    def test_files_the_windows_build_does_not_compile_are_skipped(self) -> None:
+        # Not in the log's progress lines: a fixture no target lists, a
+        # target the Windows cache lacks, a C file with no C line to borrow.
+        text: str = PCH_LOG.read_text()
+        entries: list[dict[str, object]] = check.log_entries(text)
+        skipped: list[str] = []
+        extra: list[dict[str, object]] = check.missing_entries(
+            entries, self.paths, self.source, {'tests/unlisted_tests.cpp', 'tests/own/reuser.cpp'},
+            check.target_finder(self.resolver, check.log_targets(text)), set(check.log_targets(text)), None, skipped)
+        self.assertEqual(extra, [])
+        self.assertEqual(skipped, ['tests/own/reuser.cpp: not compiled by the Windows build (no progress line in the log)',
+                                   'tests/unlisted_tests.cpp: not compiled by the Windows build (no progress line in the log)'])
+        (self.source / 'tests/support/test_launcher.c').write_text('int x;\n')
+        check.missing_entries(entries, self.paths, self.source, {'tests/support/test_launcher.c'},
+                              check.target_finder(self.resolver, check.log_targets(text)),
+                              set(check.log_targets(text)), None, skipped)
+        self.assertEqual(skipped[-1], 'tests/support/test_launcher.c: no C line to borrow flags from')
+
+    def test_export_mode_skips_a_file_no_target_lists(self) -> None:
+        skipped: list[str] = []
+        extra: list[dict[str, object]] = check.missing_entries(
+            [sample()[3]], self.paths, self.source, {'tests/unlisted_tests.cpp'},
+            check.target_finder(self.resolver, {}), None, None, skipped)
+        self.assertEqual(extra, [])
+        self.assertIn('no CMake target lists it', skipped[0])
 
     def test_unresolved_target_fails_with_exit_2(self) -> None:
         bare: check.PchResolver = check.PchResolver(self.source, {'cmake/sections/main.cmake': 'add_executable(x a.cpp)\n'})
@@ -495,6 +514,107 @@ class PchTests(unittest.TestCase):
         commands: list[tuple[str, list[str]]] = check.cmake_commands(
             'set(a "x y" b) # set(no)\nif((A AND B))\nmessage("(#)")\n')
         self.assertEqual(commands, [('set', ['a', 'x y', 'b']), ('if', ['(A', 'AND', 'B)']), ('message', ['(#)'])])
+
+
+class AdvisoryAndFlagTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.directory: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
+        self.root: Path = Path(self.directory.name).resolve()
+
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def test_borrowed_failures_are_advisory_and_do_not_count(self) -> None:
+        own_pass: check.Job = check.Job('/s/a.cpp', ['true'], '_WIN32')
+        borrowed_fail: check.Job = check.Job('/s/b.cpp', ['false'], '_WIN32', 'tests/a.cpp')
+        borrowed_setup: check.Job = check.Job('/s/c.cpp', [], '_WIN32', 'tests/a.cpp', 'setup error: x')
+        self.assertTrue(borrowed_fail.advisory)
+        self.assertEqual(check.run_jobs([own_pass, borrowed_fail, borrowed_setup], self.root / 'w', 2, 10), 0)
+        own_fail: check.Job = check.Job('/s/d.cpp', ['false'], '_WIN32')
+        self.assertEqual(check.run_jobs([own_pass, own_fail, borrowed_fail], self.root / 'w', 2, 10), 1)
+        own_setup: check.Job = check.Job('/s/e.cpp', [], '_WIN32', None, 'setup error: y')
+        self.assertEqual(check.run_jobs([own_fail, own_setup], self.root / 'w', 2, 10), 2)
+
+    def resolver(self, gui_forms: Path) -> check.PchResolver:
+        main: str = """add_executable(gui_forms_bundled_font_set_tests tests/bundled_font_set_tests.cpp)
+target_link_libraries(gui_forms_bundled_font_set_tests PRIVATE GUIForms::Core stxlib::boundary)
+target_compile_definitions(gui_forms_bundled_font_set_tests PRIVATE
+    GUI_FORMS_TEST_FONT_DIRECTORY="${GUI_FORMS_SOURCE_DIR}/assets/fonts")
+target_include_directories(gui_forms_bundled_font_set_tests PRIVATE ${GUI_FORMS_SOURCE_DIR}/src/surface/windows)
+add_executable(gui_forms_doc_examples_tests tests/doc_examples_tests.cpp)
+set_source_files_properties(tests/doc_examples_tests.cpp PROPERTIES
+    COMPILE_OPTIONS "-Wno-unused-variable;-Wno-missing-field-initializers")
+"""
+        return check.PchResolver(self.root / 'tests', {'cmake/sections/main.cmake': main},
+                                 {'GUI_FORMS_SOURCE_DIR': gui_forms.as_posix()})
+
+    def test_own_target_and_source_flags_from_cmake(self) -> None:
+        gui_forms: Path = self.root / 'gui_forms'
+        resolver: check.PchResolver = self.resolver(gui_forms)
+        flags: list[str] = check.borrowed_flags('tests/bundled_font_set_tests.cpp', 'gui_forms_bundled_font_set_tests_objects',
+                                                resolver, None)
+        self.assertEqual(flags, [f'-I{gui_forms.as_posix()}/src/surface/windows',
+                                 f'-DGUI_FORMS_TEST_FONT_DIRECTORY="{gui_forms.as_posix()}/assets/fonts"'])
+        self.assertEqual(check.borrowed_flags('tests/doc_examples_tests.cpp', None, resolver, None),
+                         ['-Wno-unused-variable', '-Wno-missing-field-initializers'])
+
+    def test_test_cache_usage_requirements_follow_links_and_aliases(self) -> None:
+        loader: str = """add_library(gui_forms_core STATIC IMPORTED GLOBAL)
+_gf_tc_property(gui_forms_core INTERFACE_INCLUDE_DIRECTORIES [==[$<BUILD_INTERFACE:@GF_TC_SOURCE@/include>;$<INSTALL_INTERFACE:include>]==])
+_gf_tc_property(gui_forms_core INTERFACE_LINK_LIBRARIES [==[gui_forms_lab;$<LINK_ONLY:stxlib::boundary>]==])
+_gf_tc_property(gui_forms_lab INTERFACE_INCLUDE_DIRECTORIES [==[@GF_TC_SOURCE@/lab/include;@GF_TC_BINARY@/generated]==])
+_gf_tc_property(gui_forms_lab INTERFACE_COMPILE_DEFINITIONS [==[GUI_FORMS_LAB=1;$<$<PLATFORM_ID:Linux>:X11_ONLY>]==])
+add_library(GUIForms::Core ALIAS gui_forms_core)
+"""
+        cache: check.TestCacheModel = check.TestCacheModel(loader, '/m4/gui_forms', '/m4/build')
+        folders, definitions, options = cache.usage(['GUIForms::Core'])
+        self.assertEqual(folders, [('/m4/gui_forms/include', False), ('/m4/gui_forms/lab/include', False),
+                                   ('/m4/build/generated', False)])
+        self.assertEqual(definitions, ['GUI_FORMS_LAB=1'])
+        self.assertEqual(options, [])
+
+    def test_packaged_stxlib_and_gui_forms_headers_give_way_to_the_checkouts(self) -> None:
+        stxlib: Path = self.root / 'stxlib'
+        gui_forms: Path = self.root / 'gui_forms'
+        package: Path = self.root / 'cache/build/stx-package/stx/include'
+        prefix: Path = self.root / 'cache/prefix/include'
+        folder: Path
+        for folder in (stxlib / 'include/stxlib', gui_forms / 'include/gui_forms', package / 'stxlib', prefix / 'gui_forms'):
+            folder.mkdir(parents=True)
+        stx: list[str] = [(stxlib / 'include').as_posix(), package.as_posix()]
+        replace = check.folder_replacer(stxlib, gui_forms, stx)
+        self.assertEqual(replace(package.as_posix()), stx)
+        self.assertEqual(replace(prefix.as_posix()), [(gui_forms / 'include').as_posix()])
+        self.assertEqual(replace((stxlib / 'include').as_posix()), [(stxlib / 'include').as_posix()])
+        self.assertEqual(replace('/elsewhere'), ['/elsewhere'])
+        resolver: check.PchResolver = check.PchResolver(self.root / 'tests', {
+            'CMakeLists.txt': f'add_executable(t a.cpp)\ntarget_include_directories(t PRIVATE {package.as_posix()})\n'})
+        self.assertEqual(check.borrowed_flags('a.cpp', 't', resolver, None, replace),
+                         [f'-I{stx[0]}', f'-I{stx[1]}'])
+
+    def test_extra_flags_go_before_the_added_ones_without_repeats(self) -> None:
+        source: Path = self.root / 'gui_forms'
+        (source / 'src').mkdir(parents=True)
+        (source / 'src/a.cpp').write_text('int a;\n')
+        entry: dict[str, object] = {'directory': '', 'file': (source / 'src/a.cpp').as_posix(), 'templated': 'src/b.cpp',
+                                    'arguments': ['clang++', '-Iinc', '-c', (source / 'src/a.cpp').as_posix()],
+                                    'extra_arguments': ['-Iinc', '-Inew', '-isystem', '/s', '-DX=1']}
+        jobs: list[check.Job]
+        jobs, _ = check.select_jobs([entry], False, path_map(), CLANG, CLANGXX, source, set(), set(), True,
+                                    check.read_text, [])
+        self.assertEqual(jobs[0].arguments, [CLANGXX, '-Iinc', (source / 'src/a.cpp').as_posix(), '-Inew', '-isystem', '/s',
+                                             '-DX=1', *check.ADDED])
+        self.assertTrue(jobs[0].advisory)
+
+    def test_no_compile_lines_is_not_a_clean_result(self) -> None:
+        self.assertFalse(check.has_compile_lines([]))
+        self.assertFalse(check.has_compile_lines([sample()[2]]))
+        self.assertTrue(check.has_compile_lines([sample()[0]]))
+
+    def test_stxlib_reference_models_are_excluded(self) -> None:
+        stxlib: Path = self.root / 'stxlib'
+        self.assertTrue(check.stxlib_excluded(stxlib, (stxlib / 'tests/reference/atomic_pool.c').as_posix()))
+        self.assertFalse(check.stxlib_excluded(stxlib, (stxlib / 'tests/thread_pool_conformance.cpp').as_posix()))
 
 
 if __name__ == '__main__':

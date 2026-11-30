@@ -442,6 +442,54 @@ class Job:
     # list): reported, never compiled, and the run exits 2.
     error: str | None = None
 
+    @property
+    def advisory(self) -> bool:
+        """Compiled on a neighbour's flags, not its own CI line: its result
+        is listed apart and never counts."""
+        return self.templated is not None
+
+
+# Generator expressions the flag model keeps (condition -> true), for the
+# Windows target in Release; any other condition is false and its value
+# dropped (the precompile header model refuses them instead).
+GENEX_TRUE: frozenset[str] = frozenset({'COMPILE_LANGUAGE:CXX', 'CONFIG:Release', 'PLATFORM_ID:Windows',
+                                        'CXX_COMPILER_ID:Clang', 'C_COMPILER_ID:Clang', '1', 'WIN32'})
+
+
+def loose_genex(value: str, language: str = 'CXX') -> str:
+    """value with generator expressions evaluated loosely (see GENEX_TRUE)."""
+    pattern: re.Pattern[str] = re.compile(r'\$<([^<>]*)>')
+    rounds: int
+    for rounds in range(20):
+        found: re.Match[str] | None = pattern.search(value)
+        if found is None:
+            break
+        body: str = found.group(1)
+        replacement: str
+        head, _, rest = body.partition(':')
+        if head in ('BUILD_INTERFACE', 'LINK_ONLY', 'BUILD_LOCAL_INTERFACE'):
+            replacement = rest
+        elif head in ('INSTALL_INTERFACE', 'TARGET_PROPERTY', 'TARGET_FILE', 'TARGET_OBJECTS'):
+            replacement = ''
+        elif body.startswith('COMPILE_LANGUAGE:'):
+            replacement = '1' if language in rest.split(',') else '0'
+        elif body.startswith(('CONFIG:', 'PLATFORM_ID:', 'CXX_COMPILER_ID:', 'C_COMPILER_ID:')):
+            replacement = '1' if body in GENEX_TRUE else '0'
+        elif head in ('1', '0') and ':' in body:
+            replacement = rest if head == '1' else ''
+        elif head == 'NOT':
+            replacement = '0' if rest == '1' else '1'
+        elif head == 'BOOL':
+            replacement = '1' if rest not in ('', '0', 'OFF', 'FALSE', 'NO') else '0'
+        else:
+            replacement = ''
+        value = value[:found.start()] + replacement + value[found.end():]
+    return value
+
+
+def cmake_list(value: str) -> list[str]:
+    return [item for item in value.split(';') if item]
+
 
 def strip_cmake_comments(text: str) -> str:
     """CMake text without # and #[[ ]] comments (quoted strings kept)."""
@@ -486,12 +534,24 @@ def cmake_commands(text: str) -> list[tuple[str, list[str]]]:
         current: list[str] = []
         arguments: list[str] = []
         present: bool = False
+        inner: bool = False
         while index < len(clean) and depth > 0:
             character: str = clean[index]
-            if character == '"' and clean[index - 1] != '\\':
-                quoted = not quoted
+            escaped: bool = clean[index - 1] == '\\'
+            if character == '"' and not escaped and not quoted and not inner and not current and not present:
+                # A quoted argument: its quotes are not part of it.
+                quoted = True
                 present = True
+            elif character == '"' and not escaped and quoted:
+                quoted = False
             elif quoted:
+                current.append(character)
+            elif character == '"' and not escaped:
+                # A quote inside an unquoted argument stays (CMake's legacy
+                # form, as in NAME="value"), and so does the text it quotes.
+                inner = not inner
+                current.append(character)
+            elif inner:
                 current.append(character)
             elif character == '(':
                 depth += 1
@@ -541,12 +601,22 @@ class PchResolver:
     folders; CMAKE_CURRENT_SOURCE_DIR is a CMakeLists.txt's folder, and the
     tree's root in an included .cmake file. Anything else is a PchError."""
 
-    def __init__(self, root: Path, files: dict[str, str]) -> None:
+    def __init__(self, root: Path, files: dict[str, str], known: dict[str, str] | None = None) -> None:
         self.root: Path = root
+        self.known: dict[str, str] = dict(known or {})
         self.literal: dict[str, list[PchCall]] = {}
         self.reuse: dict[str, str] = {}
         self.dynamic: list[PchCall] = []
         self.sources: dict[str, list[str]] = {}
+        # The flag model of literal targets and sources, for files compiled
+        # on a neighbour's line: link libraries, include folders (folder,
+        # system), definitions, options; a source's own options/definitions.
+        self.links: dict[str, list[str]] = {}
+        self.include_directories: dict[str, list[tuple[str, bool]]] = {}
+        self.definitions: dict[str, list[str]] = {}
+        self.options: dict[str, list[str]] = {}
+        self.source_options: dict[str, list[str]] = {}
+        self.source_definitions: dict[str, list[str]] = {}
         relative: str
         text: str
         for relative, text in sorted(files.items()):
@@ -555,10 +625,11 @@ class PchResolver:
     def read(self, relative: str, text: str) -> None:
         path: Path = self.root / relative
         directory: Path = path.parent if path.name == 'CMakeLists.txt' else self.root
-        variables: dict[str, str] = {'CMAKE_CURRENT_SOURCE_DIR': directory.as_posix(),
-                                     'CMAKE_CURRENT_LIST_DIR': path.parent.as_posix(),
-                                     'CMAKE_SOURCE_DIR': self.root.as_posix(),
-                                     'PROJECT_SOURCE_DIR': self.root.as_posix()}
+        variables: dict[str, str] = dict(self.known)
+        variables.update({'CMAKE_CURRENT_SOURCE_DIR': directory.as_posix(),
+                          'CMAKE_CURRENT_LIST_DIR': path.parent.as_posix(),
+                          'CMAKE_SOURCE_DIR': self.root.as_posix(),
+                          'PROJECT_SOURCE_DIR': self.root.as_posix()})
         name: str
         arguments: list[str]
         for name, arguments in cmake_commands(text):
@@ -580,6 +651,70 @@ class PchResolver:
                     self.sources.setdefault(key, []).append(arguments[0])
             elif name == 'target_precompile_headers' and len(arguments) >= 2:
                 self.record(arguments, variables, directory)
+            elif name in ('target_link_libraries', 'target_include_directories', 'target_compile_definitions',
+                          'target_compile_options') and arguments and '${' not in arguments[0]:
+                self.record_flags(name, arguments, variables, directory)
+            elif name == 'set_source_files_properties' and 'PROPERTIES' in arguments:
+                self.record_source_properties(arguments, variables, directory)
+
+    def loose(self, value: str, variables: dict[str, str]) -> str | None:
+        """value with variables expanded, or None when one is unknown."""
+        try:
+            return self.expand(value, variables)
+        except PchError:
+            return None
+
+    def record_flags(self, name: str, arguments: list[str], variables: dict[str, str], directory: Path) -> None:
+        target: str = arguments[0]
+        system: bool = 'SYSTEM' in arguments[1:3]
+        item: str
+        for item in arguments[1:]:
+            if item in ('PRIVATE', 'PUBLIC', 'INTERFACE', 'SYSTEM', 'BEFORE', 'AFTER', 'LINK_PUBLIC', 'LINK_PRIVATE'):
+                continue
+            expanded: str | None = self.loose(item, variables)
+            if expanded is None:
+                continue
+            value: str
+            for value in cmake_list(loose_genex(expanded)):
+                if name == 'target_link_libraries':
+                    self.links.setdefault(target, []).append(value)
+                elif name == 'target_include_directories':
+                    folder: Path = Path(value) if Path(value).is_absolute() else directory / value
+                    self.include_directories.setdefault(target, []).append((folder.as_posix(), system))
+                elif name == 'target_compile_definitions':
+                    self.definitions.setdefault(target, []).append(value.removeprefix('-D'))
+                else:
+                    self.options.setdefault(target, []).append(value.removeprefix('SHELL:'))
+
+    def record_source_properties(self, arguments: list[str], variables: dict[str, str], directory: Path) -> None:
+        split: int = arguments.index('PROPERTIES')
+        files: list[str] = []
+        source: str
+        for source in arguments[:split]:
+            if source in ('DIRECTORY', 'TARGET_DIRECTORY'):
+                break
+            local: Path = Path(source) if Path(source).is_absolute() else directory / source
+            try:
+                files.append(local.resolve().relative_to(self.root.resolve()).as_posix())
+            except ValueError:
+                continue
+        pairs: list[str] = arguments[split + 1:]
+        index: int
+        for index in range(0, len(pairs) - 1, 2):
+            expanded: str | None = self.loose(pairs[index + 1], variables)
+            if expanded is None:
+                continue
+            values: list[str] = cmake_list(loose_genex(expanded))
+            store: dict[str, list[str]] | None = {'COMPILE_OPTIONS': self.source_options,
+                                                  'COMPILE_FLAGS': self.source_options,
+                                                  'COMPILE_DEFINITIONS': self.source_definitions}.get(pairs[index])
+            if store is None:
+                continue
+            if pairs[index] == 'COMPILE_FLAGS':
+                values = [flag for value in values for flag in value.split()]
+            relative: str
+            for relative in files:
+                store.setdefault(relative, []).extend(values)
 
     def record(self, arguments: list[str], variables: dict[str, str], directory: Path) -> None:
         target: str = arguments[0]
@@ -684,6 +819,117 @@ class PchResolver:
         return list(self.sources.get(relative, []))
 
 
+class TestCacheModel:
+    """The usage requirements of GUI.Forms' targets as a test cache's
+    GUIFormsTestCache.cmake records them raw (gui_forms tools/test_cache.py):
+    INTERFACE_INCLUDE_DIRECTORIES, INTERFACE_SYSTEM_INCLUDE_DIRECTORIES,
+    INTERFACE_COMPILE_DEFINITIONS, INTERFACE_COMPILE_OPTIONS and
+    INTERFACE_LINK_LIBRARIES (followed), with the cache's placeholders
+    replaced by the local source and build folders."""
+    PROPERTY: re.Pattern[str] = re.compile(r'_gf_tc_property\((\S+) (\w+) \[==\[(.*?)\]==\]\)', re.DOTALL)
+    ALIAS: re.Pattern[str] = re.compile(r'add_(?:library|executable)\(\s*(\S+)\s+ALIAS\s+(\S+)\s*\)')
+
+    def __init__(self, text: str, source: str, binary: str) -> None:
+        self.properties: dict[tuple[str, str], str] = {}
+        self.aliases: dict[str, str] = {}
+        found: re.Match[str]
+        for found in self.PROPERTY.finditer(text):
+            value: str = found.group(3).replace('@GF_TC_SOURCE@', source).replace('@GF_TC_BINARY@', binary)
+            self.properties[(found.group(1), found.group(2))] = value
+        for found in self.ALIAS.finditer(text):
+            self.aliases[found.group(1)] = found.group(2)
+
+    def known(self, target: str) -> bool:
+        target = self.aliases.get(target, target)
+        return any(key[0] == target for key in self.properties)
+
+    def usage(self, libraries: list[str]) -> tuple[list[tuple[str, bool]], list[str], list[str]]:
+        """(include folders with their system flag, definitions, options)
+        of libraries and everything they link."""
+        folders: list[tuple[str, bool]] = []
+        definitions: list[str] = []
+        options: list[str] = []
+        seen: set[str] = set()
+        pending: list[str] = list(libraries)
+        while pending:
+            library: str = self.aliases.get(pending[0], pending[0])
+            pending.pop(0)
+            if library in seen:
+                continue
+            seen.add(library)
+            system: set[str] = set(cmake_list(loose_genex(self.properties.get((library, 'INTERFACE_SYSTEM_INCLUDE_DIRECTORIES'), ''))))
+            folder: str
+            for folder in cmake_list(loose_genex(self.properties.get((library, 'INTERFACE_INCLUDE_DIRECTORIES'), ''))):
+                folders.append((folder, folder in system))
+            for folder in sorted(system):
+                folders.append((folder, True))
+            definitions += cmake_list(loose_genex(self.properties.get((library, 'INTERFACE_COMPILE_DEFINITIONS'), '')))
+            options += cmake_list(loose_genex(self.properties.get((library, 'INTERFACE_COMPILE_OPTIONS'), '')))
+            pending += cmake_list(loose_genex(self.properties.get((library, 'INTERFACE_LINK_LIBRARIES'), '')))
+        return folders, definitions, options
+
+
+def borrowed_flags(relative: str, target: str | None, resolver: PchResolver,
+                   cache: TestCacheModel | None,
+                   replace: Callable[[str], list[str]] = lambda folder: [folder]) -> list[str]:
+    """The flags a file's own target adds to a neighbour's line: its literal
+    include folders, definitions and options, those of the libraries it links
+    (from the test cache, when given), and the source's own properties. The
+    CI's progress line names a shared runner's object library
+    (<program>_objects); the program's CMake properties stand for it."""
+    names: list[str] = []
+    if target:
+        names += [target, target.removesuffix('_objects')]
+    names += resolver.targets_of(relative)
+    folders: list[tuple[str, bool]] = []
+    definitions: list[str] = []
+    options: list[str] = []
+    libraries: list[str] = []
+    name: str
+    for name in dict.fromkeys(names):
+        folders += resolver.include_directories.get(name, [])
+        definitions += resolver.definitions.get(name, [])
+        options += resolver.options.get(name, [])
+        libraries += resolver.links.get(name, [])
+    if cache is not None:
+        used: tuple[list[tuple[str, bool]], list[str], list[str]] = cache.usage(libraries)
+        folders += used[0]
+        definitions += used[1]
+        options += used[2]
+    definitions += resolver.source_definitions.get(relative, [])
+    options += resolver.source_options.get(relative, [])
+    flags: list[str] = []
+    folder: str
+    system: bool
+    for folder, system in folders:
+        local: str
+        for local in replace(folder):
+            flags += ['-isystem', local] if system else [f'-I{local}']
+    flags += [f'-D{definition}' for definition in definitions]
+    flags += options
+    return flags
+
+
+def folder_replacer(stxlib: Path | None, gui_forms: Path | None,
+                    stx_include: list[str]) -> Callable[[str], list[str]]:
+    """Include folders from a cache or package that hold another copy of
+    STXlib's or GUI.Forms' public headers give way to the checkouts: a folder
+    with a stxlib/ directory outside --stxlib becomes the stx include list
+    (which starts with <stxlib>/include), and one with a gui_forms/ directory
+    outside --gui-forms becomes <gui_forms>/include."""
+    def under(folder: Path, root: Path | None) -> bool:
+        return root is not None and (folder == root or root in folder.parents)
+
+    def replace(folder: str) -> list[str]:
+        path: Path = Path(folder)
+        if stxlib is not None and (path / 'stxlib').is_dir() and not under(path, stxlib):
+            return list(stx_include) or [(stxlib / 'include').as_posix()]
+        if gui_forms is not None and (path / 'gui_forms').is_dir() and not under(path, gui_forms):
+            return [(gui_forms / 'include').as_posix()]
+        return [folder]
+    return replace
+
+
 def pch_text(headers: list[str], language: str) -> str:
     """What CMake writes into cmake_pch.hxx (cmake_pch.h for C)."""
     lines: list[str] = ['/* generated by CMake */', '', PCH_PROLOGUE]
@@ -770,6 +1016,22 @@ def select_jobs(entries: list[dict[str, object]], windows: bool, paths: PathMap,
             jobs.append(Job(local, [], reason, str(templated) if templated else None, f'setup error: {failure}'))
             continue
         assert arguments is not None
+        extra: object = entry.get('extra_arguments')
+        if isinstance(extra, list) and extra:
+            present: set[str] = set(arguments)
+            added: list[str] = []
+            index: int = 0
+            while index < len(extra):
+                flag: str = str(extra[index])
+                if flag == '-isystem' and index + 1 < len(extra):
+                    if str(extra[index + 1]) not in present:
+                        added += [flag, str(extra[index + 1])]
+                    index += 2
+                    continue
+                if flag not in present:
+                    added.append(flag)
+                index += 1
+            arguments = arguments[:-len(ADDED)] + added + ADDED
         jobs.append(Job(local, arguments, reason, str(templated) if templated else None))
     return jobs, considered
 
@@ -874,6 +1136,19 @@ def configure_stxlib(stxlib: Path, gui_forms: Path, work: Path, overlay: Path, l
         tail: list[str] = read_text(log).splitlines()[-25:]
         raise SetupError(f'STXlib configure failed (rc={status}; {log}):\n' + '\n'.join(tail))
     return commands
+
+
+# STXlib sources its Windows target never compiles: the C reference models
+# the conformance tests compare against (POSIX threads; GenMC inputs).
+STXLIB_EXCLUDED: re.Pattern[str] = re.compile(r'^tests/reference/')
+
+
+def stxlib_excluded(stxlib: Path, file: str) -> bool:
+    try:
+        relative: str = Path(file).resolve().relative_to(stxlib.resolve()).as_posix()
+    except ValueError:
+        return False
+    return STXLIB_EXCLUDED.match(relative) is not None
 
 
 def github_repository(repository: Path) -> str:
@@ -1006,6 +1281,9 @@ def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
                         help='ci-commands: <Mac gui_forms build>/generated for the generated headers')
     parser.add_argument('--stx-include', type=Path, action='append', default=[],
                         help='ci-commands: the stx package include folder (default <--generated>/../stx-package/stx/include)')
+    parser.add_argument('--test-cache', type=Path,
+                        help='ci-commands: an unpacked GUI.Forms test cache whose GUIFormsTestCache.cmake gives the '
+                             'linked libraries\' usage requirements to files on borrowed lines')
     parser.add_argument('--map', action='append', default=[], metavar='CI_PREFIX=LOCAL',
                         help='ci-commands: an extra path rule (a regular expression over the CI path), first')
     return parser.parse_args(argv)
@@ -1051,9 +1329,16 @@ def check(arguments: argparse.Namespace) -> int:
             raise SetupError('stxlib mode reads GUI.Forms\' toolchain: pass --gui-forms')
         if not (arguments.lld / 'bin/lld-link').is_file():
             raise SetupError(f'no lld-link at {arguments.lld}/bin (--lld)')
+        # GUI.Forms' Windows build compiles STXlib as stx's subproject, its
+        # tests off; STXLIB_TESTS=ON (with -D) adds them, the C reference
+        # models under tests/reference/ excluded (they call pthreads).
+        definitions: list[str] = list(arguments.definitions)
+        if not any(definition.startswith('STXLIB_TESTS=') for definition in definitions):
+            definitions.append('STXLIB_TESTS=OFF')
         commands: Path = configure_stxlib(stxlib, gui_forms, work, overlay, arguments.llvm, arguments.lld,
-                                          arguments.definitions)
-        entries = json.loads(commands.read_text(encoding='utf-8'))
+                                          definitions)
+        entries = [entry for entry in json.loads(commands.read_text(encoding='utf-8'))
+                   if not stxlib_excluded(stxlib, str(entry.get('file', '')))]
         windows = False
     else:
         if gui_forms is not None:
@@ -1069,8 +1354,11 @@ def check(arguments: argparse.Namespace) -> int:
             locations['generated'] = [generated.as_posix()]
             if not arguments.stx_include and (generated.parent / 'stx-package/stx/include').is_dir():
                 arguments.stx_include = [generated.parent / 'stx-package/stx/include']
-        if arguments.stx_include:
-            locations['stx-include'] = [path.resolve().as_posix() for path in arguments.stx_include]
+        # The checkout's STXlib headers come before any packaged copy (a
+        # cached stx package holds the STXlib the CI's pin took, older than
+        # the batch's).
+        locations['stx-include'] = [(stxlib / 'include').as_posix()] + [
+            path.resolve().as_posix() for path in arguments.stx_include]
         index: int
         rule_text: str
         for index, rule_text in enumerate(arguments.map):
@@ -1094,20 +1382,53 @@ def check(arguments: argparse.Namespace) -> int:
         else:
             raise SetupError('ci-commands needs --compile-commands, --fetch or --log')
     paths: PathMap = PathMap(rules + DEFAULT_RULES, locations)
+    if windows and not has_compile_lines(entries):
+        repository: str = source.name
+        try:
+            repository = github_repository(source)
+        except SetupError:
+            pass
+        raise SetupError(f'no compile commands for {repository}: the input holds no C or C++ compile line '
+                         '(a log whose build failed no compile prints none). Land the compile_commands export '
+                         '(gui_forms/gui_forms_tests claude/win-syntax) and use --fetch, or use stxlib mode; '
+                         '0 files is not a clean result')
     writer: PchWriter | None = None
     resolver: PchResolver | None = None
+    cache: TestCacheModel | None = None
     if windows:
-        resolver = PchResolver(source, cmake_files(source))
+        known: dict[str, str] = {}
+        if gui_forms is not None:
+            known['GUI_FORMS_SOURCE_DIR'] = gui_forms.as_posix()
+        if 'generated' in locations:
+            known['GUI_FORMS_BINARY_DIR'] = Path(locations['generated'][0]).parent.as_posix()
+        resolver = PchResolver(source, cmake_files(source), known)
         writer = PchWriter(resolver, work / 'pch')
+        if arguments.test_cache is not None:
+            loader: Path = arguments.test_cache.resolve() / 'GUIFormsTestCache.cmake'
+            if not loader.is_file():
+                raise SetupError(f'no GUIFormsTestCache.cmake in {arguments.test_cache} (--test-cache)')
+            cache = TestCacheModel(read_text(loader),
+                                   known.get('GUI_FORMS_SOURCE_DIR', (loader.parent / 'source').as_posix()),
+                                   known.get('GUI_FORMS_BINARY_DIR', (loader.parent / 'build').as_posix()))
 
     changed: set[str] = set()
     included: set[str] = set()
     if not arguments.all:
         changed = changed_files(source, arguments.base)
         included = include_closure(changed, repository_includes(source))
+    skipped: list[str] = []
+    replace: Callable[[str], list[str]] = folder_replacer(stxlib, gui_forms, locations.get('stx-include', []))
     if windows and resolver is not None:
-        entries = entries + missing_entries(entries, paths, source, changed | included,
-                                            target_finder(resolver, logged_targets))
+        model: PchResolver = resolver
+        entries = entries + missing_entries(
+            entries, paths, source, changed | included, target_finder(resolver, logged_targets),
+            set(logged_targets) if arguments.log is not None else None,
+            lambda relative, target: borrowed_flags(relative, target, model, cache, replace), skipped)
+    if skipped:
+        print(f'win_syntax_check: {len(skipped)} changed or Windows sources skipped:')
+        note: str
+        for note in skipped:
+            print(f'  {note}')
     jobs: list[Job]
     considered: int
     missing: list[str] = []
@@ -1143,12 +1464,42 @@ def target_finder(resolver: PchResolver, logged: dict[str, str]) -> Callable[[st
     return find
 
 
+def compiler_driver(entry: dict[str, object]) -> str:
+    """The driver of an entry's line, after any launcher and its settings."""
+    arguments: list[str] = entry_arguments(entry, windows=True)
+    argument: str
+    for argument in arguments:
+        if driver_name(argument) not in LAUNCHERS and not LAUNCHER_SETTING.match(argument):
+            return driver_name(argument)
+    return ''
+
+
+def has_compile_lines(entries: list[dict[str, object]]) -> bool:
+    """Whether any entry is a C or C++ compile line."""
+    driver: str
+    for driver in map(compiler_driver, entries):
+        if driver in C_DRIVERS or driver in CXX_DRIVERS or driver.endswith(('clang', 'clang++')):
+            return True
+    return False
+
+
+def is_c_line(entry: dict[str, object]) -> bool:
+    driver: str = compiler_driver(entry)
+    return driver in C_DRIVERS or (driver.endswith('clang') and not driver.endswith('clang++'))
+
+
 def missing_entries(entries: list[dict[str, object]], paths: PathMap, source: Path, wanted: set[str],
-                    target_of: Callable[[str], str | None] = lambda relative: None) -> list[dict[str, object]]:
+                    target_of: Callable[[str], str | None] = lambda relative: None,
+                    compiled: set[str] | None = None,
+                    flags_of: Callable[[str, str | None], list[str]] | None = None,
+                    skipped: list[str] | None = None) -> list[dict[str, object]]:
     """Entries for the wanted sources the CI's commands do not name (a log
     names only what it printed; an export predates files added since), each
-    on the flags of the named file nearest it in the tree, and its own
-    target (target_of) for the precompile header."""
+    on the flags of the named file nearest it in the tree (a C file only on a
+    C line), its own target (target_of) for the precompile header, and the
+    flags its target adds (flags_of). A file the Windows build does not
+    compile is skipped with a note: with a log, one without a progress line
+    (compiled); otherwise one no CMake target lists."""
     recorded: list[tuple[str, dict[str, object]]] = []
     named: set[str] = set()
     entry: dict[str, object]
@@ -1162,14 +1513,29 @@ def missing_entries(entries: list[dict[str, object]], paths: PathMap, source: Pa
         recorded.append((relative, entry))
         named.add(relative)
     extra: list[dict[str, object]] = []
+    notes: list[str] = skipped if skipped is not None else []
     relative_path: str
     for relative_path in sorted(wanted - named):
         if Path(relative_path).suffix.lower() not in SOURCE_SUFFIXES or not (source / relative_path).is_file():
             continue
-        nearest: tuple[str, dict[str, object]] | None = nearest_entry(recorded, relative_path)
-        if nearest is not None:
-            extra.append(template_entry(nearest[1], nearest[0], (source / relative_path).as_posix(),
-                                        target_of(relative_path)))
+        target: str | None = target_of(relative_path)
+        if compiled is not None and relative_path not in compiled:
+            notes.append(f'{relative_path}: not compiled by the Windows build (no progress line in the log)')
+            continue
+        if compiled is None and target is None:
+            notes.append(f'{relative_path}: no CMake target lists it (a fixture or an example input?)')
+            continue
+        is_c: bool = Path(relative_path).suffix.lower() == '.c'
+        candidates: list[tuple[str, dict[str, object]]] = [
+            candidate for candidate in recorded if is_c_line(candidate[1]) == is_c]
+        nearest: tuple[str, dict[str, object]] | None = nearest_entry(candidates, relative_path)
+        if nearest is None:
+            notes.append(f'{relative_path}: no {"C" if is_c else "C++"} line to borrow flags from')
+            continue
+        made: dict[str, object] = template_entry(nearest[1], nearest[0], (source / relative_path).as_posix(), target)
+        if flags_of is not None:
+            made['extra_arguments'] = flags_of(relative_path, target)
+        extra.append(made)
     return extra
 
 
@@ -1190,18 +1556,33 @@ def run_jobs(jobs: list[Job], work: Path, parallel: int, timeout: int) -> int:
         (logs / log_name(outcome.job.file)).write_text(
             f'# {outcome.job.reason}' + (f'; flags of {outcome.job.templated}' if outcome.job.templated else '')
             + f'\n# {shlex.join(outcome.job.arguments)}\n# rc={outcome.status}\n{outcome.output}', encoding='utf-8')
-    for outcome in failed:
-        note: str = f' [flags of {outcome.job.templated}]' if outcome.job.templated else ''
-        print(f'{outcome.job.file}{note}: {first_error(outcome.output)}')
+    findings: list[Outcome] = [outcome for outcome in failed if not outcome.job.advisory]
+    setup: list[Job] = [job for job in broken if not job.advisory]
+    advisory_failed: list[Outcome] = [outcome for outcome in failed if outcome.job.advisory]
+    advisory_broken: list[Job] = [job for job in broken if job.advisory]
     job: Job
-    for job in broken:
-        note = f' [flags of {job.templated}]' if job.templated else ''
-        print(f'{job.file}{note}: {job.error}')
-    print(f'win_syntax_check: {len(failed)} failed, {len(outcomes) - len(failed)} passed'
-          + (f', {len(broken)} not run (setup error)' if broken else '') + f'; logs in {logs}')
-    if broken:
+    if findings or setup:
+        print('Findings (each file on its own CI compile line):')
+    for outcome in findings:
+        print(f'  {outcome.job.file}: {first_error(outcome.output)}')
+    for job in setup:
+        print(f'  {job.file}: {job.error}')
+    if advisory_failed or advisory_broken:
+        print('Advisory, not counted (files the CI\'s lines do not name, compiled on a neighbour\'s line '
+              'with their own target\'s flags added; a failure here may be the flags, not the code):')
+    for outcome in advisory_failed:
+        print(f'  {outcome.job.file} [flags of {outcome.job.templated}]: {first_error(outcome.output)}')
+    for job in advisory_broken:
+        print(f'  {job.file} [flags of {job.templated}]: {job.error}')
+    own: int = sum(1 for outcome in outcomes if not outcome.job.advisory)
+    borrowed: int = len(outcomes) - own
+    print(f'win_syntax_check: {len(findings)} of {own} files on their own lines failed'
+          + (f', {len(setup)} setup errors' if setup else '')
+          + (f'; advisory: {len(advisory_failed)} of {borrowed} failed' if borrowed or advisory_broken else '')
+          + (f', {len(advisory_broken)} not run' if advisory_broken else '') + f'; logs in {logs}')
+    if setup:
         return 2
-    return 1 if failed else 0
+    return 1 if findings else 0
 
 
 if __name__ == '__main__':
