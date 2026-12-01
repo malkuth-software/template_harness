@@ -77,5 +77,26 @@ class ToolchainUsesTheRuleTests(unittest.TestCase):
         self.assertNotIn('NOT _harness_lld_given_name STREQUAL _harness_lld_name', toolchain)
 
 
+class PortableProbeTests(unittest.TestCase):
+    """The configure-time probes run on native Windows hosts too, where
+    /dev/null does not exist (template_harness#30: clang++ -### refused it)."""
+
+    def test_no_harness_cmake_file_reads_dev_null(self) -> None:
+        for path in sorted((HARNESS / 'cmake').glob('*.cmake')):
+            with self.subTest(path=path.name):
+                self.assertNotIn('/dev/null', path.read_text(encoding='utf-8'))
+
+    def test_the_linker_probe_plans_a_real_source(self) -> None:
+        probe: str = (HARNESS / 'cmake' / 'llvm22-check-linker.cmake').read_text(encoding='utf-8')
+        self.assertIn('set(_harness_check_source "${CMAKE_BINARY_DIR}/CMakeFiles/harness_linker_probe.cpp")', probe)
+        self.assertIn('file(WRITE "${_harness_check_source}"', probe)
+        self.assertIn('"-###" "${_harness_check_source}"', probe)
+
+    def test_the_linker_probe_compares_windows_paths(self) -> None:
+        probe: str = (HARNESS / 'cmake' / 'llvm22-check-linker.cmake').read_text(encoding='utf-8')
+        self.assertIn('file(TO_CMAKE_PATH "${_harness_check_linker_path}" _harness_check_linker_path)', probe)
+        self.assertIn('if(NOT _harness_check_linker_path STREQUAL _harness_check_lld_path)', probe)
+
+
 if __name__ == '__main__':
     unittest.main()

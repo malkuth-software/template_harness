@@ -15,6 +15,11 @@ and new form. Provisional rows there may change without an entry.
   The triple is `CMAKE_<LANG>_COMPILER_TARGET`, else clang's
   `-print-target-triple` when Windows is the host or target. Tests:
   `harness/test_lld_name.py`.
+- `llvm22-check-linker.cmake` probes the link with a real source in the
+  build tree instead of `/dev/null`, which native Windows lacks
+  (template_harness#30: "no such file or directory: '/dev/null'"), and
+  compares the linker path clang prints as a CMake path (backslashes
+  unescaped, case ignored on Windows).
 
 ### Added
 - A push to main skips what the merged pull request's run already did on

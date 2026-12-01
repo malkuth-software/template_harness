@@ -60,8 +60,14 @@ if(CMAKE_LINKER_TYPE AND
                        "${CMAKE_${_harness_check_driver_language}_USING_LINKER_${CMAKE_LINKER_TYPE}}")
     list(PREPEND _harness_check_flags ${_harness_check_type_flags})
 endif()
+# The probe plans a link of a real source in the build tree, never the POSIX
+# null device, which a native Windows host lacks (template_harness#30: clang
+# there reported no such file). -### only plans the jobs, so nothing is
+# compiled or linked.
+set(_harness_check_source "${CMAKE_BINARY_DIR}/CMakeFiles/harness_linker_probe.cpp")
+file(WRITE "${_harness_check_source}" "int main() { return 0; }\n")
 execute_process(
-    COMMAND "${_harness_check_driver}" ${_harness_check_flags} "-###" -x c++ /dev/null
+    COMMAND "${_harness_check_driver}" ${_harness_check_flags} "-###" "${_harness_check_source}"
             -o "${CMAKE_BINARY_DIR}/CMakeFiles/harness_linker_probe"
     RESULT_VARIABLE _harness_check_result OUTPUT_VARIABLE _harness_check_output ERROR_VARIABLE _harness_check_jobs)
 # Each planned job is a line ' "<program>" "<argument>" ...'; the compile
@@ -80,7 +86,16 @@ if(NOT _harness_check_result EQUAL 0 OR NOT _harness_check_linker)
     message(FATAL_ERROR "The harness could not ask ${_harness_check_driver} which linker its links run "
                         "(harness/cmake/llvm22-check-linker.cmake): ${_harness_check_jobs}")
 endif()
-if(NOT _harness_check_linker STREQUAL HARNESS_LLD)
+# On Windows the driver prints a path with each backslash doubled (C escaping)
+# and in either slash style or case; compare CMake paths, ignoring case there.
+string(REPLACE "\\\\" "\\" _harness_check_linker_path "${_harness_check_linker}")
+file(TO_CMAKE_PATH "${_harness_check_linker_path}" _harness_check_linker_path)
+file(TO_CMAKE_PATH "${HARNESS_LLD}" _harness_check_lld_path)
+if(CMAKE_HOST_WIN32)
+    string(TOLOWER "${_harness_check_linker_path}" _harness_check_linker_path)
+    string(TOLOWER "${_harness_check_lld_path}" _harness_check_lld_path)
+endif()
+if(NOT _harness_check_linker_path STREQUAL _harness_check_lld_path)
     message(FATAL_ERROR "The harness links with lld of the compiler's release, ${HARNESS_LLD} "
                         "(harness/cmake/llvm22.cmake), but this configure's links run ${_harness_check_linker}. Remove the "
                         "setting that chooses it (CMAKE_LINKER_TYPE, -fuse-ld or --ld-path in "
