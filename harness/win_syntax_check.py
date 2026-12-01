@@ -67,7 +67,6 @@ import sys
 from typing import Callable, Iterable
 
 LLVM_PREFIX: Path = Path('/opt/homebrew/opt/llvm@22')
-LLD_PREFIX: Path = Path('/opt/homebrew/opt/lld@22')
 # libc++'s version macro for the pinned release (include/c++/v1/__config).
 LIBCXX_VERSION: str = '220108'
 TARGET: str = 'x86_64-pc-windows-msvc'
@@ -1248,18 +1247,42 @@ def make_overlay(homebrew_v1: Path, config_site: Path, prefix: Path) -> Path:
     return prefix
 
 
-def cross_wrapper(path: Path, toolchain: Path, llvm: Path, lld: Path) -> Path:
+def find_lld_link(llvm: Path, lld: Path | None) -> Path | None:
+    """lld-link in the order GUI.Forms' cmake/llvm22-windows-msvc.cmake and
+    tools/own_runtime.py search: --lld (a prefix with bin/lld-link, or the
+    program); GUI_FORMS_LLD_LINK; beside clang (<llvm>/bin); Homebrew's lld@22
+    keg beside llvm@22 (<prefix>/opt/llvm@22 -> <prefix>/opt/lld@22, also
+    from <prefix>/Cellar/llvm@22/<version>); then PATH. None when absent."""
+    if lld is not None:
+        return lld if lld.is_file() else lld / 'bin/lld-link'
+    given: str = os.environ.get('GUI_FORMS_LLD_LINK', '')
+    if given:
+        return Path(given)
+    real: Path = llvm.resolve()
+    candidates: list[Path] = [llvm / 'bin/lld-link', real / 'bin/lld-link', llvm.parent / 'lld@22/bin/lld-link']
+    if len(real.parents) >= 3:
+        candidates.append(real.parents[2] / 'opt/lld@22/bin/lld-link')
+    candidate: Path
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    on_path: str | None = shutil.which('lld-link')
+    return Path(on_path) if on_path else None
+
+
+def cross_wrapper(path: Path, toolchain: Path, llvm: Path, lld_link: Path) -> Path:
     """A toolchain file naming the Windows system and this host's llvm@22 and
-    lld@22, then reading GUI.Forms' toolchain. The tools are cache entries set
-    here, not on the command line: every try_compile project rereads this file
-    with a fresh cache, and the toolchain looks for lld-link beside clang."""
+    lld-link, then reading GUI.Forms' toolchain. The tools are cache entries
+    set here, as tools/own_runtime.py's cross wrappers set them, not on the
+    command line: every try_compile project rereads this file with a fresh
+    cache, and a -D still wins (no FORCE)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('# Written by template_harness harness/win_syntax_check.py.\n'
                     'set(CMAKE_SYSTEM_NAME Windows)\n'
                     'set(CMAKE_SYSTEM_PROCESSOR AMD64)\n'
                     f'set(_gf_clang "{(llvm / "bin/clang").as_posix()}" CACHE FILEPATH "LLVM C driver")\n'
                     f'set(_gf_clangxx "{(llvm / "bin/clang++").as_posix()}" CACHE FILEPATH "LLVM C++ driver")\n'
-                    f'set(_gf_lld_link "{(lld / "bin/lld-link").as_posix()}" CACHE FILEPATH "LLVM COFF linker")\n'
+                    f'set(_gf_lld_link "{lld_link.as_posix()}" CACHE FILEPATH "LLVM COFF linker")\n'
                     'set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)\n'
                     f'include("{toolchain.as_posix()}")\n', encoding='utf-8')
     return path
@@ -1276,12 +1299,12 @@ def stxlib_configure_command(stxlib: Path, build: Path, wrapper: Path, overlay: 
             '-DCMAKE_CXX_COMPILER_LAUNCHER=', *[f'-D{definition}' for definition in definitions]]
 
 
-def configure_stxlib(stxlib: Path, gui_forms: Path, work: Path, overlay: Path, llvm: Path, lld: Path,
+def configure_stxlib(stxlib: Path, gui_forms: Path, work: Path, overlay: Path, llvm: Path, lld_link: Path,
                      definitions: list[str]) -> Path:
     toolchain: Path = gui_forms / GUI_FORMS_TOOLCHAIN
     if not toolchain.is_file():
         raise SetupError(f'no {GUI_FORMS_TOOLCHAIN} in {gui_forms} (--gui-forms)')
-    wrapper: Path = cross_wrapper(work / 'windows-cross.cmake', toolchain, llvm, lld)
+    wrapper: Path = cross_wrapper(work / 'windows-cross.cmake', toolchain, llvm, lld_link)
     build: Path = work / 'stxlib-build'
     command: list[str] = stxlib_configure_command(stxlib, build, wrapper, overlay, definitions)
     log: Path = work / 'configure.log'
@@ -1425,7 +1448,8 @@ def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument('--timeout', type=int, default=600, help='seconds per file')
     parser.add_argument('--work', type=Path, help='scratch folder (default <source>/.build/win-syntax)')
     parser.add_argument('--llvm', type=Path, default=LLVM_PREFIX)
-    parser.add_argument('--lld', type=Path, default=LLD_PREFIX)
+    parser.add_argument('--lld', type=Path, help='lld-link, or a prefix with bin/lld-link (default: beside clang, '
+                        'GUI_FORMS_LLD_LINK, Homebrew\'s lld@22 beside --llvm, then PATH)')
     parser.add_argument('-D', dest='definitions', action='append', default=[], metavar='NAME=VALUE',
                         help='stxlib: an extra CMake cache definition')
     parser.add_argument('--compile-commands', type=Path, help='ci-commands: a compile_commands.json from Windows CI')
@@ -1483,15 +1507,18 @@ def check(arguments: argparse.Namespace) -> int:
     if arguments.mode == 'stxlib':
         if gui_forms is None:
             raise SetupError('stxlib mode reads GUI.Forms\' toolchain: pass --gui-forms')
-        if not (arguments.lld / 'bin/lld-link').is_file():
-            raise SetupError(f'no lld-link at {arguments.lld}/bin (--lld)')
+        lld_link: Path | None = find_lld_link(arguments.llvm, arguments.lld)
+        if lld_link is None or not lld_link.is_file():
+            looked: str = str(lld_link) if lld_link else "beside clang, in lld@22 beside --llvm and on PATH"
+            raise SetupError(f'no lld-link ({looked}): install Homebrew\'s lld@22, or pass --lld or set '
+                             'GUI_FORMS_LLD_LINK')
         # GUI.Forms' Windows build compiles STXlib as stx's subproject, its
         # tests off; STXLIB_TESTS=ON (with -D) adds them, the C reference
         # models under tests/reference/ excluded (they call pthreads).
         definitions: list[str] = list(arguments.definitions)
         if not any(definition.startswith('STXLIB_TESTS=') for definition in definitions):
             definitions.append('STXLIB_TESTS=OFF')
-        commands: Path = configure_stxlib(stxlib, gui_forms, work, overlay, arguments.llvm, arguments.lld,
+        commands: Path = configure_stxlib(stxlib, gui_forms, work, overlay, arguments.llvm, lld_link,
                                           definitions)
         entries = [entry for entry in json.loads(commands.read_text(encoding='utf-8'))
                    if not stxlib_excluded(stxlib, str(entry.get('file', '')))]
