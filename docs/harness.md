@@ -87,6 +87,9 @@ to every configure. On macOS and Linux the toolchain file:
   beside clang, through clang's symbolic link, or in Homebrew's `lld@22`
   keg. `HARNESS_LLD` names another lld, whose release must still equal
   clang's;
+- names that lld by the target triple (`llvm22-lld-name.cmake`): `ld64.lld`
+  on macOS, `ld.lld` on Linux and for `*-windows-gnu` (MSYS2 CLANG64),
+  `lld-link` for `*-windows-msvc`; a Windows `.exe` suffix is ignored;
 - passes `-fuse-ld=lld --ld-path=<lld>` on every link (and
   `-adhoc_codesign` on macOS) and sets `CMAKE_LINKER`, and
   `CMAKE_LINKER_TYPE` on CMake 3.29 and later;

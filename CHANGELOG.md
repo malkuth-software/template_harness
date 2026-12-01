@@ -6,6 +6,16 @@ and new form. Provisional rows there may change without an entry.
 
 ## Unreleased
 
+### Fixed
+- `llvm22.cmake` names the lld program by the target triple, not the host
+  alone (`harness/cmake/llvm22-lld-name.cmake`): `ld64.lld` on macOS,
+  `ld.lld` on Linux and for `*-windows-gnu` (MSYS2 CLANG64), `lld-link` for
+  `*-windows-msvc`, and a Windows program's `.exe` no longer fails the
+  check (template_harness#30: `…/clang64/bin/ld.lld.exe` was refused).
+  The triple is `CMAKE_<LANG>_COMPILER_TARGET`, else clang's
+  `-print-target-triple` when Windows is the host or target. Tests:
+  `harness/test_lld_name.py`.
+
 ### Added
 - A push to main skips what the merged pull request's run already did on
   the same tree (owner, 2026-11-30: "it runs once on the actual merge and

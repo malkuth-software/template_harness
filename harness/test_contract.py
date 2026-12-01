@@ -33,6 +33,7 @@ CONTRACT_FILES: tuple[str, ...] = (
     'harness/check_lifetime_rules.py',
     'harness/cmake/llvm22.cmake',
     'harness/cmake/llvm22-check-linker.cmake',
+    'harness/cmake/llvm22-lld-name.cmake',
     'checkpoint/checkpoint.py',
     'bootstrap.sh',
     'bootstrap.ps1',
