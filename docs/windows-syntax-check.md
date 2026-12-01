@@ -12,8 +12,11 @@ read-only, through `gh`), and it links and runs nothing.
 
 ## What it needs
 
-- Homebrew `llvm@22` 22.1.8 and `lld@22` (`/opt/homebrew/opt/llvm@22`,
-  `/opt/homebrew/opt/lld@22`; `--llvm`, `--lld` to change them), CMake and
+- Homebrew `llvm@22` 22.1.8 and `lld@22` (`/opt/homebrew/opt/llvm@22`;
+  `--llvm` to change it). lld-link is looked up as GUI.Forms' toolchain and
+  `tools/own_runtime.py` look it up: `--lld` (the program, or a prefix with
+  `bin/lld-link`), the `GUI_FORMS_LLD_LINK` environment variable, beside
+  clang, Homebrew's `lld@22` beside `llvm@22`, then PATH. CMake and
   Ninja for the `stxlib` mode, and `gh` signed in for `--fetch`.
 - An STXlib checkout with `tools/windows_libcxx/__config_site`, the Windows
   libc++ build's `__config_site`. The script lays it over Homebrew's

@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -331,12 +332,38 @@ class SetupTests(unittest.TestCase):
     def test_cross_wrapper_names_windows_and_the_tools_before_the_toolchain(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path: Path = check.cross_wrapper(Path(directory) / 'w.cmake', Path('/g/cmake/llvm22-windows-msvc.cmake'),
-                                             Path('/opt/homebrew/opt/llvm@22'), Path('/opt/homebrew/opt/lld@22'))
+                                             Path('/opt/homebrew/opt/llvm@22'), Path('/opt/homebrew/opt/lld@22/bin/lld-link'))
             lines: list[str] = path.read_text().splitlines()
             self.assertIn('set(CMAKE_SYSTEM_NAME Windows)', lines)
             self.assertIn('set(CMAKE_SYSTEM_PROCESSOR AMD64)', lines)
             self.assertIn('set(_gf_lld_link "/opt/homebrew/opt/lld@22/bin/lld-link" CACHE FILEPATH "LLVM COFF linker")', lines)
             self.assertEqual(lines[-1], 'include("/g/cmake/llvm22-windows-msvc.cmake")')
+
+    def test_lld_link_lookup_follows_the_toolchain_order(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            prefix: Path = Path(directory).resolve()
+            cellar: Path = prefix / 'Cellar/llvm@22/22.1.8'
+            (cellar / 'bin').mkdir(parents=True)
+            (prefix / 'opt').mkdir()
+            (prefix / 'opt/llvm@22').symlink_to(cellar)
+            lld: Path = prefix / 'Cellar/lld@22/22.1.8/bin/lld-link'
+            lld.parent.mkdir(parents=True)
+            lld.write_text('')
+            (prefix / 'opt/lld@22').symlink_to(lld.parent.parent)
+            with unittest.mock.patch.dict(os.environ, {'PATH': ''}):
+                os.environ.pop('GUI_FORMS_LLD_LINK', None)
+                self.assertEqual(check.find_lld_link(prefix / 'opt/llvm@22', None),
+                                 prefix / 'opt/lld@22/bin/lld-link')
+                self.assertEqual(check.find_lld_link(cellar, None), prefix / 'opt/lld@22/bin/lld-link')
+                beside: Path = cellar / 'bin/lld-link'
+                beside.write_text('')
+                self.assertEqual(check.find_lld_link(prefix / 'opt/llvm@22', None),
+                                 prefix / 'opt/llvm@22/bin/lld-link')
+                self.assertEqual(check.find_lld_link(cellar, prefix / 'x'), prefix / 'x/bin/lld-link')
+                self.assertEqual(check.find_lld_link(cellar, lld), lld)
+                beside.unlink()
+                os.environ['GUI_FORMS_LLD_LINK'] = '/given/lld-link'
+                self.assertEqual(check.find_lld_link(cellar, None), Path('/given/lld-link'))
 
     def test_stxlib_configure_exports_commands_and_links_nothing(self) -> None:
         command: list[str] = check.stxlib_configure_command(Path('/s'), Path('/w/b'), Path('/w/x.cmake'), Path('/w/o'),
