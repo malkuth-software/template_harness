@@ -135,6 +135,17 @@ audits Mach-O images under the roots. `--compiler` is required with
 `install_linux_ci_packages.sh <profile> <archive directory>`: installs one
 of the project's Ubuntu package profiles.
 
+### `harness/win_syntax_check.py`
+
+`win_syntax_check.py {stxlib,ci-commands} [--source DIR] [--stxlib DIR]
+[--gui-forms DIR] [--base REF] [--all] [--jobs N] [--timeout S] [--work DIR]
+[--llvm DIR] [--lld DIR]`. With `stxlib`, `-D NAME=VALUE` is repeatable.
+With `ci-commands`, give one of `--compile-commands FILE`,
+`--fetch [--branch B]` or `--log FILE`, and optionally `--generated DIR`,
+`--stx-include DIR` (repeatable), `--test-cache DIR` and `--map REGEX=LOCAL` (repeatable).
+Compiles the Windows sources with `-fsyntax-only` on a Mac; exit 0 no findings,
+1 a file on its own CI line failed (files on borrowed lines are advisory), 2 setup error ([The Windows syntax check](windows-syntax-check.md)).
+
 ### `harness/lockstep.py`
 
 Global option `--root DIR` (default: `HARNESS_LOCKSTEP_ROOT`, else
@@ -157,6 +168,7 @@ Global option `--root DIR` (default: `HARNESS_LOCKSTEP_ROOT`, else
 | `harness/ci_promote.py` | `{lookup,archive,seed,restore-seed} [--platform P]` |
 | `harness/ci_sanitizer_seed.py` | `{find,restore,pack} [--artifact-id N]` |
 | `harness/ci_tree_receipt.py` | `write --kind K --out DIR [--build-record FILE] [--carried-from RUN] [--coverage {nothing,selected,everything}]`; `lookup --kind K --job NAME [--repo OWNER/NAME]` |
+| `harness/ci_main_coverage.py` | `write --kind K --out DIR [--source DIR]`; `lookup --kind K --workflow .github/workflows/NAME.yml [--job NAME]... [--needs-artifact NAME]... [--source DIR] [--repo OWNER/NAME]` (outputs `covered`, `producer-run`; see [Skipping the push to main](ci.md#skipping-the-push-to-main)) |
 | `harness/publish_cache.py` | `--platform P` (required) |
 | `harness/prune_cache_releases.py` | `[--repo OWNER/NAME] [--keep N] [--pinned FILE] [--apply]` (deletes only with `--apply`) |
 | `harness/native_tests.py` | `select --manifest FILE --build-dir DIR` |

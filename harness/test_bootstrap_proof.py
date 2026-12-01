@@ -379,7 +379,7 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(len(entries), len(bootstrap_proof.HOSTS))
         self.assertEqual(entries[0], {'project': 'gui_forms', 'runner': 'windows-2022', 'platform': 'windows-x64',
                                       'checkout': 'gui_forms', 'notes_branch': 'gui_forms',
-                                      'warm_cache': 'false'})
+                                      'warm_cache': 'false', 'harness_repository': '', 'harness_commit': ''})
         self.assertEqual(skipped, ['waiting: skipped, because its smoke script tools/ci_build.py is not on '
                                    'owner/waiting main yet'])
 
@@ -400,6 +400,11 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(lines[1], 'count=' + str(len(bootstrap_proof.HOSTS)))
         matrix: dict[str, list[dict[str, str]]] = json.loads(lines[0][len('matrix='):])
         self.assertEqual(matrix['include'][0]['project'], 'gui_forms')
+        # One runtime job each for macOS and Linux, for this harness (gui_forms has no lock in the fake).
+        self.assertEqual(json.loads(lines[2][len('runtimes='):]), {'include': [
+            {'runner': 'macos-15', 'platform': 'macos-arm64', 'harness_repository': '', 'harness_commit': ''},
+            {'runner': 'ubuntu-24.04', 'platform': 'linux-x64', 'harness_repository': '', 'harness_commit': ''}]})
+        self.assertEqual(lines[3], 'runtime_count=2')
         self.assertIn('- plan-paint: skipped, because malkuth-software/notes has no branch plan-paint yet',
                       summary.read_text(encoding='utf-8'))
         self.assertIn('::notice title=Bootstrap proof::plan-paint: skipped', printed.getvalue())
@@ -484,15 +489,17 @@ if __name__ == '__main__':
 
 
 class ReceiptLookup:
-    """Stands in for ci_tree_receipt.lookup: one passing run (11) for gui_forms on Windows."""
+    """Stands in for ci_main_coverage.covering_receipt: one passing run (11) for gui_forms on Windows."""
 
     def __init__(self, test: unittest.TestCase) -> None:
         self.test: unittest.TestCase = test
         self.looked_up: list[tuple[str, str, str | None]] = []
 
-    def lookup(self, github: object, kind: str, job: str, tree: str, current_run: int, workflow: str | None = None,
-               name: str | None = None) -> dict[str, object] | None:
-        self.looked_up.append((kind, job, workflow))
+    def lookup(self, github: object, kind: str, tree: str, current_run: int, workflow: str, jobs: list[str],
+               needed: list[str], name: str | None = None) -> dict[str, object] | None:
+        self.test.assertEqual(len(jobs), 1)
+        self.test.assertEqual(needed, [])
+        self.looked_up.append((kind, jobs[0], workflow))
         self.test.assertEqual((tree, current_run), ('t' * 40, 20))
         self.test.assertEqual(name, 'bootstrap-receipt-' + kind[len('bootstrap-'):] + '-' + tree)
         if kind == 'bootstrap-gui_forms-windows-x64':
@@ -571,7 +578,7 @@ class RepetitionTests(unittest.TestCase):
         arguments: argparse.Namespace = plan_arguments(harness_testing.REPOSITORY / 'projects', output, summary,
                                                        ['gui_forms'], skip_passed=True)
         receipts: ReceiptLookup = ReceiptLookup(self)
-        with mock.patch.object(bootstrap_proof.ci_tree_receipt, 'lookup', side_effect=receipts.lookup):
+        with mock.patch.object(bootstrap_proof.ci_main_coverage, 'covering_receipt', side_effect=receipts.lookup):
             with mock.patch.object(bootstrap_proof.ci_tree_receipt, 'git_field', return_value='t' * 40):
                 with contextlib.redirect_stdout(io.StringIO()):
                     bootstrap_proof.plan(arguments, self.ready())
@@ -588,11 +595,11 @@ class RepetitionTests(unittest.TestCase):
         entry: dict[str, str] = {'project': 'file_manager', 'runner': 'macos-15', 'platform': 'macos-arm64'}
         remaining: list[dict[str, str]]
         passed: list[str]
-        with mock.patch.object(bootstrap_proof.ci_tree_receipt, 'lookup',
+        with mock.patch.object(bootstrap_proof.ci_main_coverage, 'covering_receipt',
                                side_effect=subprocess.CalledProcessError(1, ['gh'])):
             with contextlib.redirect_stdout(io.StringIO()):
                 remaining, passed = bootstrap_proof.passed_entries(
-                    [entry], bootstrap_proof.ci_tree_receipt.GitHub('o/r'), 't' * 40, 20)
+                    [entry], bootstrap_proof.ci_main_coverage.GitHub('o/r'), 't' * 40, 20)
         self.assertEqual((remaining, passed), ([entry], []))
 
     def test_a_project_without_published_caches_keeps_a_warm_one(self) -> None:
@@ -604,6 +611,57 @@ class RepetitionTests(unittest.TestCase):
         self.assertEqual(sorted(set(entry['warm_cache'] for entry in entries)), ['true'])
         entries, skipped = bootstrap_proof.matrix_entries([reference], self.ready())
         self.assertEqual(sorted(set(entry['warm_cache'] for entry in entries)), ['false'])
+
+    def test_the_warm_cache_follows_the_project_file_the_bootstrap_reads(self) -> None:
+        reference: project.Project = project.load(harness_testing.REFERENCE_PROJECT)
+        commit: str = 'c' * 40
+        lock_text: str = '[harness]\nrepository = "malkuth-software/template_harness"\ncommit = "' + commit + '"\n'
+        pinned_file: str = 'malkuth-software/template_harness:' + commit + ':projects/gui_forms.toml'
+        lock_file: str = reference.repository + ':main:harness.lock'
+        # The pinned project file is this one, with and without its published cache.
+        published_text: str = harness_testing.REFERENCE_PROJECT.read_text(encoding='utf-8')
+        unpublished_text: str = '\n'.join(line for line in published_text.splitlines()
+                                          if not line.startswith('cache_asset_prefix')) + '\n'
+        files: dict[str, str] = {lock_file: lock_text, pinned_file: unpublished_text}
+        github: FakeGitHub = FakeGitHub(self.ready().paths, self.ready().branches, files)
+        pinned: lock.Lock | None = bootstrap_proof.pinned_harness(reference, github)
+        assert pinned is not None
+        self.assertEqual((pinned.repository, pinned.commit), ('malkuth-software/template_harness', commit))
+        # The pinned file names no published cache: warm, though this file names one.
+        self.assertFalse(bootstrap_proof.publishes_cache(reference, pinned, github))
+        files[pinned_file] = published_text
+        self.assertTrue(bootstrap_proof.publishes_cache(reference, pinned, github))
+        unpublished: project.Project = dataclasses.replace(reference, cache_asset_prefix=None)
+        self.assertTrue(bootstrap_proof.publishes_cache(unpublished, pinned, github))
+        # Without a pinned project file, or one that does not parse, this file decides.
+        del files[pinned_file]
+        self.assertFalse(bootstrap_proof.publishes_cache(unpublished, pinned, github))
+        files[pinned_file] = '[ci\n'
+        self.assertTrue(bootstrap_proof.publishes_cache(reference, pinned, github))
+        self.assertTrue(bootstrap_proof.publishes_cache(reference, None, github))
+        self.assertFalse(bootstrap_proof.publishes_cache(unpublished, None, github))
+        files[pinned_file] = unpublished_text
+        entries: list[dict[str, str]]
+        entries, _ = bootstrap_proof.matrix_entries([reference], github)
+        self.assertEqual(sorted(set(entry['warm_cache'] for entry in entries)), ['true'])
+        self.assertEqual(sorted(set(entry['harness_commit'] for entry in entries)), [commit])
+
+    def test_one_runtime_job_per_platform_and_pinned_harness(self) -> None:
+        def entry(name: str, platform: str, commit: str) -> dict[str, str]:
+            runners: dict[str, str] = {'macos-arm64': 'macos-15', 'linux-x64': 'ubuntu-24.04',
+                                       'windows-x64': 'windows-2022'}
+            return {'project': name, 'runner': runners[platform], 'platform': platform,
+                    'harness_repository': 'o/h' if commit else '', 'harness_commit': commit}
+        entries: list[dict[str, str]] = [entry('a', 'linux-x64', 'a' * 40), entry('a', 'macos-arm64', 'a' * 40),
+                                         entry('b', 'macos-arm64', 'a' * 40), entry('c', 'macos-arm64', ''),
+                                         entry('d', 'macos-arm64', 'd' * 40), entry('e', 'linux-x64', 'a' * 40),
+                                         entry('f', 'windows-x64', 'f' * 40)]
+        self.assertEqual(bootstrap_proof.runtime_entries(entries), [
+            {'runner': 'ubuntu-24.04', 'platform': 'linux-x64', 'harness_repository': 'o/h', 'harness_commit': 'a' * 40},
+            {'runner': 'macos-15', 'platform': 'macos-arm64', 'harness_repository': 'o/h', 'harness_commit': 'a' * 40},
+            {'runner': 'macos-15', 'platform': 'macos-arm64', 'harness_repository': '', 'harness_commit': ''},
+            {'runner': 'macos-15', 'platform': 'macos-arm64', 'harness_repository': 'o/h', 'harness_commit': 'd' * 40}])
+        self.assertEqual(bootstrap_proof.runtime_entries([entries[6]]), [])
 
     def test_the_receipt_names_the_checkout_tree(self) -> None:
         directory: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()

@@ -8,6 +8,13 @@ name: CI
 # Each job builds GUI.Forms from the source SDK pinned in gui_forms.lock
 # (fetch_sdk.py) into .harness-cache/, kept in an Actions cache keyed by the
 # lock and the compiler identity.
+#
+# Timeouts (the CI budget, template_harness docs/ci.md): a run takes 30
+# minutes, a job over 50 is a problem. With the install cache warm a native
+# job takes a few minutes; a cold one (a new lock or compiler) builds
+# GUI.Forms from source in about 35 minutes at most, so native has 50 and the
+# state-machine gate, which only configures, 40. Never raise them: a job that
+# no longer fits is split or cached.
 on:
   push:
     branches: [main]
@@ -43,7 +50,7 @@ jobs:
       linux_profile: consumer
       configure_command: python3 {{app}}/ci_build.py --configure-only --allow-network-inputs
       build_dir: .build/native-linux-x64/{{build_name}}
-      timeout_minutes: 90
+      timeout_minutes: 40
       install_cache_paths: |
         .harness-cache/gui-forms-[0-9]*
         !.harness-cache/*.work
@@ -74,7 +81,7 @@ jobs:
       project: template_harness/projects/{{app}}.toml
       linux_profile: consumer
       build_command: python {{app}}/ci_build.py --jobs 4 --allow-network-inputs
-      timeout_minutes: 90
+      timeout_minutes: 50
       install_cache_paths: |
         .harness-cache/gui-forms-[0-9]*
         !.harness-cache/*.work

@@ -15,6 +15,7 @@
 #     -DCMAKE_EXE_LINKER_FLAGS with a -fuse-ld or --ld-path of its own, or a
 #     CMAKE_LINKER_TYPE naming another linker, is caught here.
 include_guard(GLOBAL)
+include("${CMAKE_CURRENT_LIST_DIR}/llvm22-lld-name.cmake")
 get_property(_harness_check_in_try_compile GLOBAL PROPERTY IN_TRY_COMPILE)
 if(_harness_check_in_try_compile OR NOT HARNESS_LLD)
     return()
@@ -50,40 +51,18 @@ set(_harness_check_flag_text "${CMAKE_EXE_LINKER_FLAGS}")
 if(_harness_check_configuration)
     string(APPEND _harness_check_flag_text " ${CMAKE_EXE_LINKER_FLAGS_${_harness_check_configuration}}")
 endif()
-separate_arguments(_harness_check_flags UNIX_COMMAND "${_harness_check_flag_text}")
+# The flags split as the build's own command lines read them (Windows
+# quoting on a Windows host, so a backslash path survives).
+separate_arguments(_harness_check_flags NATIVE_COMMAND "${_harness_check_flag_text}")
 # CMAKE_LINKER_TYPE's flag, as CMake adds it to every link (CMake 3.29 and
 # later; a TOOL-mode type names a program rather than a flag).
 if(CMAKE_LINKER_TYPE AND
    DEFINED CMAKE_${_harness_check_driver_language}_USING_LINKER_${CMAKE_LINKER_TYPE} AND
    NOT CMAKE_${_harness_check_driver_language}_USING_LINKER_MODE STREQUAL "TOOL")
-    separate_arguments(_harness_check_type_flags UNIX_COMMAND
+    separate_arguments(_harness_check_type_flags NATIVE_COMMAND
                        "${CMAKE_${_harness_check_driver_language}_USING_LINKER_${CMAKE_LINKER_TYPE}}")
     list(PREPEND _harness_check_flags ${_harness_check_type_flags})
 endif()
-execute_process(
-    COMMAND "${_harness_check_driver}" ${_harness_check_flags} "-###" -x c++ /dev/null
-            -o "${CMAKE_BINARY_DIR}/CMakeFiles/harness_linker_probe"
-    RESULT_VARIABLE _harness_check_result OUTPUT_VARIABLE _harness_check_output ERROR_VARIABLE _harness_check_jobs)
-# Each planned job is a line ' "<program>" "<argument>" ...'; the compile
-# comes first, then the link (a dsymutil job, which only -g adds, is not
-# the link).
-string(REGEX MATCHALL "\n \"[^\"]+\"" _harness_check_programs "\n${_harness_check_output}\n${_harness_check_jobs}")
-set(_harness_check_linker "")
-foreach(_harness_check_program IN LISTS _harness_check_programs)
-    string(REGEX REPLACE "^\n \"([^\"]+)\"$" "\\1" _harness_check_program "${_harness_check_program}")
-    get_filename_component(_harness_check_program_name "${_harness_check_program}" NAME)
-    if(NOT _harness_check_program_name MATCHES "^dsymutil")
-        set(_harness_check_linker "${_harness_check_program}")
-    endif()
-endforeach()
-if(NOT _harness_check_result EQUAL 0 OR NOT _harness_check_linker)
-    message(FATAL_ERROR "The harness could not ask ${_harness_check_driver} which linker its links run "
-                        "(harness/cmake/llvm22-check-linker.cmake): ${_harness_check_jobs}")
-endif()
-if(NOT _harness_check_linker STREQUAL HARNESS_LLD)
-    message(FATAL_ERROR "The harness links with lld of the compiler's release, ${HARNESS_LLD} "
-                        "(harness/cmake/llvm22.cmake), but this configure's links run ${_harness_check_linker}. Remove the "
-                        "setting that chooses it (CMAKE_LINKER_TYPE, -fuse-ld or --ld-path in "
-                        "CMAKE_EXE_LINKER_FLAGS) or configure a fresh build tree.")
-endif()
+harness_check_planned_linker("${_harness_check_driver}" "${_harness_check_flags}" "${HARNESS_LLD}"
+                             "${CMAKE_HOST_SYSTEM_NAME}" "${CMAKE_BINARY_DIR}/CMakeFiles")
 message(STATUS "Linking with ${HARNESS_LLD}")

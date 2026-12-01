@@ -87,12 +87,18 @@ to every configure. On macOS and Linux the toolchain file:
   beside clang, through clang's symbolic link, or in Homebrew's `lld@22`
   keg. `HARNESS_LLD` names another lld, whose release must still equal
   clang's;
+- names that lld by the target triple (`llvm22-lld-name.cmake`): `ld64.lld`
+  on macOS, `ld.lld` on Linux and for `*-windows-gnu` (MSYS2 CLANG64),
+  `lld-link` for `*-windows-msvc`; a Windows `.exe` suffix is ignored;
 - passes `-fuse-ld=lld --ld-path=<lld>` on every link (and
   `-adhoc_codesign` on macOS) and sets `CMAKE_LINKER`, and
   `CMAKE_LINKER_TYPE` on CMake 3.29 and later;
 - installs `harness/cmake/llvm22-check-linker.cmake` as
   `CMAKE_PROJECT_INCLUDE`. After `project()`, it stops the configure,
-  naming the linker, if a link would run anything but that lld.
+  naming the linker, if a link would run anything but that lld. It asks
+  clang (`-###`, which runs nothing) to plan the link of a real source in
+  the build tree, and compares paths as programs: backslashes unescaped,
+  either slash, and on Windows `.exe` and case ignored.
 
 So lld is required on every platform. A product whose CI installs the
 toolchain itself installs lld beside clang: `brew install llvm@22 lld@22`
@@ -138,6 +144,9 @@ environment:
   checks a tree skip work an older run passed on the same tree. A receipt
   is trusted only from an older successful run of the product's own
   workflow, never a fork's.
+- `harness/ci_main_coverage.py` (`write`, `lookup`) lets a push to main skip
+  what the merged pull request's run already did on the same tree
+  ([Skipping the push to main](ci.md#skipping-the-push-to-main)).
 
 **Install caches.** `harness-native.yml` can cache installs a build makes
 under `HARNESS_CACHE` (`.harness-cache/` at the workspace root), such as a
@@ -153,6 +162,13 @@ table, on each host. It runs the real entry (`bootstrap.sh`, or
 would, then runs the full bootstrap, whose smoke build must pass, and the
 same again, which must change nothing. `harness/bootstrap_proof.py` plans
 the matrix and checks each run's output.
+
+No proof job builds what a cache brings: the macOS runtime is built by the
+workflow's `runtime` job (one per platform and harness a product pins), as
+is the static Linux runtime, and only
+restored by the proof, and a product's toolkit objects come from its
+published compiler cache, or, until its pinned project file names one, from
+a warm Actions cache ([The CI budget](ci.md#the-ci-budget)).
 
 It is not repeated needlessly. A pull request or push runs it only when a
 bootstrap input changed (the entries, the bootstrap, pin and restore

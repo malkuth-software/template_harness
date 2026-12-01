@@ -6,7 +6,55 @@ and new form. Provisional rows there may change without an entry.
 
 ## Unreleased
 
+### Fixed
+- `llvm22.cmake` names the lld program by the target triple, not the host
+  alone (`harness/cmake/llvm22-lld-name.cmake`): `ld64.lld` on macOS,
+  `ld.lld` on Linux and for `*-windows-gnu` (MSYS2 CLANG64), `lld-link` for
+  `*-windows-msvc`, and a Windows program's `.exe` no longer fails the
+  check (template_harness#30: `…/clang64/bin/ld.lld.exe` was refused).
+  The triple is `CMAKE_<LANG>_COMPILER_TARGET`, else clang's
+  `-print-target-triple` when Windows is the host or target. Tests:
+  `harness/test_lld_name.py`.
+- `llvm22-check-linker.cmake` probes the link with a real source in the
+  build tree instead of `/dev/null`, which native Windows lacks
+  (template_harness#30: "no such file or directory: '/dev/null'"), and
+  compares the linker path clang prints as a CMake path (backslashes
+  unescaped, case ignored on Windows).
+- The whole lld rule is in `llvm22-lld-name.cmake` as functions that take
+  the host (`harness_find_lld`, `harness_check_planned_linker`), and every
+  path comparison drops a Windows `.exe`: the MSYS2 driver plans
+  `…/ld.lld` for `--ld-path=…/ld.lld.exe` (template_harness#30). A
+  backslash `HARNESS_LLD` is accepted; the probe's flags split with the
+  host's quoting. `harness/test_lld_name.py` runs both files' rules end to
+  end under `cmake -P` with stand-in clang and lld for macOS, Linux,
+  MSYS2 (Windows paths, CRLF) and MSVC, and refusals of each.
+
 ### Added
+- A push to main skips what the merged pull request's run already did on
+  the same tree (owner, 2026-11-30: "it runs once on the actual merge and
+  once on the pr. so it is actually excess work"). `harness/ci_main_coverage.py`
+  (standalone; the same file is in stx and STXlib): `write` records a pull
+  request or merge group run's tree; `lookup`, on a push to main only, takes
+  it only from an older run of the same workflow in this repository whose
+  whole run completed with success (never a cancelled, failed or unfinished
+  run, a fork's, a push's, a schedule's or a dispatch's), whose named jobs
+  succeeded, which checked out this tree and still holds the named
+  artifacts. `example.yml` uses it: a covered push skips python-tests,
+  house-style and state-machines. `harness-native.yml` gains two optional
+  inputs, `hand_cache_to_main` (a passing pull request or merge group
+  uploads its evicted compiler cache and keys as `harness-objects-<platform>`)
+  and `main_cache_run` (a covered push saves that cache into main's scope
+  under build's key instead of building, unless main's scope lacks the
+  installs that run used); without them nothing changes.
+- `harness/win_syntax_check.py`: compiles the Windows (`x86_64-pc-windows-msvc`,
+  STXlib's own runtime) sources with Homebrew llvm@22's `clang++ -fsyntax-only`
+  on a Mac, from flags CMake exports (`stxlib`: STXlib configured through
+  GUI.Forms' toolchain; `ci-commands`: the Windows CI's `compile_commands.json`
+  or a CI log, with the CI's paths mapped to local checkouts); changed and
+  `_WIN32` files by default. Downloads nothing but the CI artifact, links
+  nothing. A header that is generated or fetched and missing here is reported
+  once as a setup note (exit 2), not as one finding per file. Page:
+  `docs/windows-syntax-check.md`.
 - A documentation site for adopting and using the harness, for Read the
   Docs: MkDocs (`mkdocs.yml`, the built-in `readthedocs` theme, `mkdocs==1.6.1`
   pinned in `docs/requirements.txt`) over plain Markdown in `docs/`, built
@@ -79,6 +127,46 @@ and new form. Provisional rows there may change without an entry.
   leaving `<user>vm...`; it now replaces the longer name first.
 
 ### Changed
+- No CI job builds cold work inline that a cache job can bring (owner,
+  2026-11-30: every job, cold ones included, under the 30-minute budget).
+  `harness-native.yml` and `harness-state-machines.yml` gain a `runtime`
+  job that builds the C++ runtime (macOS 14 or static Linux) only when its
+  cache key has none and saves it, under the keys `build` used before; it
+  computes the key, the path and the compiler identity once and passes
+  them on, and `build` (or the gate) restores exactly that with
+  `fail-on-cache-miss` and never builds the runtime. `bootstrap.yml` gains
+  the same job, one per platform and harness whose runtime scripts a
+  product's bootstrap runs (`bootstrap_proof.py` writes `runtimes` and
+  `runtime_count`, and each matrix entry names its pinned
+  `harness_repository` and `harness_commit`); the proof job restores the
+  runtime under `bootstrap-macos-runtime-v2-<digest>` or
+  `bootstrap-linux-runtime-v2-<arch>-<image>-<digest>` (the digest of the
+  pinned harness's runtime scripts) and never builds it
+  (`build_macos_runtime` rebuilds the macOS one in that job).
+  The proof's warm compiler cache now follows the project file the
+  bootstrap reads (the pinned harness's), and `projects/file_manager.toml`
+  names `cache_asset_prefix = "file-manager-cache-"`: file_manager
+  publishes its compiler cache from its own CI, and its proof restores it
+  once its lock pins this change. A push to main that takes a pull
+  request's build (`main_cache_run`) also takes that run's installs when
+  main's scope lacks them: the pull request hands them on as
+  `.ci/handed-installs.tar.gz` in `harness-objects-<platform>`, and
+  `main-cache` saves them under build's installs key, so a lock bump builds
+  cold once, not twice.
+- No CI job's timeout is over 50 minutes (owner, 2026-11-30: "30 minutes is
+  the budget. if it goes over 50 minutes this is a problem"). The example's
+  and the app template's native jobs drop from 90 to 50 minutes and their
+  state-machine gates from 90 to 40; the bootstrap proof drops from 150 to
+  50. Recent runs fit: a cold native build (a new lock or compiler) took 17
+  to 35 minutes, a bootstrap job at most 44. `docs/ci.md` lists what makes
+  each job fit and how the bootstrap's cold dispatch options are handled;
+  the new `harness/test_ci_budget.py` fails on any timeout over 50 in the
+  workflows or the app template. A product made from the template keeps
+  its own `ci.yml` until it takes the change.
+- `bootstrap.yml`'s push to main (`bootstrap_proof.py --skip-passed`) now
+  leaves a job out only for a receipt from a pull request or merge group run
+  whose whole run completed with success (`ci_main_coverage.covering_receipt`);
+  before, any trusted run whose job passed counted, a cancelled one included.
 - GUI.Forms' Linux toolkit packages add clang-tidy-22, for the CERT
   clang-tidy gate GUI.Forms' `tools/ci_build.py` runs after the plain Linux
   x64 build (`tools/check_cert_tidy.py`, STXC A6 and A7).
