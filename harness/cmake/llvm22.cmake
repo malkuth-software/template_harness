@@ -42,61 +42,20 @@ if(NOT _harness_target_triple AND (CMAKE_HOST_WIN32 OR CMAKE_SYSTEM_NAME STREQUA
     execute_process(COMMAND "${_harness_clang}" -print-target-triple OUTPUT_VARIABLE _harness_target_triple
                     OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 endif()
-harness_lld_name(_harness_lld_name "${CMAKE_HOST_SYSTEM_NAME}" "${_harness_target_triple}")
 get_property(_harness_in_try_compile GLOBAL PROPERTY IN_TRY_COMPILE)
-if(NOT HARNESS_LLD AND DEFINED ENV{HARNESS_LLD})
-    file(TO_CMAKE_PATH "$ENV{HARNESS_LLD}" HARNESS_LLD)
-endif()
-if(NOT HARNESS_LLD)
-    get_filename_component(_harness_llvm_bin "${_harness_clang}" DIRECTORY)
-    file(REAL_PATH "${_harness_clang}" _harness_clang_real)
-    get_filename_component(_harness_llvm_bin_real "${_harness_clang_real}" DIRECTORY)
-    set(_harness_lld_hints "${_harness_llvm_bin}" "${_harness_llvm_bin_real}")
-    if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
-        # <prefix>/opt/llvm@22/bin -> <prefix>/opt/lld@22/bin, and
-        # <prefix>/Cellar/llvm@22/<version>/bin -> the same. Taken apart by
-        # name (cmake_path), not through "..", which the file system would
-        # resolve after following opt/llvm@22's symbolic link.
-        cmake_path(GET _harness_llvm_bin PARENT_PATH _harness_lld_keg)
-        cmake_path(GET _harness_lld_keg PARENT_PATH _harness_lld_keg)
-        list(APPEND _harness_lld_hints "${_harness_lld_keg}/lld@22/bin")
-        set(_harness_lld_keg "${_harness_llvm_bin_real}")
-        foreach(_harness_level RANGE 1 4)
-            cmake_path(GET _harness_lld_keg PARENT_PATH _harness_lld_keg)
-        endforeach()
-        list(APPEND _harness_lld_hints "${_harness_lld_keg}/opt/lld@22/bin")
-    endif()
-    find_program(_harness_lld_found NAMES ${_harness_lld_name} HINTS ${_harness_lld_hints} NO_DEFAULT_PATH NO_CACHE)
-    if(NOT _harness_lld_found)
-        message(FATAL_ERROR "No ${_harness_lld_name} beside ${_harness_clang}: the harness links with lld from the "
-                            "compiler's LLVM release (Debian and Ubuntu: lld-22 from apt.llvm.org; Alpine: lld22; "
-                            "Homebrew: lld@22), or set HARNESS_LLD to it")
-    endif()
-    get_filename_component(HARNESS_LLD "${_harness_lld_found}" ABSOLUTE)
-endif()
-harness_lld_name_matches(_harness_lld_name_ok "${HARNESS_LLD}" "${_harness_lld_name}")
-if(NOT _harness_lld_name_ok)
-    message(FATAL_ERROR "HARNESS_LLD is ${HARNESS_LLD}; for this target (${_harness_target_triple}, on "
-                        "${CMAKE_HOST_SYSTEM_NAME}) the linker is lld's ${_harness_lld_name}")
+set(_harness_lld_preset "${HARNESS_LLD}")
+if(NOT _harness_lld_preset AND DEFINED ENV{HARNESS_LLD})
+    set(_harness_lld_preset "$ENV{HARNESS_LLD}")
 endif()
 # The release check runs once per configure, not in each try_compile, which
 # receives HARNESS_LLD already checked (CMAKE_TRY_COMPILE_PLATFORM_VARIABLES).
-if(NOT _harness_in_try_compile)
-    execute_process(COMMAND "${_harness_clang}" --version OUTPUT_VARIABLE _harness_clang_version_text
-                    ERROR_QUIET COMMAND_ERROR_IS_FATAL ANY)
-    string(REGEX MATCH "clang version ([0-9]+\\.[0-9]+\\.[0-9]+)" _harness_matched "${_harness_clang_version_text}")
-    set(_harness_clang_release "${CMAKE_MATCH_1}")
-    execute_process(COMMAND "${HARNESS_LLD}" --version OUTPUT_VARIABLE _harness_lld_version_text
-                    ERROR_VARIABLE _harness_lld_version_error RESULT_VARIABLE _harness_lld_version_result)
-    string(REGEX MATCH "LLD ([0-9]+\\.[0-9]+\\.[0-9]+)" _harness_matched "${_harness_lld_version_text}")
-    set(_harness_lld_release "${CMAKE_MATCH_1}")
-    if(NOT _harness_lld_version_result EQUAL 0 OR NOT _harness_lld_release
-       OR NOT _harness_lld_release STREQUAL _harness_clang_release)
-        message(FATAL_ERROR "${HARNESS_LLD} is LLD '${_harness_lld_release}', not the compiler's release "
-                            "'${_harness_clang_release}' (${_harness_clang}): the harness links with lld from the "
-                            "compiler's own LLVM release. ${_harness_lld_version_text}${_harness_lld_version_error}")
-    endif()
+if(_harness_in_try_compile)
+    set(_harness_lld_check_release FALSE)
+else()
+    set(_harness_lld_check_release TRUE)
 endif()
+harness_find_lld(HARNESS_LLD "${_harness_clang}" "${CMAKE_HOST_SYSTEM_NAME}" "${_harness_target_triple}"
+                 "${_harness_lld_preset}" ${_harness_lld_check_release})
 set(HARNESS_LLD "${HARNESS_LLD}" CACHE FILEPATH "lld of the compiler's LLVM release (harness/cmake/llvm22.cmake)" FORCE)
 set(CMAKE_LINKER "${HARNESS_LLD}" CACHE FILEPATH "LLVM linker (harness/cmake/llvm22.cmake)" FORCE)
 if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.29)

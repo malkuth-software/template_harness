@@ -20,6 +20,14 @@ and new form. Provisional rows there may change without an entry.
   (template_harness#30: "no such file or directory: '/dev/null'"), and
   compares the linker path clang prints as a CMake path (backslashes
   unescaped, case ignored on Windows).
+- The whole lld rule is in `llvm22-lld-name.cmake` as functions that take
+  the host (`harness_find_lld`, `harness_check_planned_linker`), and every
+  path comparison drops a Windows `.exe`: the MSYS2 driver plans
+  `…/ld.lld` for `--ld-path=…/ld.lld.exe` (template_harness#30). A
+  backslash `HARNESS_LLD` is accepted; the probe's flags split with the
+  host's quoting. `harness/test_lld_name.py` runs both files' rules end to
+  end under `cmake -P` with stand-in clang and lld for macOS, Linux,
+  MSYS2 (Windows paths, CRLF) and MSVC, and refusals of each.
 
 ### Added
 - A push to main skips what the merged pull request's run already did on
