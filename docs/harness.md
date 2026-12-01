@@ -95,7 +95,10 @@ to every configure. On macOS and Linux the toolchain file:
   `CMAKE_LINKER_TYPE` on CMake 3.29 and later;
 - installs `harness/cmake/llvm22-check-linker.cmake` as
   `CMAKE_PROJECT_INCLUDE`. After `project()`, it stops the configure,
-  naming the linker, if a link would run anything but that lld.
+  naming the linker, if a link would run anything but that lld. It asks
+  clang (`-###`, which runs nothing) to plan the link of a real source in
+  the build tree, and compares paths as programs: backslashes unescaped,
+  either slash, and on Windows `.exe` and case ignored.
 
 So lld is required on every platform. A product whose CI installs the
 toolchain itself installs lld beside clang: `brew install llvm@22 lld@22`

@@ -148,11 +148,14 @@ class ContractTests(unittest.TestCase):
         self.assertIn('HARNESS_LLD', toolchain, CHANGE_RULE)
         self.assertIn('--ld-path=${HARNESS_LLD}', toolchain, CHANGE_RULE)
         self.assertIn('-fuse-ld=lld', toolchain, CHANGE_RULE)
-        self.assertIn('NO_DEFAULT_PATH', toolchain, CHANGE_RULE)
         self.assertIn('llvm22-check-linker.cmake', toolchain, CHANGE_RULE)
+        self.assertIn('harness_find_lld(HARNESS_LLD', toolchain, CHANGE_RULE)
+        rules: str = (HARNESS / 'cmake' / 'llvm22-lld-name.cmake').read_text(encoding='utf-8')
+        self.assertIn('NO_DEFAULT_PATH', rules, CHANGE_RULE)
+        self.assertIn('-###', rules, CHANGE_RULE)
         check: str = (HARNESS / 'cmake' / 'llvm22-check-linker.cmake').read_text(encoding='utf-8')
         self.assertIn('CMAKE_${_harness_check_language}_COMPILER_LINKER_ID', check, CHANGE_RULE)
-        self.assertIn('-###', check, CHANGE_RULE)
+        self.assertIn('harness_check_planned_linker(', check, CHANGE_RULE)
 
 
 if __name__ == '__main__':
