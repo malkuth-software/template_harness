@@ -213,3 +213,7 @@ python3 -B -m unittest discover -s example_app -p "test_*.py"
 `harness/test_contract.py` checks that every script, command and
 project-file field in [The harness contract](contract.md) still exists.
 `harness/test_fransushi.py` runs each plugin's tests.
+
+The tests use `projects/gui_forms.toml` as their reference project and a
+temporary workspace whose `gui_forms/` checkout is a one-commit git
+repository (`harness/harness_testing.py`).

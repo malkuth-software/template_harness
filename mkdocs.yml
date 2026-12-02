@@ -39,6 +39,7 @@ nav:
       - Wasabi: plugins/wasabi.md
   - Troubleshooting: troubleshooting.md
   - Reference:
+      - Repository layout: layout.md
       - Scripts and options: reference.md
       - The harness contract: contract.md
   - Guides in depth:
