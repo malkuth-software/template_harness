@@ -30,6 +30,16 @@ and new form. Provisional rows there may change without an entry.
   MSYS2 (Windows paths, CRLF) and MSVC, and refusals of each.
 
 ### Added
+- Recorded model-checker runs discharge IC obligations in every product, as
+  in STXlib: `harness/ic_record_run.py` (ported from STXlib's
+  `tools/ic_record_run.py`) runs a spec's checks and records each run's end
+  (pass, fail, error) with the declaration's and sources' hashes; the
+  project file's new `model_checks` key names the record, and
+  `harness/ic_declarations.py` merges it as it merges deductions, only when
+  every run ended as expected and the hashes are current (also without a
+  `deductions` key). Source hashes now ignore CRLF line endings, as
+  STXlib's do. `docs/ic_declarations.md` section 9. Tests:
+  `harness/test_ic_record_run.py`.
 - A push to main skips what the merged pull request's run already did on
   the same tree (owner, 2026-11-30: "it runs once on the actual merge and
   once on the pr. so it is actually excess work"). `harness/ci_main_coverage.py`
