@@ -46,3 +46,13 @@ member = "lld-22.1.8-gf1/bin/ld64.lld"
 program_sha256 = "575bd0aa3563e6394e2bd6c3da248318026820cd91274227eaf82b0ccc466d25"
 release = "22.1.8"
 patches = ["llvm/llvm-project#225055"]
+
+# The macOS 14 runtime (build_macos_runtimes.py at recipe 1e4321212399c332),
+# published by the integrator on 2026-12-02. Linux follows under
+# llvm-runtimes-22.1.8-rt2; until then it is built where needed.
+[runtime."llvm-22.1.8-macos14"]
+repository = "malkuth-software/toolchain-cache"
+tag = "llvm-runtimes-22.1.8-rt1"
+asset = "llvm-22.1.8-macos14-arm64.tar.xz"
+sha256 = "2c9515142e9002a6a700c1c9eba1b82ac79e816a346153b4ea68594d44952363"
+recipe = "1e4321212399c332"

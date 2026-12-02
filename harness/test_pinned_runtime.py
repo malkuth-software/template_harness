@@ -171,9 +171,17 @@ class LockTests(unittest.TestCase):
         release.lock.write_text(pin('0' * 64, recipe).replace('c_library_version = "2.39"\n', ''), encoding='utf-8')
         self.assertIn('needs c_library_version', release.run('status', '--directory', LINUX)[2])
 
-    def test_r4_the_shipped_lock_pins_no_runtime_yet(self) -> None:
+    def test_r4_the_shipped_lock_pins_the_macos_runtime_and_no_linux_one_yet(self) -> None:
+        # rt1 (2026-12-02) is macOS only; the Linux runtimes follow under rt2.
+        macos: pinned_runtime.RuntimePin | None = pinned_runtime.load_pin(pinned_runtime.LOCK,
+                                                                          runtime_recipe.MACOS_DIRECTORY)
+        self.assertIsNotNone(macos)
+        self.assertEqual((macos.repository, macos.tag, macos.asset),
+                         ('malkuth-software/toolchain-cache', 'llvm-runtimes-22.1.8-rt1',
+                          'llvm-22.1.8-macos14-arm64.tar.xz'))
+        self.assertEqual(macos.recipe, runtime_recipe.digest(runtime_recipe.MACOS_DIRECTORY))
         directory: str
-        for directory in (runtime_recipe.MACOS_DIRECTORY, LINUX, 'llvm-22.1.8-linux-aarch64-glibc'):
+        for directory in (LINUX, 'llvm-22.1.8-linux-aarch64-glibc'):
             self.assertIsNone(pinned_runtime.load_pin(pinned_runtime.LOCK, directory))
 
 
@@ -263,6 +271,8 @@ class InstallTests(unittest.TestCase):
 
 
 
+@unittest.skipUnless((Path(__file__).resolve().parents[1] / '.github' / 'scripts' / 'runtime_key.sh').is_file(),
+                     'template_harness\'s CI script (a copy of the harness, such as the devkit\'s, has none)')
 class RuntimeKeyScriptTests(unittest.TestCase):
     SCRIPT: Path = Path(__file__).resolve().parents[1] / '.github' / 'scripts' / 'runtime_key.sh'
 
@@ -276,9 +286,16 @@ class RuntimeKeyScriptTests(unittest.TestCase):
     def test_r7_a_harness_with_pinned_runtime_names_the_recipe(self) -> None:
         values: dict[str, str] = self.run_script(Path(__file__).resolve().parent)
         directory: str = runtime_recipe.host_directory()
-        self.assertEqual(values['pinned'], 'false')
         self.assertEqual(values['path'], 'ws/.build/toolchain/' + directory)
-        self.assertTrue(values['key'].startswith('llvm-runtime-' + directory + '-r' + runtime_recipe.digest(directory)))
+        pin: pinned_runtime.RuntimePin | None = pinned_runtime.load_pin(pinned_runtime.LOCK, directory)
+        if pin is not None:
+            # A pinned runtime (macOS since rt1) is keyed by its release asset.
+            self.assertEqual(values['pinned'], 'true')
+            self.assertEqual(values['key'], 'llvm-runtime-' + directory + '-' + pin.sha256[:16])
+        else:
+            self.assertEqual(values['pinned'], 'false')
+            self.assertTrue(values['key'].startswith('llvm-runtime-' + directory + '-r'
+                                                     + runtime_recipe.digest(directory)))
 
     @unittest.skipUnless(platform.system() == 'Darwin', 'the old macOS key')
     def test_r7_an_older_pinned_harness_keeps_its_key(self) -> None:
