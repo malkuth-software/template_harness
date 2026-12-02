@@ -862,6 +862,7 @@ class Watchdog:
         self.measure_fn = measure_fn or (lambda processes: measure_headroom(config, processes))
         self.signal_fn = signal_fn or send_signal
         self.group_signal_fn = group_signal_fn or signal_group
+        self.kill_fn = os.kill
         self.interval = float(settings.get("interval_s", 2.0))
         self.stall_s = max(float(settings.get("stall_s", 30.0)), 3 * self.interval)
         self.kill_grace_s = float(settings.get("kill_grace_s", 30.0))
@@ -940,10 +941,39 @@ class Watchdog:
     def terminate_group(self, reason, now):
         if self.mode == "enforce":
             self.terminated_at = now
+            self.freeze_tree()  # a job forked between listing and signalling would escape SIGTERM
             self.signal_tree(signal.SIGTERM)
             self.signal_tree(signal.SIGCONT)  # stopped members handle SIGTERM only once continued
             self.state = {"paused": {}, "triggered_since": None}
         self.note_event("terminate", None, reason)
+
+    def freeze_tree(self, rounds=10):
+        """Stop the build's tree until a listing finds no process not already stopped.
+
+        A shell that forks a job after one listing would otherwise leave that job, in a process
+        group of its own, outside the signal; a stopped process forks nothing, so once a listing
+        finds nothing new the tree is complete. signal_tree's SIGCONT undoes the stops.
+        """
+        if not hasattr(signal, "SIGSTOP"):
+            return
+        mine = self.uid
+        stopped = set()
+        self.group_signal_fn(self.root_pid, signal.SIGSTOP)
+        for _ in range(rounds):
+            try:
+                tree = tree_of(self.list_fn(), self.root_pid)
+            except Exception:
+                return
+            fresh = [process for process in tree if process["pid"] > 1 and process["pid"] not in stopped
+                     and (mine is None or process.get("uid") == mine)]
+            if not fresh:
+                return
+            for process in fresh:
+                stopped.add(process["pid"])
+                try:
+                    self.kill_fn(process["pid"], signal.SIGSTOP)
+                except OSError:
+                    pass
 
     def signal_tree(self, signum):
         """Signal the build's root group and every process group and process in its tree.
@@ -963,7 +993,7 @@ class Watchdog:
         for process in tree:
             if process["pid"] > 1 and (mine is None or process.get("uid") == mine):
                 try:
-                    os.kill(process["pid"], signum)
+                    self.kill_fn(process["pid"], signum)
                 except OSError:
                     pass
 
