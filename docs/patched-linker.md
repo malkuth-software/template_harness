@@ -1,7 +1,7 @@
 # The patched macOS linker
 
 Every macOS link the harness configures runs one ld64.lld: LLVM 22.1.8's,
-with one upstream fix applied. The harness pins it by checksum in
+with six upstream fixes applied. The harness pins it by checksum in
 `harness/toolchain.lock`, fetches it from a public release, and never falls
 back to Homebrew's `lld@22`.
 
@@ -16,21 +16,32 @@ program terminates. Apple's ld64 never writes such an entry. The format's
 documentation does not forbid the pair, but the unwinder's search depends on
 there being none.
 
-- The diagnosis, with the six offsets from the plan-paint link that showed
-  it:
-  [LLD_MACHO_UNWIND_BUG_2026-12-01.md](https://github.com/malkuth-software/projects/blob/main/desks/coordinator/roadmap/LLD_MACHO_UNWIND_BUG_2026-12-01.md)
-  (projects repository, coordinator desk).
 - Upstream reports:
   [llvm/llvm-project#216154](https://github.com/llvm/llvm-project/issues/216154)
   and [#224949](https://github.com/llvm/llvm-project/issues/224949).
+- The fix:
+  [llvm/llvm-project PR #225055](https://github.com/llvm/llvm-project/pull/225055).
 
 ## What is patched
 
-The patch is LLVM 22.1.8's `lld` with
-[llvm/llvm-project PR #225055](https://github.com/llvm/llvm-project/pull/225055),
-"[lld-macho] Ignore symbols in empty sections for unwind info". It applies
-ld64's rule: a zero-size code section gets no unwind entry. Nothing else
-changes. The build's vendor string is `gf1`, so `ld64.lld --version`
+The build is LLVM 22.1.8's `lld` (`llvmorg-22.1.8`) with six upstream
+changes:
+
+- the unwind fix,
+  [llvm/llvm-project PR #225055](https://github.com/llvm/llvm-project/pull/225055),
+  "[lld-macho] Ignore symbols in empty sections for unwind info". It applies
+  ld64's rule: a zero-size code section gets no unwind entry;
+- three chained-fixup checks: 83cbe76f112b
+  ([#233911](https://github.com/llvm/llvm-project/pull/233911)),
+  3bd152ddbb6d ([#234006](https://github.com/llvm/llvm-project/pull/234006))
+  and 88d89008c958 ([#233895](https://github.com/llvm/llvm-project/pull/233895));
+- no-symbol unwind entries: 87e5d3898c2d
+  ([#180009](https://github.com/llvm/llvm-project/pull/180009));
+- coincident alt entries kept with their atom: 1ca4b1fd048e
+  ([#224466](https://github.com/llvm/llvm-project/pull/224466)).
+
+The ThinLTO vectorizer change (#182748) is left out, because it changes
+generated code. The build's vendor string is `gf1`, so `ld64.lld --version`
 prints `gf1 LLD 22.1.8`; the toolchain file reads the `LLD <release>` after
 any vendor prefix and checks it against clang's release.
 
@@ -86,7 +97,7 @@ Publish nothing linked that way.
 
 ## Updating it
 
-1. Build the new `ld64.lld` (another LLVM release, or a revised patch).
+1. Build the new `ld64.lld` (another LLVM release, or a revised patch set).
 2. Publish it under a new tag. Never replace an asset under an existing tag.
 3. Write the tag, the asset's name, both SHA-256 values and the release
    into `harness/toolchain.lock`.
@@ -95,11 +106,17 @@ Publish nothing linked that way.
 
 ## When it goes away
 
-The patch is dropped once an LLVM release that products pin ships the fix
-(PR #225055 or an equivalent). At that point:
+The patched build is dropped once an LLVM release that products pin ships
+these fixes (PR #225055 above all, or an equivalent). At that point:
 
 - remove `[lld]` from `harness/toolchain.lock` and the `pinned_lld.py` call
   from `llvm22.cmake`;
 - go back to that release's lld beside clang;
 - keep `check_unwind_unique.py` in CI, since it costs seconds and catches
   the same fault from any linker.
+
+## See also
+
+GUI.Forms' [Compile anywhere](https://gui-forms.readthedocs.io/en/latest/building/compile-anywhere.html)
+page: the goal of building for any target from any host, and where the
+pinned toolchain, this linker, the runtimes, Windows and macOS stand.
