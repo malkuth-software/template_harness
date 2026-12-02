@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -229,12 +230,35 @@ def verify_archive(archive: Path, manifest: dict[str, Any]) -> None:
         raise ValueError('Windows toolchain archive digest mismatch')
 
 
+def separate_hard_links(destination: Path, names: list[str]) -> None:
+    """Make each extracted hard link (an archive member stored as a link to
+    an earlier one) a file of its own with the same bytes.
+
+    MSYS2 installs clang.exe, clang++.exe and their siblings as hard links of
+    one file, and the archive keeps them so. Windows keeps one image section
+    per file and reports the module name it was first loaded under, so once
+    clang++.exe has run, clang.exe started from the same file believes it is
+    clang++ and compiles C as C++ (stx#16's stx_skia and the devkit's floor
+    configure: "The CMAKE_C_COMPILER is set to a C++ compiler"). Separate
+    files carry their own names."""
+    name: str
+    for name in names:
+        path: Path = destination / name
+        if not path.is_file():
+            continue
+        copy: Path = path.with_name(path.name + '.separate')
+        shutil.copyfile(path, copy)
+        shutil.copystat(path, copy)
+        os.replace(copy, path)
+
+
 def extract(archive: Path, manifest: dict[str, Any], destination: Path) -> Path:
     """Extract a verified archive below destination; return the new msys64 root."""
     verify_archive(archive, manifest)
     msys_root: Path = destination / ARCHIVE_ROOT
     if msys_root.exists():
         raise ValueError('Refusing to extract over an existing ' + str(msys_root))
+    hard_links: list[str] = []
     with tarfile.open(archive, 'r:zst') as payload:
         member: tarfile.TarInfo
         for member in payload.getmembers():
@@ -243,7 +267,10 @@ def extract(archive: Path, manifest: dict[str, Any], destination: Path) -> Path:
                     or name.parts[0] != ARCHIVE_ROOT
                     or not (member.isfile() or member.isdir() or member.islnk() or member.issym())):
                 raise ValueError('Unexpected toolchain archive member: ' + member.name)
+            if member.islnk():
+                hard_links.append(member.name)
         payload.extractall(destination, filter='data')
+    separate_hard_links(destination, hard_links)
     # Layout 1 archives omitted these directories entirely.
     empty: str
     for empty in EMPTY_DIRECTORIES:

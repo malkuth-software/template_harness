@@ -4,6 +4,7 @@ import dataclasses
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -136,6 +137,28 @@ class ArchiveTests(unittest.TestCase):
                          manifest['compiler_sha256'])
         with self.assertRaisesRegex(ValueError, 'existing'):
             windows_toolchain.extract(self.output / windows_toolchain.ARCHIVE_NAME, manifest, consumer)
+
+    def test_hard_linked_compilers_are_restored_as_separate_files(self) -> None:
+        # MSYS2's clang.exe and clang++.exe are hard links of one file; Windows
+        # then names a process by whichever link loaded the file first, and
+        # clang.exe compiled C as C++ (stx#16, the devkit's floor configure).
+        compiler: Path = self.msys_root / 'clang64/bin/clang.exe'
+        linked: Path = self.msys_root / 'clang64/bin/clang++.exe'
+        os.link(compiler, linked)
+        manifest: dict[str, Any] = windows_toolchain.pack(self.msys_root, self.output, self.spec, PRODUCER)
+        archive: Path = self.output / windows_toolchain.ARCHIVE_NAME
+        with tarfile.open(archive, 'r:zst') as payload:
+            stored: list[tarfile.TarInfo] = [member for member in payload.getmembers() if member.islnk()]
+        self.assertEqual([member.name for member in stored], ['msys64/clang64/bin/clang.exe'])
+        consumer: Path = self.work / 'consumer'
+        consumer.mkdir()
+        restored: Path = windows_toolchain.extract(archive, manifest, consumer)
+        name: str
+        for name in ('clang.exe', 'clang++.exe'):
+            path: Path = restored / 'clang64/bin' / name
+            self.assertEqual(path.read_bytes(), b'clang 22.1.8 fixture')
+            self.assertEqual(path.stat().st_nlink, 1)
+        self.assertFalse((restored / 'clang64/bin/clang.exe.separate').exists())
 
     def test_missing_requested_package_is_rejected(self) -> None:
         spec: dict[str, Any] = json.loads(json.dumps(self.spec))
