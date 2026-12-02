@@ -87,3 +87,21 @@ with clang 22.1.8:
    (`gh release create <tag> --repo malkuth-software/toolchain-cache <files>`).
    An asset is never replaced: a new build gets a new tag.
 3. Add the printed tables to `harness/toolchain.lock`.
+
+## Published and pending
+
+- `llvm-22.1.8-macos14`: `llvm-runtimes-22.1.8-rt1`, pinned in
+  `harness/toolchain.lock` (recipe `1e4321212399c332`).
+- The two Linux runtimes: to be published under `llvm-runtimes-22.1.8-rt2`;
+  until then they are built where needed, with the "Runtime not pinned"
+  warning.
+
+## The next recipe revision
+
+Queued for the next `RECIPE_REVISION` change, which needs a new release
+anyway: build the runtimes with `-ffile-prefix-map=<work directory>=.`
+(C and C++ flags, and the assembler's), so the archives carry no build-temp
+paths. The paths in rt1 are only the build's temporary directories, nothing
+personal. Changing the flags now would change the recipe digest and refuse
+the published rt1, so it lands with the next runtime revision, together with
+whatever else that revision changes.
