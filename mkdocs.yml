@@ -28,6 +28,7 @@ nav:
   - Checkpoints and merging: checkpoints.md
   - The Windows syntax check: windows-syntax-check.md
   - The patched macOS linker: patched-linker.md
+  - The published LLVM runtimes: runtime-release.md
   - FranSushi plugins:
       - Overview and installing: plugins/index.md
       - SushiBuild: plugins/sushibuild.md

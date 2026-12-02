@@ -18,7 +18,7 @@ import subprocess
 import sys
 from typing import Any
 
-from macos_runtime_manifest import VERSION, SOURCE_SHA256
+from macos_runtime_manifest import RELEASE_RECORD, SOURCE_SHA256, VERSION, clang_release
 
 # The archives the payload carries, and nothing else under lib/.
 STATIC_ARCHIVES: tuple[str, ...] = ('libc++.a', 'libc++abi.a', 'libunwind.a')
@@ -89,6 +89,24 @@ def description(prefix: Path, library: str | None = None) -> dict[str, object]:
     return result
 
 
+def verify_released(prefix: Path, recorded: dict[str, object]) -> None:
+    """A runtime from a pinned release (macos_runtime_manifest.verify_released): its payload as recorded, built
+    for this LLVM, architecture and C library, and a compiler of the same release here."""
+    expected: dict[str, object] = {'llvm_version': VERSION, 'source_sha256': SOURCE_SHA256,
+                                   'architecture': platform.machine(), 'c_library': c_library(),
+                                   'position_independent': True, 'hermetic': True}
+    field: str
+    for field, value in expected.items():
+        if recorded.get(field) != value:
+            raise RuntimeError('Published runtime ' + field + ' is ' + repr(recorded.get(field)) + ', not '
+                               + repr(value))
+    if recorded.get('payload_sha256') != payload_hashes(prefix):
+        raise RuntimeError('Published runtime payload does not match its manifest; install it again '
+                           '(harness/pinned_runtime.py install)')
+    if clang_release() != VERSION:
+        raise RuntimeError('clang++ here is release ' + str(clang_release()) + ', not ' + VERSION)
+
+
 def verify(prefix: Path) -> None:
     recorded: object = json.loads((prefix / 'runtime-manifest.json').read_text(encoding='utf-8'))
     library: str | None = None
@@ -96,6 +114,10 @@ def verify(prefix: Path) -> None:
         library = str(recorded['c_library'])
     if library is not None and library != c_library():
         raise RuntimeError('Runtime built for ' + library + ', host C library is ' + c_library())
+    if (prefix / RELEASE_RECORD).is_file() and isinstance(recorded, dict):
+        verify_released(prefix, recorded)
+        print('LLVM Linux runtime payload (published release) and compiler release verified')
+        return
     current: dict[str, object] = description(prefix, library)
     if recorded != current:
         raise RuntimeError('Runtime integrity/compiler mismatch; restore the matching cache or rebuild runtimes')

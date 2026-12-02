@@ -428,9 +428,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('          key: ${{ needs.runtime.outputs.key }}\n', restore)
         self.assertIn('          fail-on-cache-miss: true\n', restore)
         self.assertIn('RUNTIME_IDENTITY: ${{ needs.runtime.outputs.identity }}', build)
-        # The keys build used before the runtime job, so existing caches still hit.
-        self.assertIn('key="$NAME-runtimes-v1-$PLATFORM-$IDENTITY-$MACOS_SCRIPTS"', runtime)
-        self.assertIn('key="$NAME-linux-runtimes-v1-$directory-$IDENTITY-$LINUX_SCRIPTS"', runtime)
+        # The key names only what goes into the runtime (pinned_runtime.py ci): not the product, the
+        # compiler identity (which carries the pinned linker) or the scripts' text.
+        self.assertIn('python "$HARNESS_ROOT/harness/pinned_runtime.py" ci | tee -a "$GITHUB_OUTPUT"', runtime)
+        self.assertNotIn('$IDENTITY', runtime)
+        self.assertNotIn('$NAME', runtime)
+        # A pinned runtime is fetched, an unpinned one built and said so.
+        self.assertIn('pinned_runtime.py" install --prefix "$runtime"', runtime)
+        self.assertIn('::warning title=Runtime not pinned::', runtime)
 
     def test_the_state_machine_gate_only_restores_the_runtime(self) -> None:
         gate_workflow: str = (WORKFLOWS / 'harness-state-machines.yml').read_text(encoding='utf-8')
@@ -442,8 +447,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('    needs: runtime\n', gate)
         self.assertIn('          key: ${{ needs.runtime.outputs.key }}\n', gate)
         self.assertIn('          fail-on-cache-miss: true\n', gate)
-        # The native runtime job's Linux key, so the two share one cache.
-        self.assertIn('echo "key=$NAME-linux-runtimes-v1-$directory-$IDENTITY-$SCRIPTS"', runtime)
+        # The native runtime job's Linux key (pinned_runtime.py ci), so the two share one cache.
+        self.assertIn('python3 "$HARNESS_ROOT/harness/pinned_runtime.py" ci | tee -a "$GITHUB_OUTPUT"', runtime)
+        self.assertIn('pinned_runtime.py" install --prefix', runtime)
 
     def test_a_pull_request_hands_on_installs_main_lacks_and_main_saves_them_first(self) -> None:
         build: str = job_text(self.native, 'build')
@@ -515,18 +521,23 @@ class BootstrapRuntimeTests(unittest.TestCase):
         runtime: str = job_text(self.bootstrap, 'runtime')
         proof: str = job_text(self.bootstrap, 'bootstrap')
         line: str
-        for line in ['digest=$(cat "$scripts/build_macos_runtimes.py" "$scripts/macos_runtime_manifest.py" '
-                     '| shasum -a 256 | cut -c1-16)',
-                     'key="bootstrap-macos-runtime-v2-$digest"',
-                     'if [ "$REBUILD" = true ]; then key="$key-run$GITHUB_RUN_ID"; fi',
-                     'digest=$(cat "$scripts/build_linux_runtimes.py" "$scripts/linux_runtime_manifest.py" '
-                     '| shasum -a 256 | cut -c1-16)',
-                     'key="bootstrap-linux-runtime-v2-$RUNNER_ARCH-$ImageOS-$ImageVersion-$digest"',
-                     'path="ws/.build/toolchain/$(python3 -B "$scripts/linux_runtime_manifest.py" --directory-name)"',
-                     "PINNED: ${{ matrix.harness_commit != '' }}",
-                     'ws/.build/toolchain/llvm-22.1.8-macos14']:
+        # One script names both (.github/scripts/runtime_key.sh), from the same pinned harness.
+        for line in ['sh harness/.github/scripts/runtime_key.sh "$scripts" ws',
+                     "PINNED: ${{ matrix.harness_commit != '' }}"]:
             self.assertIn(line, runtime)
             self.assertIn(line, proof)
+        self.assertEqual(proof.count('runtime_key.sh'), 2, 'the Linux and the macOS restore')
+        self.assertIn('          path: ${{ steps.runtime-key.outputs.path }}\n', proof)
+        script: str = (WORKFLOWS.parent / 'scripts' / 'runtime_key.sh').read_text(encoding='utf-8')
+        # A harness with pinned_runtime.py names only what goes into the runtime; an older pinned
+        # harness keeps the key it had, so its cache still hits.
+        for line in ['python3 -B "$scripts/pinned_runtime.py" ci --workspace-prefix "$prefix"',
+                     'digest=$(cat "$scripts/build_macos_runtimes.py" "$scripts/macos_runtime_manifest.py" '
+                     '| shasum -a 256 | cut -c1-16)',
+                     'key="bootstrap-macos-runtime-v2-$digest"',
+                     'key="bootstrap-linux-runtime-v2-$RUNNER_ARCH-$ImageOS-$ImageVersion-$digest"',
+                     'then key="$key-run$GITHUB_RUN_ID"; fi']:
+            self.assertIn(line, script)
         self.assertIn('scripts=pinned/harness', runtime)
         self.assertIn('scripts=ws/template_harness/harness', proof)
 

@@ -29,6 +29,12 @@
 # vendor string is "gf1", so `ld64.lld --version` prints "gf1 LLD 22.1.8";
 # every release check reads the "LLD <release>" after any vendor prefix.
 # A new build gets a new tag (gf2, ...); an asset is never replaced.
+#
+# [runtime."<directory>"] tables pin the published LLVM C++ runtimes
+# (harness/pinned_runtime.py, docs/runtime-release.md): repository, tag,
+# asset, sha256, recipe (harness/runtime_recipe.py's digest) and, on
+# Linux, c_library_version. A runtime with no table is built where it is
+# needed, and CI says so.
 schema = 1
 
 [lld]

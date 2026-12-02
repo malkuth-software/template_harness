@@ -27,7 +27,8 @@ You need:
 The harness provides:
 
 - **The toolchain:** `windows_toolchain.py` restores the Windows toolchain,
-  `build_macos_runtimes.py` builds the macOS 14 runtimes,
+  `build_macos_runtimes.py` builds the macOS 14 runtimes (`pinned_runtime.py`
+  fetches the published ones, [The published LLVM runtimes](runtime-release.md)),
   `install_linux_ci_packages.sh` installs the Ubuntu packages and
   apt.llvm.org's clang-22 (the bootstrap compiler) and lld-22, and
   `build_linux_runtimes.py` builds the static position-independent C++
@@ -336,11 +337,13 @@ never a shim or an old path:
 
 - The Linux packages key:
   `hashFiles('template_harness/harness/install_linux_ci_packages.sh', 'template_harness/projects/<name>.toml')`.
-- The macOS runtimes key:
-  `hashFiles('template_harness/harness/build_macos_runtimes.py', 'template_harness/harness/macos_runtime_manifest.py')`.
-- The Linux runtimes key: the directory name, the compiler identity and
-  `hashFiles` of `build_linux_runtimes.py`, `linux_runtime_manifest.py` and
-  `macos_runtime_manifest.py` (which holds the pinned version).
+- The macOS and Linux runtimes key: the `key=` line of
+  `python3 template_harness/harness/pinned_runtime.py ci`, which names only
+  what goes into the runtime (the pinned release's asset, else the recipe of
+  `runtime_recipe.py` and, on Linux, the C library version), never the
+  scripts' text or the compiler identity's linker. A runtime the harness's
+  `toolchain.lock` pins is fetched with `pinned_runtime.py install`, not
+  built ([The published LLVM runtimes](runtime-release.md)).
 
 `hashFiles` hashes content, not paths. Because the moved files were
 byte-identical, GUI.Forms' runtime key did not change. The Linux key did
