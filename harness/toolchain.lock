@@ -1,10 +1,10 @@
 # The toolchain programs the harness pins by checksum (harness/pinned_lld.py).
 #
 # [lld] is the patched ld64.lld every macOS link runs (docs/patched-linker.md):
-# LLVM 22.1.8's lld with llvm/llvm-project PR #225055 ("[lld-macho] Ignore
-# symbols in empty sections for unwind info"), which stops the duplicate
-# __unwind_info entries (encoding 0) that abort C++ exceptions (LLVM issues
-# #216154 and #224949). The integrator builds it on the M4 and publishes it
+# LLVM 22.1.8's lld with six upstream changes, chief among them
+# llvm/llvm-project PR #225055 ("[lld-macho] Ignore symbols in empty sections
+# for unwind info"), which stops the duplicate __unwind_info entries
+# (encoding 0) that abort C++ exceptions (LLVM issues #216154 and #224949). The integrator builds it on the M4 and publishes it
 # as a release asset of the public repository below, with SHA256SUMS.
 # harness/cmake/llvm22.cmake fetches it (gh, else plain HTTPS), checks
 # `sha256`, caches it under <workspace>/.toolchain/lld/<sha256>/ and links
@@ -45,4 +45,4 @@ sha256 = "4929db7dec010f7175bd5748630fa62e644edb7bf012f63bbdfb75781153673b"
 member = "lld-22.1.8-gf1/bin/ld64.lld"
 program_sha256 = "575bd0aa3563e6394e2bd6c3da248318026820cd91274227eaf82b0ccc466d25"
 release = "22.1.8"
-patches = ["llvm/llvm-project#225055"]
+patches = ["llvm/llvm-project#225055", "83cbe76f112b", "3bd152ddbb6d", "88d89008c958", "87e5d3898c2d", "1ca4b1fd048e"]
