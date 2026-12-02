@@ -7,6 +7,24 @@ and new form. Provisional rows there may change without an entry.
 ## Unreleased
 
 ### Fixed
+- The LLVM runtimes' cache key names only what goes into a runtime
+  (`runtime_recipe.py`: the LLVM source, the build options, the target, the
+  compiler release, `RECIPE_REVISION`), through `pinned_runtime.py ci`, in
+  `harness-native.yml`, `harness-state-machines.yml` and `bootstrap.yml`
+  (`.github/scripts/runtime_key.sh`, which keeps the old key for an older
+  pinned harness). The compiler identity, which gained the pinned ld64.lld,
+  and the product's name had sent every macOS runtime to a cold rebuild,
+  past the runtime job's 20 minutes. Tests: `harness/test_pinned_runtime.py`,
+  `harness/test_ci_main_coverage.py`.
+- `pinned_runtime.py` fetches, checks and installs the runtimes
+  `toolchain.lock` pins as `[runtime."<directory>"]` (none yet), as
+  `pinned_lld.py` does the linker; the runtime jobs and `restore_local.py
+  runtime` take a pinned runtime instead of building it, and build one the
+  lock does not pin with a "Runtime not pinned" warning. The
+  `runtime-release` workflow builds and packs a release
+  (docs/runtime-release.md). The manifest checks accept a published runtime
+  by its payload, target and compiler release. Tests:
+  `harness/test_pinned_runtime.py`, `harness/test_restore_local.py`.
 - `windows_toolchain.py` extraction makes each hard link in the archive a
   file of its own (`separate_hard_links`). MSYS2's `clang.exe` and
   `clang++.exe` are hard links of one file; Windows names a process by the

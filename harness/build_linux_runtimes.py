@@ -8,6 +8,10 @@ consumer's own (a C ABI library) can link them, and hermetic (hidden
 visibility), so it exports none of their symbols. A consumer links them
 instead of its distribution's archives: the runtime is then the same on every
 Linux. The distribution's clang only compiles them (the bootstrap compiler).
+
+The configuration is runtime_recipe.py's (linux_options), which also names
+the runtime's recipe digest; a change to what this script installs beyond
+those options raises runtime_recipe.RECIPE_REVISION.
 """
 from __future__ import annotations
 import argparse
@@ -19,6 +23,7 @@ import subprocess
 import urllib.request
 
 from linux_runtime_manifest import C_LIBRARIES, VERSION, SOURCE_SHA256, c_library, description
+import runtime_recipe
 
 
 def run(arguments: list[str]) -> None:
@@ -26,26 +31,10 @@ def run(arguments: list[str]) -> None:
 
 
 def configure_arguments(source: Path, build: Path, prefix: Path, library: str) -> list[str]:
-    """The runtimes build's configuration: static, position independent, hermetic."""
-    arguments: list[str] = [
-        'cmake', '-S', str(source / 'runtimes'), '-B', str(build), '-G', 'Ninja',
-        '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_C_COMPILER=clang', '-DCMAKE_CXX_COMPILER=clang++',
-        '-DCMAKE_ASM_COMPILER=clang', '-DCMAKE_INSTALL_PREFIX=' + str(prefix),
-        '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
-        '-DLLVM_ENABLE_RUNTIMES=libcxx;libcxxabi;libunwind',
-        '-DLLVM_INCLUDE_TESTS=OFF', '-DLIBCXX_INCLUDE_TESTS=OFF', '-DLIBCXX_INCLUDE_BENCHMARKS=OFF',
-        '-DLIBCXXABI_INCLUDE_TESTS=OFF', '-DLIBUNWIND_INCLUDE_TESTS=OFF',
-        '-DLIBCXX_ENABLE_SHARED=OFF', '-DLIBCXXABI_ENABLE_SHARED=OFF', '-DLIBUNWIND_ENABLE_SHARED=OFF',
-        '-DLIBCXX_ENABLE_STATIC=ON', '-DLIBCXXABI_ENABLE_STATIC=ON', '-DLIBUNWIND_ENABLE_STATIC=ON',
-        '-DLIBCXX_HERMETIC_STATIC_LIBRARY=ON', '-DLIBCXXABI_HERMETIC_STATIC_LIBRARY=ON',
-        '-DLIBUNWIND_HIDE_SYMBOLS=ON',
-        # Three separate archives, as on macOS: a program links all three.
-        '-DLIBCXXABI_STATICALLY_LINK_UNWINDER_IN_STATIC_LIBRARY=OFF',
-        '-DLIBCXX_STATICALLY_LINK_ABI_IN_STATIC_LIBRARY=OFF',
-        '-DLIBCXXABI_USE_LLVM_UNWINDER=ON',
-        '-DLIBCXX_CXX_ABI=libcxxabi']
-    if library == 'musl':
-        arguments.append('-DLIBCXX_HAS_MUSL_LIBC=ON')
+    """The runtimes build's configuration: runtime_recipe.py's options (static, position independent,
+    hermetic) with this build's paths."""
+    arguments: list[str] = ['cmake', '-S', str(source / 'runtimes'), '-B', str(build),
+                            '-DCMAKE_INSTALL_PREFIX=' + str(prefix)] + runtime_recipe.linux_options(library)
     return arguments
 
 
@@ -59,6 +48,8 @@ def main() -> None:
     library: str = args.libc if args.libc is not None else c_library()
     if library != c_library():
         raise RuntimeError('Build the ' + library + ' runtimes on a ' + library + ' host')
+    # The recipe's compiler (runtime_recipe.py): clang of the runtimes' own release.
+    runtime_recipe.require_compiler()
     work: Path = args.work.resolve()
     prefix: Path = args.prefix.resolve()
     work.mkdir(parents=True, exist_ok=True)

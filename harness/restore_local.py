@@ -38,8 +38,10 @@ cache
 runtime
     macos-arm64 and linux-*: the static C++ runtime the build links
     (<PREFIX>_LLVM_RUNTIME). One the cache or runtime archive restored under
-    .build/toolchain/ is verified against its manifest; else it is built
-    there with harness/build_macos_runtimes.py or build_linux_runtimes.py,
+    .build/toolchain/ is verified against its manifest; else the release
+    harness/toolchain.lock pins for it is fetched and checked there
+    (pinned_runtime.py); else, while none is pinned, it is built there with
+    harness/build_macos_runtimes.py or build_linux_runtimes.py,
     when a clang 22.1 is on PATH (on Linux the packages printed by
     toolchain bring it; without it the step says so and changes nothing).
     windows-x64: nothing (a product builds its own runtime in its
@@ -77,6 +79,8 @@ from typing import Any, BinaryIO
 import build_environment
 import linux_runtime_manifest
 import macos_runtime_manifest
+import pinned_lld
+import pinned_runtime
 import project
 import windows_toolchain
 
@@ -408,6 +412,27 @@ def restore_runtime(product: project.Project, platform: str, dry_run: bool) -> P
                     shutil.rmtree(aside)
                 restored.rename(aside)
     target: Path = runtime_target(workspace, platform)
+    # The release harness/toolchain.lock pins, when it pins one for this runtime: fetched and checked
+    # (pinned_runtime.py), never built; a pin that cannot be used stops here and says why.
+    try:
+        pin: pinned_runtime.RuntimePin | None = pinned_runtime.load_pin(pinned_runtime.LOCK, target.name)
+    except pinned_runtime.PinError as error:
+        print('The C++ runtime is not restored: ' + str(error), flush=True)
+        return None
+    if pin is not None:
+        if dry_run:
+            print('would fetch ' + pin.asset + ' (release ' + pin.tag + ' of ' + pin.repository + ') into '
+                  + str(target), flush=True)
+            return None
+        try:
+            pinned_runtime.install(pin, target, pinned_lld.cache_root(None), 'gh', pinned_lld.RELEASE_URL)
+        except pinned_runtime.PinError as error:
+            print('The C++ runtime is not restored: ' + str(error), flush=True)
+            return None
+        print('Fetched the pinned C++ runtime ' + pin.asset + ' into ' + str(target), flush=True)
+        if has_clang_22():
+            verifier.verify(target)
+        return target
     builder: str = 'build_macos_runtimes.py' if platform == 'macos-arm64' else 'build_linux_runtimes.py'
     command: list[str] = [sys.executable, '-B', str(Path(__file__).resolve().parent / builder),
                           '--work', str(workspace / DOWNLOAD_DIRECTORY / 'llvm-runtimes'), '--prefix', str(target),

@@ -159,28 +159,29 @@ jobs:
       - name: Identify the compiler
         id: compiler
         run: python3 "$HARNESS_ROOT/harness/compiler_identity.py"
+      # Only what goes into the runtime (harness/pinned_runtime.py ci), as in harness-native.yml.
       - name: Name the runtime cache
         id: name
-        env:
-          NAME: ${{ steps.project.outputs.name }}
-          IDENTITY: ${{ steps.compiler.outputs.identity }}
-          SCRIPTS: ${{ hashFiles(format('{0}/harness/build_linux_runtimes.py', inputs.harness_path), format('{0}/harness/linux_runtime_manifest.py', inputs.harness_path), format('{0}/harness/macos_runtime_manifest.py', inputs.harness_path)) }}
-        run: |
-          directory="$(python3 "$HARNESS_ROOT/harness/linux_runtime_manifest.py" --directory-name)"
-          echo "path=.build/toolchain/$directory" >> "$GITHUB_OUTPUT"
-          echo "key=$NAME-linux-runtimes-v1-$directory-$IDENTITY-$SCRIPTS" >> "$GITHUB_OUTPUT"
+        run: python3 "$HARNESS_ROOT/harness/pinned_runtime.py" ci | tee -a "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         id: runtime
         with:
           path: ${{ steps.name.outputs.path }}
           key: ${{ steps.name.outputs.key }}
           lookup-only: true
-      - name: Build the static Linux runtimes
+      - name: Fetch or build the static Linux runtimes
         id: build-runtime
         if: steps.runtime.outputs.cache-hit != 'true'
         env:
           RUNTIME_PATH: ${{ steps.name.outputs.path }}
+          PINNED: ${{ steps.name.outputs.pinned }}
         run: |
+          if [ "$PINNED" = true ]; then
+            python3 "$HARNESS_ROOT/harness/pinned_runtime.py" install --prefix "$PWD/$RUNTIME_PATH"
+            python3 "$HARNESS_ROOT/harness/linux_runtime_manifest.py" "$PWD/$RUNTIME_PATH"
+            exit 0
+          fi
+          echo "::warning title=Runtime not pinned::harness/toolchain.lock pins no published runtime for $RUNTIME_PATH; building it here (docs/runtime-release.md)"
           python3 "$HARNESS_ROOT/harness/build_linux_runtimes.py" --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$PWD/$RUNTIME_PATH" --jobs 4
           python3 "$HARNESS_ROOT/harness/linux_runtime_manifest.py" "$PWD/$RUNTIME_PATH"
       - uses: actions/cache/save@v4

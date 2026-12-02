@@ -160,7 +160,8 @@ BOOTSTRAP_INPUTS: tuple[str, ...] = (
     'harness/windows_toolchain_release.json', 'harness/ci_reuse.py', 'harness/ci_tree_receipt.py',
     'harness/ci_main_coverage.py',
     'harness/install_linux_ci_packages.sh', 'harness/build_macos_runtimes.py',
-    'harness/macos_runtime_manifest.py',
+    'harness/macos_runtime_manifest.py', 'harness/build_linux_runtimes.py', 'harness/linux_runtime_manifest.py',
+    'harness/runtime_recipe.py', 'harness/pinned_runtime.py', 'harness/pinned_lld.py', 'harness/toolchain.lock',
     'projects/*.toml',
     '.github/workflows/bootstrap.yml', '.github/scripts/*')
 BOOTSTRAP_WORKFLOW: str = '.github/workflows/bootstrap.yml'
