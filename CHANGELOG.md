@@ -14,6 +14,10 @@ and new form. Provisional rows there may change without an entry.
   compiled C as C++ ("The CMAKE_C_COMPILER is set to a C++ compiler", stx#16
   stx_skia and the devkit's floor configure). Tests:
   `harness/test_windows_toolchain.py`.
+- `projects/gui_forms.toml`: the toolkit profile installs
+  `libclang-cpp22-dev`, whose `libclang-cpp.so` GUI.Forms' exception-graph
+  extractor links (`/usr/bin/ld: cannot find -lclang-cpp` on Linux: apt.llvm.org's
+  `libclang-22-dev` no longer brings it). Tests: `harness/test_project_names.py`.
 - `llvm22.cmake` names the lld program by the target triple, not the host
   alone (`harness/cmake/llvm22-lld-name.cmake`): `ld64.lld` on macOS,
   `ld.lld` on Linux and for `*-windows-gnu` (MSYS2 CLANG64), `lld-link` for

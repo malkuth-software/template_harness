@@ -57,6 +57,9 @@ name_prefixes = ["gui_forms_", "gui_drawing_"]
 # gui_forms Clang plugin, so the native and sanitizer jobs verify effect
 # programs instead of building them unverified (C-10, owner 2026-11-08;
 # GUI.Forms' ci_build.py sets GUI_FORMS_EFFECT_VERIFY_REQUIRED on Linux CI).
+# libclang-cpp22-dev: libclang-cpp.so, which GUI.Forms' exception-graph
+# extractor links (tools/exception_graph/build.sh: -lclang-cpp);
+# libclang-22-dev no longer brings it.
 # clang-tidy-22: the CERT clang-tidy gate GUI.Forms' ci_build.py runs after
 # the plain Linux x64 build (tools/check_cert_tidy.py; STXC A6, A7).
 # lld-22: ld.lld of the compiler's release, from the same apt.llvm.org
@@ -65,6 +68,7 @@ name_prefixes = ["gui_forms_", "gui_drawing_"]
 [linux_packages.toolkit]
 packages = [
     "cmake", "ninja-build", "ccache", "clang-22", "clang-tidy-22", "lld-22", "llvm-22-dev", "libclang-22-dev",
+    "libclang-cpp22-dev",
     "generate-ninja", "pkg-config",
     "libx11-dev", "libxext-dev", "libxrandr-dev", "libxcursor-dev", "libxfixes-dev", "libxi-dev",
     "libatk1.0-dev", "libatk-bridge2.0-dev",
