@@ -103,3 +103,9 @@ The patch is dropped once an LLVM release that products pin ships the fix
 - go back to that release's lld beside clang;
 - keep `check_unwind_unique.py` in CI, since it costs seconds and catches
   the same fault from any linker.
+
+## See also
+
+GUI.Forms' [Compile anywhere](https://gui-forms.readthedocs.io/en/latest/building/compile-anywhere.html)
+page: the goal of building for any target from any host, and where the
+pinned toolchain, this linker, the runtimes, Windows and macOS stand.
