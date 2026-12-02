@@ -37,6 +37,36 @@ def rules(**watchdog):
 
 
 @unittest.skipIf(os.name == "nt", "POSIX only")
+class TerminateRaceTests(unittest.TestCase):
+    """The shell forks a job in a group of its own between the watchdog's listing and its signal."""
+
+    def test_job_forked_mid_terminate_is_stopped_then_signalled(self):
+        project = tempfile.mkdtemp(prefix="sushirice-race-")
+        self.addCleanup(shutil.rmtree, project, True)
+        shell = proc(1000, 5, name="sh", ppid=1, pgid=1000)
+        job = proc(2000, 0, ppid=1000, pgid=2000)  # `set -m`: the job leads its own group
+        listings = [[shell], [shell, job]]
+        calls = {"list": 0}
+        sent = []
+
+        def list_fn():
+            calls["list"] += 1
+            return listings[min(calls["list"], len(listings)) - 1]
+
+        watchdog = sushirice.Watchdog(rules(), project, 1000, "enforce", err=io.StringIO(), list_fn=list_fn,
+                                      measure_fn=lambda processes: CALM,
+                                      group_signal_fn=lambda group, signum: sent.append(("group", group, signum)))
+        watchdog.kill_fn = lambda pid, signum: sent.append(("pid", pid, signum))
+        watchdog.terminate_group("test", time.time())
+        job_signals = [signum for kind, pid, signum in sent if kind == "pid" and pid == 2000]
+        self.assertEqual(job_signals, [signal.SIGSTOP, signal.SIGTERM, signal.SIGCONT])
+        self.assertIn(("group", 2000, signal.SIGTERM), sent)
+        self.assertIn(("group", 1000, signal.SIGCONT), sent)
+        shell_signals = [signum for kind, pid, signum in sent if kind == "pid" and pid == 1000]
+        self.assertEqual(shell_signals[0], signal.SIGSTOP)  # stopped before the job was even listed
+
+
+@unittest.skipIf(os.name == "nt", "POSIX only")
 class DecideTests(unittest.TestCase):
     def setUp(self):
         self.uid = os.getuid()
@@ -123,6 +153,12 @@ class LiveWatchdogTests(SandboxCase):
         self.outsiders = []
 
     def tearDown(self):
+        for process in self.fake_procs():  # a job that escaped its build would hold run_cli's pipes open
+            try:
+                os.kill(process["pid"], signal.SIGCONT)
+                os.kill(process["pid"], signal.SIGKILL)
+            except OSError:
+                pass
         for child in self.builds:  # build groups this test started
             if child.poll() is None:
                 sushirice.signal_group(child.pid, signal.SIGCONT)
@@ -262,12 +298,21 @@ class LiveWatchdogTests(SandboxCase):
         self.assertFalse(record["terminated"])
         self.assertEqual(self.fake_procs(), [])
 
+    def no_fake_procs_within(self, seconds):
+        """Wait on process state, not a fixed sleep: the jobs are gone, or the deadline passes."""
+        deadline = time.time() + seconds
+        while self.fake_procs() and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(self.fake_procs(), [])
+
+    # Jobs sleep 30 s, three times the 10 s bound: a job the watchdog missed fails the test at the
+    # bound instead of passing late. run_cli captures output, so it also waits for any escaped job
+    # that still holds the pipes; a leak shows as TimeoutExpired.
     def test_cli_slot_terminates_after_sustained_pressure(self):
         self.write_rules(max_compilers=10, min_free_memory_percent=101, pause_step=5, terminate_after_s=1)
-        started = time.time()
-        result = self.run_cli("slot", "--", "sh", "-c", self.script(3, 60, gap=0.3), timeout=60)
+        result = self.run_cli("slot", "--", "sh", "-c", self.script(3, 30, gap=0.3), timeout=10)
         self.assertEqual(result.returncode, 128 + signal.SIGTERM, result.stderr)
-        self.assertLess(time.time() - started, 30)
+        self.no_fake_procs_within(3)
         self.assertIn(b"terminated the build", result.stderr)
         self.assertTrue(self.runs()[-1]["watchdog"]["terminated"])
         time.sleep(0.5)
@@ -276,11 +321,10 @@ class LiveWatchdogTests(SandboxCase):
     def test_cli_terminate_reaches_jobs_in_their_own_groups(self):
         # like ninja, `set -m` puts each job in a process group of its own
         self.write_rules(max_compilers=10, min_free_memory_percent=101, pause_step=5, terminate_after_s=1)
-        result = self.run_cli("slot", "--", "sh", "-c", "set -m; " + self.script(3, 60, gap=0.3), timeout=60)
+        result = self.run_cli("slot", "--", "sh", "-c", "set -m; " + self.script(3, 30, gap=0.3), timeout=10)
         self.assertNotEqual(result.returncode, 0)
         self.assertTrue(self.runs()[-1]["watchdog"]["terminated"])
-        time.sleep(0.5)
-        self.assertEqual(self.fake_procs(), [])
+        self.no_fake_procs_within(3)
 
     def test_sigterm_to_wrapper_releases_paused_jobs(self):
         self.write_rules(max_compilers=1)
