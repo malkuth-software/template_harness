@@ -36,7 +36,8 @@ The harness provides:
   clang's release on macOS and Linux, by path, and refuses any other linker
   (`cmake/llvm22-check-linker.cmake`), so a product's CI installs lld beside
   clang: `lld-22` from apt.llvm.org (the project file's package lists carry
-  it), `lld@22` from Homebrew, `lld22` on Alpine.
+  it), `lld22` on Alpine. On macOS the linker is the pinned, patched
+  ld64.lld, fetched from its public release ([The patched macOS linker](patched-linker.md)).
 - **Caches and reuse:** `ci_cache.py`, `ci_reuse.py`, `ci_promote.py`,
   `ci_sanitizer_seed.py`, `ci_tree_receipt.py`, `ci_main_coverage.py` (a
   push to main skips what the merged pull request's successful run did;

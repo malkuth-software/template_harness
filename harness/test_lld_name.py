@@ -181,6 +181,13 @@ class FindLldTests(unittest.TestCase):
         self.assertEqual(box.find_lld(clang, 'Darwin'), lld.as_posix())
 
     @sandbox_test
+    def test_macos_takes_the_pinned_gf1_build_with_its_vendor_prefix(self, box: Sandbox) -> None:
+        # The pinned, patched ld64.lld (toolchain.lock, lld-22.1.8-gf1) prints "gf1 LLD 22.1.8".
+        clang: Path = box.program('opt/llvm@22/bin/clang', version='Homebrew clang version 22.1.8\n')
+        lld: Path = box.program('.toolchain/lld/4929db7d/ld64.lld', version='gf1 LLD 22.1.8\n')
+        self.assertEqual(box.find_lld(clang, 'Darwin', '', lld.as_posix()), lld.as_posix())
+
+    @sandbox_test
     def test_linux_finds_ld_lld(self, box: Sandbox) -> None:
         clang: Path = box.program('usr/lib/llvm-22/bin/clang', version='Ubuntu clang version 22.1.8\n')
         lld: Path = box.program('usr/lib/llvm-22/bin/ld.lld', version='Ubuntu LLD 22.1.8 (compatible with GNU linkers)\n')
@@ -272,7 +279,55 @@ class PlannedLinkerTests(unittest.TestCase):
         self.assertIn('Target: x86_64-w64-windows-gnu', refusal)
 
 
+@unittest.skipUnless(RUNNABLE, 'needs cmake and a POSIX shell for the stand-in programs')
+class PinnedLldTests(unittest.TestCase):
+    """llvm22.cmake's macOS linker: harness_pinned_lld runs pinned_lld.py and stops on its failure."""
+
+    @staticmethod
+    def stand_in(box: Sandbox, output: str, error: str = '', status: int = 0) -> Path:
+        """A stand-in python: records its arguments, prints output and error, exits status."""
+        script: Path = box.root / 'python3'
+        script.write_text('#!/bin/sh\n'
+                          f'printf "%s\\n" "$@" > "{box.root}/python-arguments"\n'
+                          f'printf "%s" "{output}"\n'
+                          f'printf "%s" "{error}" >&2\n'
+                          f'exit {status}\n', encoding='utf-8')
+        script.chmod(0o755)
+        return script
+
+    @sandbox_test
+    def test_the_pinned_path_is_used(self, box: Sandbox) -> None:
+        python: Path = self.stand_in(box, '/cache/lld/abc/ld64.lld')
+        self.assertEqual(box.result(f'harness_pinned_lld(lld "{python}" "/h/pinned_lld.py" "")\nmessage("${{lld}}")'),
+                         '/cache/lld/abc/ld64.lld')
+        self.assertEqual((box.root / 'python-arguments').read_text(encoding='utf-8').split(),
+                         ['/h/pinned_lld.py', 'path'])
+
+    @sandbox_test
+    def test_an_override_is_passed_and_an_unpinned_warning_shown(self, box: Sandbox) -> None:
+        python: Path = self.stand_in(box, '/build/ld64.lld', 'pinned_lld: WARNING: UNPINNED LINKER /build/ld64.lld')
+        result: str = box.result(f'harness_pinned_lld(lld "{python}" "/h/pinned_lld.py" "/build/ld64.lld")\n'
+                                 'message("${lld}")')
+        self.assertIn('UNPINNED LINKER', result)
+        self.assertTrue(result.endswith('/build/ld64.lld'))
+        self.assertEqual((box.root / 'python-arguments').read_text(encoding='utf-8').split(),
+                         ['/h/pinned_lld.py', 'path', '--override', '/build/ld64.lld'])
+
+    @sandbox_test
+    def test_a_failure_stops_the_configure(self, box: Sandbox) -> None:
+        python: Path = self.stand_in(box, '', 'pinned_lld: gh release download failed: HTTP 404', status=1)
+        refusal: str = box.refusal(f'harness_pinned_lld(lld "{python}" "/h/pinned_lld.py" "")')
+        self.assertIn('could not provide it', refusal)
+        self.assertIn('HTTP 404', refusal)
+
+
 class ToolchainUsesTheRulesTests(unittest.TestCase):
+    def test_llvm22_cmake_pins_the_macos_linker(self) -> None:
+        toolchain: str = (HARNESS / 'cmake' / 'llvm22.cmake').read_text(encoding='utf-8')
+        self.assertIn('harness_pinned_lld(_harness_lld_preset "${_harness_python}"', toolchain)
+        self.assertIn('"${CMAKE_CURRENT_LIST_DIR}/../pinned_lld.py"', toolchain)
+        self.assertIn('if(_harness_lld_name STREQUAL "ld64.lld" AND NOT _harness_in_try_compile)', toolchain)
+
     def test_llvm22_cmake_finds_lld_by_the_rules(self) -> None:
         toolchain: str = (HARNESS / 'cmake' / 'llvm22.cmake').read_text(encoding='utf-8')
         self.assertIn('include("${CMAKE_CURRENT_LIST_DIR}/llvm22-lld-name.cmake")', toolchain)

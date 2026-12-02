@@ -1,0 +1,42 @@
+# The toolchain programs the harness pins by checksum (harness/pinned_lld.py).
+#
+# [lld] is the patched ld64.lld every macOS link runs (docs/patched-linker.md):
+# LLVM 22.1.8's lld with llvm/llvm-project PR #225055 ("[lld-macho] Ignore
+# symbols in empty sections for unwind info"), which stops the duplicate
+# __unwind_info entries (encoding 0) that abort C++ exceptions (LLVM issues
+# #216154 and #224949). The integrator builds it on the M4 and publishes it
+# as a release asset of the public repository below, with SHA256SUMS.
+# harness/cmake/llvm22.cmake fetches it (gh, else plain HTTPS), checks
+# `sha256`, caches it under <workspace>/.toolchain/lld/<sha256>/ and links
+# with it through --ld-path. Nothing falls back to Homebrew's lld@22.
+#
+# Fields:
+#   repository      the GitHub repository whose release holds the asset
+#   tag             the release tag
+#   asset           the asset's file name: ld64.lld itself, or a .tar.gz,
+#                   .tar.xz or .tar.zst archive holding it
+#   sha256          SHA-256 of the asset as downloaded (also in the
+#                   release's SHA256SUMS, which must agree)
+#   member          inside an archive, the path of ld64.lld; empty when the
+#                   asset is the program itself
+#   program_sha256  SHA-256 of ld64.lld itself (equal to sha256 when member
+#                   is empty); a local build given as HARNESS_LLD_OVERRIDE
+#                   must match it
+#   release         the LLVM release lld --version must report
+#   patches         what is applied over that release
+#
+# Published by the integrator on 2026-12-02 (15,774,376 bytes). The build's
+# vendor string is "gf1", so `ld64.lld --version` prints "gf1 LLD 22.1.8";
+# every release check reads the "LLD <release>" after any vendor prefix.
+# A new build gets a new tag (gf2, ...); an asset is never replaced.
+schema = 1
+
+[lld]
+repository = "malkuth-software/toolchain-cache"
+tag = "lld-22.1.8-gf1"
+asset = "lld-22.1.8-gf1-macos-arm64.tar.xz"
+sha256 = "4929db7dec010f7175bd5748630fa62e644edb7bf012f63bbdfb75781153673b"
+member = "lld-22.1.8-gf1/bin/ld64.lld"
+program_sha256 = "575bd0aa3563e6394e2bd6c3da248318026820cd91274227eaf82b0ccc466d25"
+release = "22.1.8"
+patches = ["llvm/llvm-project#225055"]

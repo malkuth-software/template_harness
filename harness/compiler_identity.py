@@ -12,6 +12,11 @@ it split lld out (built from the same 22.1.8 source). A linker found must be
 LLD 22.1.8; none found is recorded as such (linker=none), for products whose
 toolchain does not pin lld yet. Windows' lld-link is part of the published
 CLANG64 toolchain (windows_toolchain.json) and stays out of this identity.
+
+On macOS the linker is not looked up: it is the patched ld64.lld
+harness/toolchain.lock pins (docs/patched-linker.md), so the identity takes
+the pin itself (tag and program_sha256, linker=22.1.8-pinned) and needs no
+download; harness/cmake/llvm22.cmake fetches and checks that very file.
 """
 import hashlib
 import os
@@ -20,7 +25,11 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 from typing import TextIO
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pinned_lld  # noqa: E402
 
 VERSION: str = '22.1.8'
 # lld's program name for each host whose identity carries the linker.
@@ -62,7 +71,8 @@ def find_linker(compiler: Path, system: str) -> Path | None:
 
 
 def linker_version(text: str) -> str | None:
-    """The release in lld's --version text ("LLD 22.1.8 ...", "Homebrew LLD 22.1.8 ..."), or None."""
+    """The release in lld's --version text after any vendor ("LLD 22.1.8 ...", "Homebrew LLD 22.1.8 ...",
+    "gf1 LLD 22.1.8" for the pinned, patched ld64.lld), or None."""
     match: re.Match[str] | None = re.search(r'\bLLD (\d+\.\d+\.\d+)\b', text)
     return None if match is None else match.group(1)
 
@@ -82,9 +92,13 @@ def main() -> None:
     command: list[str]
     for command in commands:
         values.append(subprocess.check_output(command, text=True))
-    linker: Path | None = find_linker(Path(compiler_path), platform.system())
+    linker: Path | None = None if platform.system() == 'Darwin' else find_linker(Path(compiler_path), platform.system())
     linker_release: str = 'none'
-    if linker is not None:
+    if platform.system() == 'Darwin':
+        pin: pinned_lld.Pin = pinned_lld.load_pin(pinned_lld.LOCK)
+        linker_release = pin.release + '-pinned'
+        values.append(pin.repository + ' ' + pin.tag + ' ' + pin.program_sha256)
+    elif linker is not None:
         linker_text: str = subprocess.check_output([str(linker), '--version'], text=True)
         found: str | None = linker_version(linker_text)
         if found != VERSION:
