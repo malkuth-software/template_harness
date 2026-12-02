@@ -57,6 +57,7 @@ engine = { path = "tests/ic/generated", namespace = "stxlib_ic::generated", incl
 gate = "proofs/ic/GATE.md"                    # the gate results file, written from the declarations
 gate_run = "tests/ic/results/gate_run.json"   # an engine run's integrity counts, read when present
 deductions = "proofs/ic/deductions.json"      # a deducer's results, merged while their hashes match
+model_checks = "proofs/ic/model_checks.json"  # recorded model-checker runs, merged as deductions (section 9)
 ```
 
 `engine` makes the generator write the engine's blocks (section 7): one
@@ -307,3 +308,28 @@ while those hashes match, so a changed source reopens it. A lemma
 obligation (`untouched`, `paths`, `metadata`) is read from the functions it
 names; `missing` records what a deduction lacks when it stays open.
 
+## 9. Recorded model-checker runs
+
+A property of every weak-memory execution is a model checker's to decide,
+not the deducer's. `harness/ic_record_run.py record` runs the checks a
+spec (`tools/ic/model_checks.toml` by default) lists and writes what each
+run ended as, with the SHA-256 of the declaration and of every source, to
+the file `model_checks` names. A check names its obligation (`id`, as the
+obligations file spells it), the `declaration`, `sources`, `tool`,
+`level`, `method`, `premises`, `passing_text`, optionally `failing_text`
+(a string or a list) and `failing_status`, and its `runs`, each a
+`command` and whether it must `pass` or `fail` (a deliberately broken
+variant, showing the checker sees); a run's own `failing_text` replaces
+the check's. Keep each run's inline table on one line (TOML 1.0).
+
+A run ends as `pass` (exit 0 and the passing text), `fail` (the failing
+status when one is named, and a failing text) or `error` (anything else:
+a crash, a missing tool, an unknown option, another violation). An error
+matches no expectation, so a broken variant is satisfied only by the tool
+finding the violation it exists to show.
+
+The generator merges a record into its obligation (status `discharged`,
+the record's level, tool, method, premises and runs) only when every run
+ended as expected and the hashes match, so a changed source reopens it,
+as for deductions. Source hashes ignore CRLF line endings. `record --only
+ID` reruns one check and keeps the others' records; `show` lists them.

@@ -48,13 +48,15 @@ name: Bootstrap proof
 # job, never by a proof job (owner, 2026-11-30: every job, cold ones
 # included, under the 30-minute budget). The plan names, for each macOS and
 # Linux job, the harness whose runtime scripts the bootstrap will run (the
-# product's harness.lock commit, or this harness without a lock); the
-# runtime job builds the runtime with those scripts when the cache keyed by
-# their content (and, on Linux, the runner image) has none, and saves it;
-# the proof job restores it under the same key or stops. Dispatch with
-# build_macos_runtime to build the macOS one from source again (saved under
-# a key of that run's own). The builds took 1 to 2 minutes (macOS) and under
-# one (Linux) in example.yml's runs to 2026-11-30.
+# product's harness.lock commit, or this harness without a lock); when the
+# cache keyed by what goes into the runtime (.github/scripts/runtime_key.sh)
+# has none, the runtime job fetches the release that harness's
+# toolchain.lock pins (harness/pinned_runtime.py), or builds the runtime
+# with its scripts while none is pinned, and saves it; the proof job
+# restores it under the same key or stops. A cold build took over 20
+# minutes on macOS (2026-12-02), so the pinned release is the cold path.
+# Dispatch with build_macos_runtime to build the macOS one from source again
+# (saved under a key of that run's own).
 #
 # The proof is not repeated (owner, 2026-11-03: a cold toolkit build takes
 # about 40 minutes a job):
@@ -172,8 +174,10 @@ jobs:
           repository: ${{ matrix.harness_repository }}
           ref: ${{ matrix.harness_commit }}
           path: pinned
-      # A pinned harness older than the static Linux runtime (no
-      # build_linux_runtimes.py) names no Linux runtime step: nothing to build.
+      # .github/scripts/runtime_key.sh: only what goes into the runtime, for
+      # a harness with harness/pinned_runtime.py; an older pinned harness
+      # keeps its own key, and one older than the static Linux runtime names
+      # no Linux runtime step (no key: nothing to build).
       - name: Name the runtime cache
         id: key
         env:
@@ -183,22 +187,7 @@ jobs:
           scripts=harness/harness
           if [ "$PINNED" = true ]; then scripts=pinned/harness; fi
           echo "scripts=$scripts" >> "$GITHUB_OUTPUT"
-          if [ "$RUNNER_OS" = macOS ]; then
-            digest=$(cat "$scripts/build_macos_runtimes.py" "$scripts/macos_runtime_manifest.py" | shasum -a 256 | cut -c1-16)
-            key="bootstrap-macos-runtime-v2-$digest"
-            if [ "$REBUILD" = true ]; then key="$key-run$GITHUB_RUN_ID"; fi
-            path=ws/.build/toolchain/llvm-22.1.8-macos14
-          elif [ -f "$scripts/build_linux_runtimes.py" ]; then
-            digest=$(cat "$scripts/build_linux_runtimes.py" "$scripts/linux_runtime_manifest.py" | shasum -a 256 | cut -c1-16)
-            key="bootstrap-linux-runtime-v2-$RUNNER_ARCH-$ImageOS-$ImageVersion-$digest"
-            path="ws/.build/toolchain/$(python3 -B "$scripts/linux_runtime_manifest.py" --directory-name)"
-          else
-            echo "The pinned harness predates the static Linux runtime; nothing to build"
-            exit 0
-          fi
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-          echo "path=$path" >> "$GITHUB_OUTPUT"
-          echo "Runtime $key at $path"
+          sh harness/.github/scripts/runtime_key.sh "$scripts" ws | tee -a "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         id: runtime
         if: steps.key.outputs.key != ''
@@ -221,16 +210,33 @@ jobs:
         run: >-
           HARNESS_PROJECT="$GITHUB_WORKSPACE/harness/projects/example_app.toml"
           sh harness/harness/install_linux_ci_packages.sh consumer "$RUNNER_TEMP/apt-archives"
-      # The command the bootstrap prints (restore_local.py's runtime step),
-      # with the prefix where the proof job's workspace keeps it.
-      - name: Build the runtime
+      # The release harness/toolchain.lock pins, fetched and checked
+      # (harness/pinned_runtime.py); else the command the bootstrap prints
+      # (restore_local.py's runtime step), with the prefix where the proof
+      # job's workspace keeps it, and the run says the runtime is not pinned.
+      # build_macos_runtime builds the macOS one even when it is pinned.
+      - name: Fetch or build the runtime
         id: build
         if: steps.key.outputs.key != '' && steps.runtime.outputs.cache-hit != 'true'
         env:
           SCRIPTS: ${{ steps.key.outputs.scripts }}
           RUNTIME_PATH: ${{ steps.key.outputs.path }}
+          PINNED: ${{ steps.key.outputs.pinned }}
+          REBUILD: ${{ inputs.build_macos_runtime == true }}
         run: |
           prefix="$GITHUB_WORKSPACE/$RUNTIME_PATH"
+          if [ "$PINNED" = true ] && ! { [ "$RUNNER_OS" = macOS ] && [ "$REBUILD" = true ]; }; then
+            python3 -B "$SCRIPTS/pinned_runtime.py" install --prefix "$prefix"
+            if [ "$RUNNER_OS" = macOS ]; then
+              python3 -B "$SCRIPTS/macos_runtime_manifest.py" "$prefix"
+            else
+              python3 -B "$SCRIPTS/linux_runtime_manifest.py" "$prefix"
+            fi
+            exit 0
+          fi
+          if [ "$PINNED" != true ]; then
+            echo "::warning title=Runtime not pinned::the harness's toolchain.lock pins no published runtime for $RUNTIME_PATH; building it here"
+          fi
           if [ "$RUNNER_OS" = macOS ]; then
             python3 -B "$SCRIPTS/build_macos_runtimes.py" --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$prefix"
             python3 -B "$SCRIPTS/macos_runtime_manifest.py" "$prefix"
@@ -330,6 +336,18 @@ jobs:
           python -B harness/harness/bootstrap_proof.py first --log "$PROOF_LOGS/bootstrap-first.log"
           --workspace "$PROOF_WORKSPACE" --checkout "$PROOF_CHECKOUT" --notes-branch "$PROOF_NOTES_BRANCH"
           --platform ${{ matrix.platform }}
+      # A product's harness.lock may pin a harness older than 78172a2, whose
+      # restore keeps MSYS2's hard links: clang.exe and clang++.exe one file,
+      # and clang.exe compiling C as C++ once clang++ has run (template_harness#31,
+      # games on windows-2022). This harness's ready step repairs every
+      # toolchain under the workspace the same way a current harness repairs
+      # one it reuses (windows_toolchain.ready_extraction). Drop it when every
+      # product's harness.lock has reached that change.
+      - name: Separate the hard-linked programs an older pinned harness extracted
+        if: runner.os == 'Windows'
+        run: >-
+          HARNESS_PROJECT="$GITHUB_WORKSPACE/harness/projects/$PROOF_PROJECT.toml"
+          python -B harness/harness/windows_toolchain.py ready --workspace "$PROOF_WORKSPACE"
       - name: Name the Ubuntu package cache
         id: linux-image
         if: runner.os == 'Linux'
@@ -426,11 +444,10 @@ jobs:
         run: |
           scripts=harness/harness
           if [ "$PINNED" = true ]; then scripts=ws/template_harness/harness; fi
-          digest=$(cat "$scripts/build_linux_runtimes.py" "$scripts/linux_runtime_manifest.py" | shasum -a 256 | cut -c1-16)
-          key="bootstrap-linux-runtime-v2-$RUNNER_ARCH-$ImageOS-$ImageVersion-$digest"
-          path="ws/.build/toolchain/$(python3 -B "$scripts/linux_runtime_manifest.py" --directory-name)"
-          echo "key=$key" >> "$GITHUB_OUTPUT"
-          echo "path=$path" >> "$GITHUB_OUTPUT"
+          sh harness/.github/scripts/runtime_key.sh "$scripts" ws > "$RUNNER_TEMP/runtime-key"
+          cat "$RUNNER_TEMP/runtime-key" >> "$GITHUB_OUTPUT"
+          key=$(sed -n 's/^key=//p' "$RUNNER_TEMP/runtime-key")
+          path=$(sed -n 's/^path=//p' "$RUNNER_TEMP/runtime-key")
           echo "Linux runtime $key at $path, for the first bootstrap's step: $RUNTIME_COMMAND"
       - uses: actions/cache/restore@v4
         if: runner.os == 'Linux' && steps.linux-runtime-step.outputs.prefix != ''
@@ -478,15 +495,14 @@ jobs:
         run: |
           scripts=harness/harness
           if [ "$PINNED" = true ]; then scripts=ws/template_harness/harness; fi
-          digest=$(cat "$scripts/build_macos_runtimes.py" "$scripts/macos_runtime_manifest.py" | shasum -a 256 | cut -c1-16)
-          key="bootstrap-macos-runtime-v2-$digest"
-          if [ "$REBUILD" = true ]; then key="$key-run$GITHUB_RUN_ID"; fi
-          echo "key=$key" >> "$GITHUB_OUTPUT"
+          sh harness/.github/scripts/runtime_key.sh "$scripts" ws > "$RUNNER_TEMP/runtime-key"
+          cat "$RUNNER_TEMP/runtime-key" >> "$GITHUB_OUTPUT"
+          key=$(sed -n 's/^key=//p' "$RUNNER_TEMP/runtime-key")
           echo "macOS runtime $key, for the first bootstrap's step: $RUNTIME_COMMAND"
       - uses: actions/cache/restore@v4
         if: runner.os == 'macOS'
         with:
-          path: ws/.build/toolchain/llvm-22.1.8-macos14
+          path: ${{ steps.runtime-key.outputs.path }}
           key: ${{ steps.runtime-key.outputs.key }}
           fail-on-cache-miss: true
       # The warm compiler cache of a project that publishes none (the header

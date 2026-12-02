@@ -23,6 +23,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -61,6 +62,27 @@ COMPILER_MEMBER: str = 'msys64/clang64/bin/clang.exe'
 # Changing what the archive omits or how it is laid out requires a new
 # toolchain even when the package specification is unchanged.
 LAYOUT: int = 2
+# How an extraction is made usable, recorded in EXTRACTION_STAMP beside its
+# msys64/. 1 (before template_harness 78172a2): MSYS2's hard links kept, so
+# clang.exe and clang++.exe were one file and clang.exe compiled C as C++ once
+# clang++ had run (stx#16, template_harness#31's games bootstrap). 2: every
+# program in COMPILER_DIRECTORY a file of its own. An extraction is used only
+# at the current version: an older one, or one with no stamp (whatever made
+# it), is repaired first (ready_extraction). The version is not part of the
+# directory's name or the specification digest on purpose: the directory is
+# inside CCACHE_BASEDIR, so its relative path (clang's resource headers)
+# enters every compiler-cache key, and the digest names the published
+# release; renaming either would make every published cache miss.
+EXTRACTION: int = 2
+EXTRACTION_STAMP: str = 'extraction.json'
+COMPILER_DIRECTORY: str = 'clang64/bin'
+# Driver programs that must never be one file: each pair is checked after
+# every extraction and every reuse.
+DRIVER_PAIRS: tuple[tuple[str, str], ...] = (
+    ('clang.exe', 'clang++.exe'), ('clang.exe', 'clang-cpp.exe'), ('clang.exe', 'clang-cl.exe'),
+    ('clang++.exe', 'clang-cl.exe'), ('ld.lld.exe', 'lld-link.exe'), ('ld.lld.exe', 'ld64.lld.exe'),
+    ('ld.lld.exe', 'wasm-ld.exe'), ('llvm-ar.exe', 'llvm-ranlib.exe'), ('llvm-ar.exe', 'llvm-lib.exe'),
+    ('llvm-ar.exe', 'llvm-dlltool.exe'), ('llvm-objcopy.exe', 'llvm-strip.exe'))
 ZSTD_LEVEL: int = 10
 # Bounded discovery: recent releases only, and few manifest downloads.
 RELEASE_PAGES: int = 3
@@ -229,6 +251,93 @@ def verify_archive(archive: Path, manifest: dict[str, Any]) -> None:
         raise ValueError('Windows toolchain archive digest mismatch')
 
 
+def separate_file(path: Path) -> None:
+    """Replace path by a copy of itself: a file of its own with the same bytes and times.
+
+    MSYS2 installs clang.exe, clang++.exe and their siblings as hard links of
+    one file. Windows keeps one image section per file and reports the module
+    name it was first loaded under, so once clang++.exe has run, clang.exe
+    started from the same file believes it is clang++ and compiles C as C++
+    (stx#16's stx_skia, the devkit's floor configure, template_harness#31's
+    games bootstrap: "The CMAKE_C_COMPILER is set to a C++ compiler").
+    Separate files carry their own names."""
+    copy: Path = path.with_name(path.name + '.separate')
+    shutil.copyfile(path, copy)
+    shutil.copystat(path, copy)
+    os.replace(copy, path)
+
+
+def separate_linked_programs(msys_root: Path) -> list[str]:
+    """Make every file in COMPILER_DIRECTORY whose link count is above one a file of its own; return
+    their names, sorted. A copy left by an interrupted separation is removed first."""
+    directory: Path = msys_root / COMPILER_DIRECTORY
+    separated: list[str] = []
+    if not directory.is_dir():
+        return separated
+    leftover: Path
+    for leftover in sorted(directory.glob('*.separate')):
+        leftover.unlink()
+    path: Path
+    for path in sorted(directory.iterdir()):
+        if path.is_symlink() or not path.is_file():
+            continue
+        if path.stat().st_nlink > 1:
+            separate_file(path)
+            separated.append(path.name)
+    return separated
+
+
+def linked_drivers(msys_root: Path) -> list[str]:
+    """Each DRIVER_PAIRS pair that is still one file, or a driver still linked elsewhere, as text."""
+    directory: Path = msys_root / COMPILER_DIRECTORY
+    found: list[str] = []
+    first: str
+    second: str
+    for first, second in DRIVER_PAIRS:
+        one: Path = directory / first
+        other: Path = directory / second
+        if one.is_file() and other.is_file() and os.path.samefile(one, other):
+            found.append(first + ' and ' + second + ' are one file')
+    name: str
+    for name in sorted({name for pair in DRIVER_PAIRS for name in pair}):
+        path: Path = directory / name
+        if path.is_file() and not path.is_symlink() and path.stat().st_nlink > 1:
+            found.append(name + ' has ' + str(path.stat().st_nlink) + ' links')
+    return found
+
+
+def extraction_version(destination: Path) -> int:
+    """The EXTRACTION version an extraction's stamp records; 0 without a readable stamp."""
+    stamp: Path = destination / EXTRACTION_STAMP
+    try:
+        recorded: object = json.loads(stamp.read_text(encoding='utf-8')).get('extraction')
+    except (OSError, ValueError, AttributeError):
+        return 0
+    version: int = recorded if type(recorded) is int else 0
+    return version
+
+
+def ready_extraction(destination: Path) -> Path:
+    """Make the extraction under destination usable, fresh or reused, and return its msys64 root:
+    every program in COMPILER_DIRECTORY a file of its own (a toolchain extracted before 78172a2, by
+    an older pinned harness or restored from any cache, is repaired here), each driver pair checked,
+    and the current EXTRACTION recorded. Raises ValueError when a driver pair cannot be separated."""
+    msys_root: Path = destination / ARCHIVE_ROOT
+    separated: list[str] = separate_linked_programs(msys_root)
+    if separated:
+        print('Separated ' + str(len(separated)) + ' hard-linked programs of ' + str(msys_root / COMPILER_DIRECTORY)
+              + ' (extraction version ' + str(extraction_version(destination)) + ' -> ' + str(EXTRACTION) + '): '
+              + ' '.join(separated), flush=True)
+    still: list[str] = linked_drivers(msys_root)
+    if still:
+        raise ValueError('The Windows toolchain at ' + str(msys_root) + ' still shares files between compiler '
+                         'drivers (' + '; '.join(still) + '): Windows would run one under the other\'s name. '
+                         'Delete ' + str(destination) + ' and restore it again.')
+    if extraction_version(destination) != EXTRACTION:
+        (destination / EXTRACTION_STAMP).write_text(json.dumps({'extraction': EXTRACTION}) + '\n', encoding='utf-8')
+    return msys_root
+
+
 def extract(archive: Path, manifest: dict[str, Any], destination: Path) -> Path:
     """Extract a verified archive below destination; return the new msys64 root."""
     verify_archive(archive, manifest)
@@ -244,6 +353,7 @@ def extract(archive: Path, manifest: dict[str, Any], destination: Path) -> Path:
                     or not (member.isfile() or member.isdir() or member.islnk() or member.issym())):
                 raise ValueError('Unexpected toolchain archive member: ' + member.name)
         payload.extractall(destination, filter='data')
+    ready_extraction(destination)
     # Layout 1 archives omitted these directories entirely.
     empty: str
     for empty in EMPTY_DIRECTORIES:
@@ -473,7 +583,7 @@ def restore_command(repository: str) -> None:
     archive: Path = download_release_archive(repository, tag, manifest, ci_reuse.ROOT)
     destination: Path = workspace_destination(project.current().workspace_root(), digest)
     if (destination / COMPILER_MEMBER).is_file():
-        msys_root: Path = destination / ARCHIVE_ROOT
+        msys_root: Path = ready_extraction(destination)
     else:
         destination.mkdir(parents=True, exist_ok=True)
         msys_root = extract(archive, manifest, destination)
@@ -520,6 +630,20 @@ def fetch_recorded_command(repository: str) -> None:
         raise ValueError('Fetched toolchain is not the one recorded by the promoted cache')
 
 
+def ready_workspace(workspace: Path) -> list[Path]:
+    """ready_extraction for every extracted toolchain under workspace/TOOLCHAIN_DIRECTORY (whatever
+    harness extracted it); return their msys64 roots."""
+    roots: list[Path] = []
+    directory: Path = workspace / TOOLCHAIN_DIRECTORY
+    if not directory.is_dir():
+        return roots
+    destination: Path
+    for destination in sorted(directory.iterdir()):
+        if (destination / COMPILER_MEMBER).is_file():
+            roots.append(ready_extraction(destination))
+    return roots
+
+
 def release_repository() -> str:
     """Where restore looks for the published toolchain: the project's [toolchain] repository, else
     GITHUB_REPOSITORY (the running repository). A consumer of another product's toolchain, such as the
@@ -531,10 +655,16 @@ def release_repository() -> str:
 
 def main() -> None:
     parser: argparse.ArgumentParser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('restore', 'pack', 'fetch-recorded'))
+    parser.add_argument('command', choices=('restore', 'pack', 'fetch-recorded', 'ready'))
     parser.add_argument('--root', type=Path, help='Installed msys64 directory to package')
+    parser.add_argument('--workspace', type=Path,
+                        help='ready: repair every extracted toolchain under WORKSPACE/' + TOOLCHAIN_DIRECTORY)
     args: argparse.Namespace = parser.parse_args()
-    if args.command == 'restore':
+    if args.command == 'ready':
+        if args.workspace is None:
+            raise ValueError('ready requires --workspace')
+        ready_workspace(args.workspace.resolve())
+    elif args.command == 'restore':
         restore_command(release_repository())
     elif args.command == 'pack':
         if args.root is None:

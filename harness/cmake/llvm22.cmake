@@ -24,7 +24,8 @@ set(CMAKE_OBJCXX_COMPILER "${_harness_clangxx}" CACHE FILEPATH "LLVM Objective-C
 # /usr/lib/llvm22/bin), and on macOS in Homebrew's lld@22 keg, which Homebrew
 # keeps beside llvm@22 since it split lld out (the same 22.1.8 source).
 # HARNESS_LLD (cache or environment) names another; its release must be
-# clang's. CMAKE_LINKER_TYPE (CMake 3.29 and later) says LLD too.
+# clang's. On macOS none of that applies: the linker is the patched
+# ld64.lld harness/toolchain.lock pins (below). CMAKE_LINKER_TYPE (CMake 3.29 and later) says LLD too.
 # llvm22-check-linker.cmake, run after project() as CMAKE_PROJECT_INCLUDE,
 # refuses a configure whose links would run any other linker.
 # harness/compiler_identity.py looks in the same places.
@@ -53,6 +54,26 @@ if(_harness_in_try_compile)
     set(_harness_lld_check_release FALSE)
 else()
     set(_harness_lld_check_release TRUE)
+endif()
+# macOS links run the patched ld64.lld harness/toolchain.lock pins (LLVM
+# 22.1.8 with llvm/llvm-project PR #225055; docs/patched-linker.md), fetched
+# and checked by harness/pinned_lld.py, never Homebrew's lld@22. Once per
+# configure; each try_compile receives the checked HARNESS_LLD. A local
+# build goes in HARNESS_LLD_OVERRIDE (cache or environment), not HARNESS_LLD.
+harness_lld_name(_harness_lld_name "${CMAKE_HOST_SYSTEM_NAME}" "${_harness_target_triple}")
+if(_harness_lld_name STREQUAL "ld64.lld" AND NOT _harness_in_try_compile)
+    if(DEFINED ENV{HARNESS_LLD})
+        message(FATAL_ERROR "HARNESS_LLD is set in the environment ($ENV{HARNESS_LLD}); macOS links run the "
+                            "pinned, patched ld64.lld (docs/patched-linker.md). Set HARNESS_LLD_OVERRIDE to a "
+                            "local build of it instead")
+    endif()
+    set(_harness_lld_override "${HARNESS_LLD_OVERRIDE}")
+    if(NOT _harness_lld_override AND DEFINED ENV{HARNESS_LLD_OVERRIDE})
+        set(_harness_lld_override "$ENV{HARNESS_LLD_OVERRIDE}")
+    endif()
+    find_program(_harness_python NAMES python3 python REQUIRED)
+    harness_pinned_lld(_harness_lld_preset "${_harness_python}"
+                       "${CMAKE_CURRENT_LIST_DIR}/../pinned_lld.py" "${_harness_lld_override}")
 endif()
 harness_find_lld(HARNESS_LLD "${_harness_clang}" "${CMAKE_HOST_SYSTEM_NAME}" "${_harness_target_triple}"
                  "${_harness_lld_preset}" ${_harness_lld_check_release})

@@ -7,6 +7,35 @@ and new form. Provisional rows there may change without an entry.
 ## Unreleased
 
 ### Fixed
+- The LLVM runtimes' cache key names only what goes into a runtime
+  (`runtime_recipe.py`: the LLVM source, the build options, the target, the
+  compiler release, `RECIPE_REVISION`), through `pinned_runtime.py ci`, in
+  `harness-native.yml`, `harness-state-machines.yml` and `bootstrap.yml`
+  (`.github/scripts/runtime_key.sh`, which keeps the old key for an older
+  pinned harness). The compiler identity, which gained the pinned ld64.lld,
+  and the product's name had sent every macOS runtime to a cold rebuild,
+  past the runtime job's 20 minutes. Tests: `harness/test_pinned_runtime.py`,
+  `harness/test_ci_main_coverage.py`.
+- `pinned_runtime.py` fetches, checks and installs the runtimes
+  `toolchain.lock` pins as `[runtime."<directory>"]` (none yet), as
+  `pinned_lld.py` does the linker; the runtime jobs and `restore_local.py
+  runtime` take a pinned runtime instead of building it, and build one the
+  lock does not pin with a "Runtime not pinned" warning. The
+  `runtime-release` workflow builds and packs a release
+  (docs/runtime-release.md). The manifest checks accept a published runtime
+  by its payload, target and compiler release. Tests:
+  `harness/test_pinned_runtime.py`, `harness/test_restore_local.py`.
+- `windows_toolchain.py` extraction makes each hard link in the archive a
+  file of its own (`separate_hard_links`). MSYS2's `clang.exe` and
+  `clang++.exe` are hard links of one file; Windows names a process by the
+  link that first loaded the file, so after `clang++` had run, `clang.exe`
+  compiled C as C++ ("The CMAKE_C_COMPILER is set to a C++ compiler", stx#16
+  stx_skia and the devkit's floor configure). Tests:
+  `harness/test_windows_toolchain.py`.
+- `projects/gui_forms.toml`: the toolkit profile installs
+  `libclang-cpp22-dev`, whose `libclang-cpp.so` GUI.Forms' exception-graph
+  extractor links (`/usr/bin/ld: cannot find -lclang-cpp` on Linux: apt.llvm.org's
+  `libclang-22-dev` no longer brings it). Tests: `harness/test_project_names.py`.
 - `llvm22.cmake` names the lld program by the target triple, not the host
   alone (`harness/cmake/llvm22-lld-name.cmake`): `ld64.lld` on macOS,
   `ld.lld` on Linux and for `*-windows-gnu` (MSYS2 CLANG64), `lld-link` for
@@ -30,6 +59,22 @@ and new form. Provisional rows there may change without an entry.
   MSYS2 (Windows paths, CRLF) and MSVC, and refusals of each.
 
 ### Added
+- `harness/check_unwind_unique.py`: fails on a linked Mach-O whose
+  `__unwind_info` lists a function offset twice (`llvm-objdump
+  --unwind-info`); `harness-native.yml` runs it after every macOS build
+  over `macos_unwind_paths` (the product's checkout by default). Tests:
+  `harness/test_check_unwind_unique.py` (fixtures in `harness/testdata/`),
+  `harness/test_pinned_lld.py`, `test_lld_name.py` (PinnedLldTests).
+- Recorded model-checker runs discharge IC obligations in every product, as
+  in STXlib: `harness/ic_record_run.py` (ported from STXlib's
+  `tools/ic_record_run.py`) runs a spec's checks and records each run's end
+  (pass, fail, error) with the declaration's and sources' hashes; the
+  project file's new `model_checks` key names the record, and
+  `harness/ic_declarations.py` merges it as it merges deductions, only when
+  every run ended as expected and the hashes are current (also without a
+  `deductions` key). Source hashes now ignore CRLF line endings, as
+  STXlib's do. `docs/ic_declarations.md` section 9. Tests:
+  `harness/test_ic_record_run.py`.
 - A push to main skips what the merged pull request's run already did on
   the same tree (owner, 2026-11-30: "it runs once on the actual merge and
   once on the pr. so it is actually excess work"). `harness/ci_main_coverage.py`
@@ -95,6 +140,21 @@ and new form. Provisional rows there may change without an entry.
   over once.
 
 ### Breaking changes
+- macOS links run the patched ld64.lld `harness/toolchain.lock` pins
+  (LLVM 22.1.8 with llvm/llvm-project PR #225055, against duplicate
+  `__unwind_info` entries that abort exceptions; `docs/patched-linker.md`),
+  not Homebrew's `lld@22`. Old: `llvm22.cmake` found `ld64.lld` beside
+  clang or in the `lld@22` keg, or took `HARNESS_LLD`. New: it runs
+  `harness/pinned_lld.py`, which fetches the public release asset (through
+  `gh`, else plain HTTPS), checks its SHA-256 and caches it under
+  `<workspace>/.toolchain/lld/`; any failure stops the configure, with no
+  fallback. `HARNESS_LLD` in the environment is refused on macOS;
+  `HARNESS_LLD_OVERRIDE` names a local build (checksum-verified, or
+  accepted with `HARNESS_LLD_UNPINNED=1` and labelled unpinned).
+  `harness-native.yml` no longer installs `lld@22` and caches the linker by
+  its SHA-256. `harness/toolchain.lock` pins the published `lld-22.1.8-gf1`
+  (`lld-22.1.8-gf1-macos-arm64.tar.xz`, whose `ld64.lld --version` prints
+  `gf1 LLD 22.1.8`; release checks accept the vendor prefix).
 - `harness/cmake/llvm22.cmake` links with lld of clang's release on macOS
   and Linux (was: the system linker, Xcode's ld or /usr/bin/ld). It finds
   `ld64.lld` or `ld.lld` beside clang, through clang's symbolic link, or in

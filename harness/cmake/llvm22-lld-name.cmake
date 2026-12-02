@@ -176,3 +176,31 @@ function(harness_check_planned_linker driver flags lld host scratch)
                             "${output}${jobs}")
     endif()
 endfunction()
+
+# Sets `variable` to the patched ld64.lld harness/toolchain.lock pins (macOS
+# links; docs/patched-linker.md), or stops the configure with
+# harness/pinned_lld.py's message. `python` runs `script` (pinned_lld.py),
+# which downloads the asset once (gh, else plain HTTPS), checks its SHA-256 and caches it;
+# HARNESS_LLD_OVERRIDE (`override`, from the cache or the environment) names
+# a local build instead, which must match the pin unless
+# HARNESS_LLD_UNPINNED=1. There is no fallback to any other lld.
+function(harness_pinned_lld variable python script override)
+    set(command "${python}" "${script}" path)
+    if(override)
+        list(APPEND command --override "${override}")
+    endif()
+    execute_process(COMMAND ${command} RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE errors
+                    OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT result EQUAL 0 OR NOT output)
+        string(STRIP "${errors}" errors)
+        message(FATAL_ERROR "The harness links macOS programs with the patched ld64.lld that "
+                            "harness/toolchain.lock pins, and could not provide it (harness/pinned_lld.py, "
+                            "docs/patched-linker.md): ${errors}")
+    endif()
+    if(errors)
+        string(STRIP "${errors}" errors)
+        message(WARNING "${errors}")
+    endif()
+    file(TO_CMAKE_PATH "${output}" output)
+    set(${variable} "${output}" PARENT_SCOPE)
+endfunction()

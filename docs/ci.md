@@ -41,9 +41,12 @@ build command. Call it once per host, usually from a matrix.
 | `install_cache_key_files` | empty | One `hashFiles` pattern naming those installs' inputs |
 | `hand_cache_to_main` | `false` | On a pull request or merge group that passes, upload the compiler cache and its keys as `harness-objects-<platform>` for the push to main that merges the same tree |
 | `main_cache_run` | empty | On a push to main the caller found covered: the run whose `harness-objects-<platform>` to save into main's cache scope instead of building. The calling job must grant `actions: read` |
+| `macos_unwind_paths` | the product's checkout | Where the macOS build's linked binaries are (workspace-relative, space-separated); `harness/check_unwind_unique.py` fails the job on a duplicate `__unwind_info` offset in any of them |
 
 Per host it restores the Windows CLANG64 toolchain, or installs Homebrew
-`llvm@22` and `lld@22`, or the project's Ubuntu packages with
+`llvm@22` and the pinned, patched ld64.lld (an Actions cache keyed by its
+SHA-256, then `harness/pinned_lld.py`; [The patched macOS linker](patched-linker.md)),
+or the project's Ubuntu packages with
 apt.llvm.org's `clang-22`; restores the C++ runtime (the `runtime` job
 builds it, macOS or Linux, only when its cache misses, and passes `build`
 the key, the path and its compiler identity, so `build` never builds it and

@@ -189,6 +189,30 @@ class ToolchainTests(unittest.TestCase):
                 restore_local.restore_toolchain(product, 'windows-x64', True)
 
 
+    def test_windows_toolchain_already_in_place_is_repaired_unless_dry_run(self) -> None:
+        # An extraction an older harness left (hard-linked drivers, no stamp) is made usable
+        # before it is reported in place; a dry run changes nothing.
+        product: project.Project = project.load(harness_testing.REFERENCE_PROJECT)
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.dict(os.environ, {'HARNESS_WORKSPACE': directory}):
+            workspace: Path = product.workspace_root()
+            digest: str = restore_local.windows_toolchain.spec_digest(restore_local.windows_toolchain.load_spec())
+            destination: Path = restore_local.windows_toolchain.workspace_destination(workspace, digest)
+            bin_directory: Path = destination / 'msys64/clang64/bin'
+            bin_directory.mkdir(parents=True)
+            (bin_directory / 'clang.exe').write_bytes(b'clang')
+            os.link(bin_directory / 'clang.exe', bin_directory / 'clang++.exe')
+            with contextlib.redirect_stdout(io.StringIO()):
+                restore_local.restore_toolchain(product, 'windows-x64', True)
+            self.assertEqual((bin_directory / 'clang++.exe').stat().st_nlink, 2)
+            printed: io.StringIO = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                restore_local.restore_toolchain(product, 'windows-x64', False)
+            self.assertEqual((bin_directory / 'clang++.exe').stat().st_nlink, 1)
+            self.assertIn('Separated 1 hard-linked programs', printed.getvalue())
+            self.assertIn(' is already at ', printed.getvalue())
+
+
 class PagedGitHub(FakeGitHub):
     """Lists the releases RELEASES_PER_PAGE at a time, as the API pages them."""
 
@@ -271,6 +295,27 @@ class RuntimeTests(unittest.TestCase):
             self.assertIsNone(restore_local.restore_runtime(self.product, 'linux-x64', False))
         self.assertFalse(prefix.exists())
         self.assertTrue((prefix.parent / 'llvm-22.1.8-linux.unverified' / 'runtime-manifest.json').is_file())
+
+    def test_a_pinned_runtime_is_fetched_not_built(self) -> None:
+        pin = restore_local.pinned_runtime.RuntimePin(directory='d', repository='r', tag='t', asset='a.tar.xz',
+                                                      sha256='0' * 64, recipe='0' * 16, c_library_version='2.39')
+        target: Path = restore_local.runtime_target(self.workspace, 'linux-x64')
+        with mock.patch.object(restore_local.pinned_runtime, 'load_pin', return_value=pin), \
+             mock.patch.object(restore_local.pinned_runtime, 'install', return_value=target) as install, \
+             mock.patch.object(restore_local, 'has_clang_22', return_value=True), \
+             mock.patch.object(restore_local.linux_runtime_manifest, 'verify') as verify, \
+             mock.patch.object(restore_local.subprocess, 'run') as run, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(restore_local.restore_runtime(self.product, 'linux-x64', False), target)
+        self.assertEqual(install.call_args.args[:2], (pin, target))
+        verify.assert_called_once_with(target)
+        run.assert_not_called()
+        output: io.StringIO = io.StringIO()
+        with mock.patch.object(restore_local.pinned_runtime, 'load_pin',
+                               side_effect=restore_local.pinned_runtime.PinError('stale recipe')), \
+             mock.patch.object(restore_local.subprocess, 'run') as run, contextlib.redirect_stdout(output):
+            self.assertIsNone(restore_local.restore_runtime(self.product, 'linux-x64', False))
+        run.assert_not_called()
+        self.assertIn('stale recipe', output.getvalue())
 
     def test_without_clang_22_nothing_is_built(self) -> None:
         output: io.StringIO = io.StringIO()

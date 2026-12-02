@@ -64,7 +64,7 @@ TEMPLATE_LINE: re.Pattern[str] = re.compile(r'\s*template\s*<')
 
 PROJECT_KEYS: frozenset[str] = frozenset(
     {'schema', 'declarations', 'manifest_column', 'blocks', 'obligations', 'generator', 'column_limit', 'engine',
-     'gate', 'gate_run', 'deductions'})
+     'gate', 'gate_run', 'deductions', 'model_checks'})
 DECLARATION_KEYS: frozenset[str] = frozenset(
     {'schema', 'component', 'namespace', 'header', 'anchor', 'keys', 'thread', 'states', 'initial',
      'state_query', 'identity', 'terms', 'constants', 'checks', 'call', 'obligation', 'engine'})
@@ -578,6 +578,9 @@ class Project:
     gate: str = ''
     gate_run: str = ''
     deductions: str = ''
+    # Recorded model-checker runs (harness/ic_record_run.py), merged as the
+    # deductions are.
+    model_checks: str = ''
 
 
 def table_of(value: object, where: str) -> dict[str, object]:
@@ -1023,7 +1026,8 @@ def load_project(path: Path, root: Path) -> Project:
                                text_of(raw, 'generator', 'the project file', 'harness/ic_declarations.py'), limit,
                                engine_project_of(raw), text_of(raw, 'gate', 'the project file', ''),
                                text_of(raw, 'gate_run', 'the project file', ''),
-                               text_of(raw, 'deductions', 'the project file', ''))
+                               text_of(raw, 'deductions', 'the project file', ''),
+                               text_of(raw, 'model_checks', 'the project file', ''))
     return project
 
 
@@ -1581,15 +1585,15 @@ def deduced(project: Project, declaration: Declaration, text: str) -> str:
     """The obligations with the deductions merged: an obligation the deducer (tools/ic_deduce.py, the IC
     study's phase IC4) discharged against this declaration's text and the named sources' current text is
     recorded as discharged, with its level, tool, premises and the hashes it was proved against; any other
-    stays open. A deduction whose hashes no longer match is ignored, so a changed source reopens it."""
-    if not project.deductions:
-        return text
-    path: Path = project.root / project.deductions
-    if not path.is_file():
-        return text
-    loaded_deductions: object = json.loads(path.read_text(encoding='utf-8'))
-    if not isinstance(loaded_deductions, dict):
-        raise DeclarationError(project.deductions + ' is not a JSON object')
+    stays open. A deduction whose hashes no longer match is ignored, so a changed source reopens it.
+    A recorded model-checker run (the project's model_checks, written by harness/ic_record_run.py) discharges
+    the same way, and only when every one of its runs ended as it was expected to."""
+    loaded_deductions: object = {}
+    if project.deductions and (project.root / project.deductions).is_file():
+        loaded_deductions = json.loads((project.root / project.deductions).read_text(encoding='utf-8'))
+        if not isinstance(loaded_deductions, dict):
+            raise DeclarationError(project.deductions + ' is not a JSON object')
+    assert isinstance(loaded_deductions, dict)
     records: object = loaded_deductions.get('deductions', [])
     if not isinstance(records, list):
         raise DeclarationError(project.deductions + ': deductions must be a list')
@@ -1598,6 +1602,10 @@ def deduced(project: Project, declaration: Declaration, text: str) -> str:
     for record in records:
         if isinstance(record, dict) and isinstance(record.get('id'), str):
             by_id[str(record['id'])] = record
+    for record in model_check_records(project):
+        by_id[str(record['id'])] = record
+    if not by_id and not loaded_deductions:
+        return text
     document: dict[str, object] = json.loads(text)
     declaration_hash: str = hashlib.sha256(declaration.text.encode('utf-8')).hexdigest()
     items: object = document.get('obligations', [])
@@ -1617,8 +1625,37 @@ def deduced(project: Project, declaration: Declaration, text: str) -> str:
         item['premises'] = found.get('premises', [])
         item['method'] = found.get('method', '')
         item['proved_against'] = hashes
+        if 'runs' in found:
+            item['runs'] = found['runs']
     result: str = json.dumps(document, indent=2) + '\n'
     return result
+
+
+def model_check_records(project: Project) -> list[dict[str, object]]:
+    """The recorded model-checker runs that count: each record's runs all ended as expected (a run expected
+    to pass passed, a deliberately broken one failed). Hashes are checked by the caller, as for deductions."""
+    if not project.model_checks:
+        return []
+    path: Path = project.root / project.model_checks
+    if not path.is_file():
+        return []
+    loaded: object = json.loads(path.read_text(encoding='utf-8'))
+    if not isinstance(loaded, dict) or not isinstance(loaded.get('checks', []), list):
+        raise DeclarationError(project.model_checks + ' is not a JSON object with a checks list')
+    found: list[dict[str, object]] = []
+    checks: object = loaded.get('checks', [])
+    assert isinstance(checks, list)
+    record: object
+    for record in checks:
+        if not isinstance(record, dict) or not isinstance(record.get('id'), str):
+            raise DeclarationError(project.model_checks + ': a check without an id')
+        runs: object = record.get('runs', [])
+        if not isinstance(runs, list) or not runs:
+            raise DeclarationError(project.model_checks + ': ' + str(record['id']) + ' records no run')
+        if all(isinstance(run, dict) and run.get('expect') in ('pass', 'fail') and run.get('ended') == run.get('expect')
+               for run in runs):
+            found.append(record)
+    return found
 
 
 def sources_current(root: Path, hashes: dict[object, object]) -> bool:
@@ -1627,7 +1664,8 @@ def sources_current(root: Path, hashes: dict[object, object]) -> bool:
         file: Path = root / str(name)
         if not file.is_file():
             return False
-        if hashlib.sha256(file.read_bytes()).hexdigest() != hashes[name]:
+        # Line endings normalised: a Windows checkout may hold the sources with CRLF.
+        if hashlib.sha256(file.read_bytes().replace(b'\r\n', b'\n')).hexdigest() != hashes[name]:
             return False
     return True
 
