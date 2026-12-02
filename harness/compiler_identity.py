@@ -71,7 +71,8 @@ def find_linker(compiler: Path, system: str) -> Path | None:
 
 
 def linker_version(text: str) -> str | None:
-    """The release in lld's --version text ("LLD 22.1.8 ...", "Homebrew LLD 22.1.8 ..."), or None."""
+    """The release in lld's --version text after any vendor ("LLD 22.1.8 ...", "Homebrew LLD 22.1.8 ...",
+    "gf1 LLD 22.1.8" for the pinned, patched ld64.lld), or None."""
     match: re.Match[str] | None = re.search(r'\bLLD (\d+\.\d+\.\d+)\b', text)
     return None if match is None else match.group(1)
 

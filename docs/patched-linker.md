@@ -30,12 +30,17 @@ The patch is LLVM 22.1.8's `lld` with
 [llvm/llvm-project PR #225055](https://github.com/llvm/llvm-project/pull/225055),
 "[lld-macho] Ignore symbols in empty sections for unwind info". It applies
 ld64's rule: a zero-size code section gets no unwind entry. Nothing else
-changes, and `ld64.lld --version` still reports LLD 22.1.8, which the
-toolchain file checks against clang's release.
+changes. The build's vendor string is `gf1`, so `ld64.lld --version`
+prints `gf1 LLD 22.1.8`; the toolchain file reads the `LLD <release>` after
+any vendor prefix and checks it against clang's release.
 
 The integrator builds it on the M4 and publishes it as a release asset of
 the public repository `malkuth-software/toolchain-cache`, with a
-`SHA256SUMS` file, under a tag such as `lld-22.1.8-gf1`.
+`SHA256SUMS` file. The pinned release is `lld-22.1.8-gf1`: the asset
+`lld-22.1.8-gf1-macos-arm64.tar.xz` (15,774,376 bytes, SHA-256
+`4929db7dec010f7175bd5748630fa62e644edb7bf012f63bbdfb75781153673b`) holds
+`lld-22.1.8-gf1/bin/ld64.lld` (SHA-256
+`575bd0aa3563e6394e2bd6c3da248318026820cd91274227eaf82b0ccc466d25`).
 
 ## How it is used
 
@@ -59,8 +64,7 @@ the public repository `malkuth-software/toolchain-cache`, with a
   run anything else.
 - Any failure stops the configure with the tool's message, and nothing falls
   back to another linker. Failures include: no network or no such release,
-  a wrong checksum, a changed cache, and a lock that still holds
-  placeholders.
+  a wrong checksum, a changed cache, and a lock holding placeholders.
 - `harness/compiler_identity.py` puts the pin (tag and program checksum) in
   the macOS compiler identity, so a new linker starts new compiler caches.
 - In CI, `harness-native.yml` does the following on macOS:

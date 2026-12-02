@@ -74,6 +74,8 @@ class LinkerVersionTests(unittest.TestCase):
     def test_versions(self) -> None:
         self.assertEqual(compiler_identity.linker_version('LLD 22.1.8 (compatible with GNU linkers)\n'), '22.1.8')
         self.assertEqual(compiler_identity.linker_version('Homebrew LLD 22.1.8\n'), '22.1.8')
+        # The pinned, patched ld64.lld (toolchain.lock, lld-22.1.8-gf1) carries the vendor "gf1".
+        self.assertEqual(compiler_identity.linker_version('gf1 LLD 22.1.8\n'), '22.1.8')
         self.assertEqual(compiler_identity.linker_version('Ubuntu LLD 22.1.8 (compatible with GNU linkers)'), '22.1.8')
         self.assertIsNone(compiler_identity.linker_version('GNU ld (GNU Binutils) 2.42\n'))
         self.assertIsNone(compiler_identity.linker_version('@(#)PROGRAM:ld PROJECT:ld-1167.5\n'))

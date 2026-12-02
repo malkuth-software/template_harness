@@ -25,17 +25,18 @@
 #   release         the LLVM release lld --version must report
 #   patches         what is applied over that release
 #
-# PLACEHOLDER values stop every macOS configure with a message until the
-# integrator writes the published tag and checksums here (the expected tag
-# is lld-22.1.8-gf1).
+# Published by the integrator on 2026-12-02 (15,774,376 bytes). The build's
+# vendor string is "gf1", so `ld64.lld --version` prints "gf1 LLD 22.1.8";
+# every release check reads the "LLD <release>" after any vendor prefix.
+# A new build gets a new tag (gf2, ...); an asset is never replaced.
 schema = 1
 
 [lld]
 repository = "malkuth-software/toolchain-cache"
-tag = "PLACEHOLDER"
-asset = "PLACEHOLDER"
-sha256 = "PLACEHOLDER"
-member = ""
-program_sha256 = "PLACEHOLDER"
+tag = "lld-22.1.8-gf1"
+asset = "lld-22.1.8-gf1-macos-arm64.tar.xz"
+sha256 = "4929db7dec010f7175bd5748630fa62e644edb7bf012f63bbdfb75781153673b"
+member = "lld-22.1.8-gf1/bin/ld64.lld"
+program_sha256 = "575bd0aa3563e6394e2bd6c3da248318026820cd91274227eaf82b0ccc466d25"
 release = "22.1.8"
 patches = ["llvm/llvm-project#225055"]

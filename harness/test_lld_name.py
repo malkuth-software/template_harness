@@ -181,6 +181,13 @@ class FindLldTests(unittest.TestCase):
         self.assertEqual(box.find_lld(clang, 'Darwin'), lld.as_posix())
 
     @sandbox_test
+    def test_macos_takes_the_pinned_gf1_build_with_its_vendor_prefix(self, box: Sandbox) -> None:
+        # The pinned, patched ld64.lld (toolchain.lock, lld-22.1.8-gf1) prints "gf1 LLD 22.1.8".
+        clang: Path = box.program('opt/llvm@22/bin/clang', version='Homebrew clang version 22.1.8\n')
+        lld: Path = box.program('.toolchain/lld/4929db7d/ld64.lld', version='gf1 LLD 22.1.8\n')
+        self.assertEqual(box.find_lld(clang, 'Darwin', '', lld.as_posix()), lld.as_posix())
+
+    @sandbox_test
     def test_linux_finds_ld_lld(self, box: Sandbox) -> None:
         clang: Path = box.program('usr/lib/llvm-22/bin/clang', version='Ubuntu clang version 22.1.8\n')
         lld: Path = box.program('usr/lib/llvm-22/bin/ld.lld', version='Ubuntu LLD 22.1.8 (compatible with GNU linkers)\n')

@@ -1,6 +1,6 @@
 """Unit tests for pinned_lld.py: the patched ld64.lld is fetched, checked and cached, or the configure stops.
 
-Properties (a stand-in gh serves a release from a directory; nothing touches the network):
+Properties (a stand-in gh serves a release from a directory; only the opt-in P9 touches the network):
   P1  a lock with a placeholder, a missing field or a malformed checksum is refused, naming it;
   P2  a bare asset is fetched once, checked against sha256 and SHA256SUMS, cached at
       <cache>/lld/<sha256>/ld64.lld, and reused without gh afterwards;
@@ -14,7 +14,9 @@ Properties (a stand-in gh serves a release from a directory; nothing touches the
   P8  without gh, or when gh cannot (not logged in), the asset and SHA256SUMS come over plain
       HTTPS from the public release, under the same checks;
   P7  ci-outputs prints the cache key (the asset's sha256) and the directory relative to
-      the workspace.
+      the workspace;
+  P9  (opt-in, HARNESS_NETWORK_TESTS=1) the shipped lock fetches the published
+      lld-22.1.8-gf1 over plain HTTPS and both checksums verify.
 """
 from __future__ import annotations
 
@@ -131,11 +133,27 @@ class LockTests(unittest.TestCase):
         release.lock.write_text('schema = 1\n', encoding='utf-8')
         self.assertIn('no [lld] table', release.run('path')[2])
 
-    def test_p1_the_shipped_lock_reads_or_names_its_placeholders(self) -> None:
-        try:
-            pinned_lld.load_pin(pinned_lld.LOCK)
-        except pinned_lld.PinError as error:
-            self.assertIn('placeholders', str(error))
+    def test_p1_the_shipped_lock_names_the_published_gf1_release(self) -> None:
+        pin: pinned_lld.Pin = pinned_lld.load_pin(pinned_lld.LOCK)
+        self.assertEqual(pin, pinned_lld.Pin(
+            repository='malkuth-software/toolchain-cache', tag='lld-22.1.8-gf1',
+            asset='lld-22.1.8-gf1-macos-arm64.tar.xz',
+            sha256='4929db7dec010f7175bd5748630fa62e644edb7bf012f63bbdfb75781153673b',
+            member='lld-22.1.8-gf1/bin/ld64.lld',
+            program_sha256='575bd0aa3563e6394e2bd6c3da248318026820cd91274227eaf82b0ccc466d25', release='22.1.8'))
+
+
+@unittest.skipUnless(os.environ.get('HARNESS_NETWORK_TESTS') == '1',
+                     'downloads the published release; set HARNESS_NETWORK_TESTS=1')
+class PublishedReleaseTests(unittest.TestCase):
+    """P9 (network, opt-in): the shipped lock fetches and verifies the real release over plain HTTPS."""
+
+    def test_p9_the_shipped_lock_fetches_the_published_release(self) -> None:
+        pin: pinned_lld.Pin = pinned_lld.load_pin(pinned_lld.LOCK)
+        with tempfile.TemporaryDirectory() as scratch:
+            program: Path = pinned_lld.fetch(pin, Path(scratch), gh=str(Path(scratch) / 'no-gh'))
+            self.assertEqual(program, Path(scratch) / 'lld' / pin.sha256 / 'ld64.lld')
+            self.assertEqual(pinned_lld.file_sha256(program), pin.program_sha256)
 
 
 class FetchTests(unittest.TestCase):

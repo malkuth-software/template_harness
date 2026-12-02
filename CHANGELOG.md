@@ -123,7 +123,9 @@ and new form. Provisional rows there may change without an entry.
   `HARNESS_LLD_OVERRIDE` names a local build (checksum-verified, or
   accepted with `HARNESS_LLD_UNPINNED=1` and labelled unpinned).
   `harness-native.yml` no longer installs `lld@22` and caches the linker by
-  its SHA-256.
+  its SHA-256. `harness/toolchain.lock` pins the published `lld-22.1.8-gf1`
+  (`lld-22.1.8-gf1-macos-arm64.tar.xz`, whose `ld64.lld --version` prints
+  `gf1 LLD 22.1.8`; release checks accept the vendor prefix).
 - `harness/cmake/llvm22.cmake` links with lld of clang's release on macOS
   and Linux (was: the system linker, Xcode's ld or /usr/bin/ld). It finds
   `ld64.lld` or `ld.lld` beside clang, through clang's symbolic link, or in
