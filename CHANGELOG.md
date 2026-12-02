@@ -116,14 +116,14 @@ and new form. Provisional rows there may change without an entry.
   `__unwind_info` entries that abort exceptions; `docs/patched-linker.md`),
   not Homebrew's `lld@22`. Old: `llvm22.cmake` found `ld64.lld` beside
   clang or in the `lld@22` keg, or took `HARNESS_LLD`. New: it runs
-  `harness/pinned_lld.py`, which fetches the private release asset with an
-  authenticated `gh`, checks its SHA-256 and caches it under
+  `harness/pinned_lld.py`, which fetches the public release asset (through
+  `gh`, else plain HTTPS), checks its SHA-256 and caches it under
   `<workspace>/.toolchain/lld/`; any failure stops the configure, with no
   fallback. `HARNESS_LLD` in the environment is refused on macOS;
   `HARNESS_LLD_OVERRIDE` names a local build (checksum-verified, or
   accepted with `HARNESS_LLD_UNPINNED=1` and labelled unpinned).
-  `harness-native.yml` no longer installs `lld@22`, caches the linker by
-  its SHA-256, and takes an optional `toolchain_cache_token` secret.
+  `harness-native.yml` no longer installs `lld@22` and caches the linker by
+  its SHA-256.
 - `harness/cmake/llvm22.cmake` links with lld of clang's release on macOS
   and Linux (was: the system linker, Xcode's ld or /usr/bin/ld). It finds
   `ld64.lld` or `ld.lld` beside clang, through clang's symbolic link, or in

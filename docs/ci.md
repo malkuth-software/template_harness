@@ -43,9 +43,6 @@ build command. Call it once per host, usually from a matrix.
 | `main_cache_run` | empty | On a push to main the caller found covered: the run whose `harness-objects-<platform>` to save into main's cache scope instead of building. The calling job must grant `actions: read` |
 | `macos_unwind_paths` | the product's checkout | Where the macOS build's linked binaries are (workspace-relative, space-separated); `harness/check_unwind_unique.py` fails the job on a duplicate `__unwind_info` offset in any of them |
 
-The secret `toolchain_cache_token` (optional) reads the pinned linker's
-release when the workflow token cannot.
-
 Per host it restores the Windows CLANG64 toolchain, or installs Homebrew
 `llvm@22` and the pinned, patched ld64.lld (an Actions cache keyed by its
 SHA-256, then `harness/pinned_lld.py`; [The patched macOS linker](patched-linker.md)),

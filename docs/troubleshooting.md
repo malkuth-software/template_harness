@@ -47,10 +47,10 @@ apt.llvm.org with `clang-22`. To use another lld of the same release, set
 **"The harness links macOS programs with the patched ld64.lld that
 harness/toolchain.lock pins, and could not provide it ..."**: the rest of
 the message is `harness/pinned_lld.py`'s. A lock holding placeholders means
-the linker is not published yet. A `gh release download` failure means no
-access: run `gh auth login` with an account that can read
-`malkuth-software/toolchain-cache`, or in CI pass a token that can (the
-`toolchain_cache_token` secret). A checksum mismatch is never worked around.
+the linker is not published yet. A download failure names what `gh` and
+the plain HTTPS download each said (no network, or no such release; the
+release is public, so no login is needed). A checksum mismatch is never
+worked around.
 See [The patched macOS linker](patched-linker.md).
 
 **"DUPLICATE <binary>: offset 0x..."** from `check_unwind_unique.py`: that

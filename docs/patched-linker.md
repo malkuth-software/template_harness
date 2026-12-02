@@ -2,7 +2,7 @@
 
 Every macOS link the harness configures runs one ld64.lld: LLVM 22.1.8's,
 with one upstream fix applied. The harness pins it by checksum in
-`harness/toolchain.lock`, fetches it from a private release, and never falls
+`harness/toolchain.lock`, fetches it from a public release, and never falls
 back to Homebrew's `lld@22`.
 
 ## Why
@@ -34,7 +34,7 @@ changes, and `ld64.lld --version` still reports LLD 22.1.8, which the
 toolchain file checks against clang's release.
 
 The integrator builds it on the M4 and publishes it as a release asset of
-the private repository `malkuth-software/toolchain-cache`, with a
+the public repository `malkuth-software/toolchain-cache`, with a
 `SHA256SUMS` file, under a tag such as `lld-22.1.8-gf1`.
 
 ## How it is used
@@ -43,9 +43,10 @@ the private repository `malkuth-software/toolchain-cache`, with a
   asset's name and SHA-256, the path of `ld64.lld` inside the asset (empty
   when the asset is the program itself), and the program's SHA-256.
 - `harness/pinned_lld.py path` does the following:
-  - downloads the asset and `SHA256SUMS` with `gh release download`. It must
-    be authenticated, because the repository is private: in CI with
-    `GH_TOKEN`, locally with `gh auth login`;
+  - downloads the asset and `SHA256SUMS` with `gh release download` when
+    `gh` is installed and can. Otherwise it downloads them over plain HTTPS
+    from the release's download address. No token is needed because the
+    release is public: the checksums are the protection, not the transport;
   - checks the asset against the lock, and checks that `SHA256SUMS` agrees;
   - unpacks the asset if it is an archive (prefer `.tar.xz`: `.tar.zst`
     needs Python 3.14), and checks the program;
@@ -57,15 +58,15 @@ the private repository `malkuth-software/toolchain-cache`, with a
   `llvm22-check-linker.cmake` still refuses a configure whose links would
   run anything else.
 - Any failure stops the configure with the tool's message, and nothing falls
-  back to another linker. Failures include: no `gh`, no access, a wrong
-  checksum, a changed cache, and a lock that still holds placeholders.
+  back to another linker. Failures include: no network or no such release,
+  a wrong checksum, a changed cache, and a lock that still holds
+  placeholders.
 - `harness/compiler_identity.py` puts the pin (tag and program checksum) in
   the macOS compiler identity, so a new linker starts new compiler caches.
 - In CI, `harness-native.yml` does the following on macOS:
   - restores the cache directory from an Actions cache keyed by the asset's
-    SHA-256, then runs `pinned_lld.py path` with the workflow token. A caller
-    whose token cannot read the repository passes the
-    `toolchain_cache_token` secret instead;
+    SHA-256, then runs `pinned_lld.py path` (with the workflow token for
+    `gh`, which a public release does not need);
   - after the build, runs `harness/check_unwind_unique.py` over the linked
     binaries (`macos_unwind_paths`, by default the product's checkout). The
     job fails if any `__unwind_info` lists a function offset twice.

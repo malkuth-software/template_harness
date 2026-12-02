@@ -108,7 +108,8 @@ to every configure. On macOS and Linux the toolchain file:
 So lld is required on every platform. A product whose CI installs the
 toolchain itself installs lld beside clang on Linux: `lld-22` beside
 `clang-22` on Ubuntu (the project file's package lists carry it). On macOS
-it needs `gh`, authenticated for the pinned linker's private release.
+it downloads the pinned linker from its public release (through `gh` or
+plain HTTPS).
 
 ## Caches and reuse
 

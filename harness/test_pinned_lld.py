@@ -6,11 +6,13 @@ Properties (a stand-in gh serves a release from a directory; nothing touches the
       <cache>/lld/<sha256>/ld64.lld, and reused without gh afterwards;
   P3  an archive asset is unpacked and its member checked against program_sha256;
   P4  a wrong asset checksum, a SHA256SUMS that disagrees or lacks the asset, a missing
-      asset, a failing gh (no access) and a missing gh each exit 1 with a message, and
-      nothing is cached;
+      asset, and a download that fails both through gh and over HTTPS each exit 1 with a
+      message, and nothing is cached;
   P5  a cached copy that changed is refused, not refetched silently;
   P6  an override matching program_sha256 is used; one that does not is refused, unless
       HARNESS_LLD_UNPINNED=1, which accepts it with a warning; it must be named ld64.lld;
+  P8  without gh, or when gh cannot (not logged in), the asset and SHA256SUMS come over plain
+      HTTPS from the public release, under the same checks;
   P7  ci-outputs prints the cache key (the asset's sha256) and the directory relative to
       the workspace.
 """
@@ -91,12 +93,14 @@ class Release:
     def calls_made(self) -> int:
         return len(self.calls.read_text(encoding='utf-8').splitlines()) if self.calls.exists() else 0
 
-    def run(self, *arguments: str, gh: str | None = None) -> tuple[int, str, str]:
+    def run(self, *arguments: str, gh: str | None = None, url: str | None = None) -> tuple[int, str, str]:
+        """pinned_lld.main with the stand-in gh, and file: URLs into the release directory for the HTTPS path."""
         out = io.StringIO()
         err = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             status: int = pinned_lld.main([*arguments, '--lock', str(self.lock), '--cache', str(self.cache),
-                                           '--gh', gh or str(self.gh)])
+                                           '--gh', gh or str(self.gh),
+                                           '--url', url or self.assets.as_uri() + '/{name}'])
         return status, out.getvalue().strip(), ' '.join(err.getvalue().split())
 
 
@@ -193,8 +197,8 @@ class FetchTests(unittest.TestCase):
         (release.root / 'gh-fails').write_text('HTTP 404: Not Found\n', encoding='utf-8')
         status, _, error = release.run('path')
         self.assertEqual(status, 1)
-        self.assertIn('HTTP 404', error)
-        self.assertIn('GH_TOKEN', error)
+        self.assertIn('HTTP 404', error, 'what gh said')
+        self.assertIn('over HTTPS', error, 'and what the plain download said')
         status, _, error = release.run('path', gh=str(release.root / 'no-such-gh'))
         self.assertEqual(status, 1)
         self.assertIn('is not installed', error)
@@ -212,6 +216,33 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(status, 1)
         self.assertIn('the cache was changed', error)
         self.assertEqual(release.calls_made(), 1)
+
+
+class HttpsTests(unittest.TestCase):
+    @with_release
+    def test_p8_plain_download_without_gh_or_when_gh_cannot(self, release: Release) -> None:
+        digest: str = release.publish('ld64.lld', PROGRAM_BYTES)
+        release.lock.write_text(lock_text('ld64.lld', digest), encoding='utf-8')
+        status, output, error = release.run('path', gh=str(release.root / 'no-such-gh'))
+        self.assertEqual(status, 0, error)
+        self.assertEqual(Path(output).read_bytes(), PROGRAM_BYTES)
+        Path(output).unlink()
+        (release.root / 'gh-fails').write_text('gh: To get started with GitHub CLI, please run: gh auth login\n',
+                                               encoding='utf-8')
+        status, output, error = release.run('path')
+        self.assertEqual(status, 0, error)
+        self.assertEqual(Path(output).read_bytes(), PROGRAM_BYTES)
+        Path(output).unlink()
+        (release.assets / 'ld64.lld').write_bytes(PROGRAM_BYTES + b'# served wrong\n')
+        status, _, error = release.run('path', gh=str(release.root / 'no-such-gh'))
+        self.assertEqual(status, 1, 'the checksum decides, whatever the transport')
+        self.assertIn('not the pinned', error)
+
+    def test_p8_the_default_address_is_githubs(self) -> None:
+        self.assertEqual(pinned_lld.RELEASE_URL.format(repository='malkuth-software/toolchain-cache',
+                                                       tag='lld-22.1.8-gf1', name='SHA256SUMS'),
+                         'https://github.com/malkuth-software/toolchain-cache/releases/download/lld-22.1.8-gf1/'
+                         'SHA256SUMS')
 
 
 class OverrideTests(unittest.TestCase):

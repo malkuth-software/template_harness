@@ -9,8 +9,10 @@ Properties:
       files and other files are skipped, also inside a directory;
   U4  the tool exits 1 on a duplicate, 0 without, 2 when llvm-objdump fails or is missing,
       and prints a DUPLICATE line per finding and a SUMMARY.
-The fixtures (testdata/unwind_info_*.txt) have the shape llvm-objdump prints; the
-duplicate one carries two of the six pairs of the plan-paint link in the desk report.
+The fixtures (testdata/unwind_info_*.txt) are excerpts of the real dump of the plan-paint link
+in the desk report (llvm-objdump 22.1.8 --unwind-info of paint-icon-palette-tests, compressed
+pages, three of its six pairs), plus one regular page in llvm-objdump's format (MachODump.cpp).
+The parser finds exactly the six pairs in the whole 2.5 MB dump (checked 2026-12-02).
 """
 from __future__ import annotations
 
@@ -39,13 +41,14 @@ def macho(path: Path, file_type: int) -> Path:
 class ParseTests(unittest.TestCase):
     def test_u1_second_level_duplicates(self) -> None:
         self.assertEqual(gate.duplicates(DUPLICATE),
-                         [('0x00181cc8', ['0x04000001', '0x00000000']), ('0x00fb79d0', ['0x5400001f', '0x00000000'])])
-        self.assertEqual(gate.duplicates(UNIQUE), [], 'the LSDA descriptors repeat 0x00fb79d0 and are not read')
+                         [('0x00181cc8', ['0x04000001', '0x00000000']), ('0x00fb79d0', ['0x5400001f', '0x00000000']),
+                          ('0x00fb8c68', ['0x0400001f', '0x00000000']), ('0x00fd0040', ['0x00000000', '0x5400001f'])])
+        self.assertEqual(gate.duplicates(UNIQUE), [], 'the LSDA descriptors list 0x00fb79d0 too and are not read')
 
     def test_u2_sections_are_separate(self) -> None:
         fat: str = UNIQUE.replace('paint-icon-palette-tests:', 'slice one:') + '\n' + UNIQUE
         self.assertEqual(gate.duplicates(fat), [])
-        self.assertEqual(len(gate.duplicates(UNIQUE + '\n' + DUPLICATE)), 2)
+        self.assertEqual(len(gate.duplicates(UNIQUE + '\n' + DUPLICATE)), 4)
 
 
 class FileTests(unittest.TestCase):
@@ -91,7 +94,7 @@ class MainTests(unittest.TestCase):
             self.assertEqual(status, 1)
             self.assertIn('DUPLICATE ' + str(root / 'build' / 'program') + ': offset 0x00181cc8 '
                           '(encodings 0x04000001, 0x00000000)', output)
-            self.assertIn('SUMMARY 1 binaries, 2 duplicate offsets', output)
+            self.assertIn('SUMMARY 1 binaries, 4 duplicate offsets', output)
             status, output, _ = self.run_gate(root, UNIQUE)
             self.assertEqual(status, 0)
             self.assertIn('SUMMARY 1 binaries, 0 duplicate offsets', output)

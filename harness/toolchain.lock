@@ -5,8 +5,8 @@
 # symbols in empty sections for unwind info"), which stops the duplicate
 # __unwind_info entries (encoding 0) that abort C++ exceptions (LLVM issues
 # #216154 and #224949). The integrator builds it on the M4 and publishes it
-# as a release asset of the private repository below, with SHA256SUMS.
-# harness/cmake/llvm22.cmake fetches it with `gh release download`, checks
+# as a release asset of the public repository below, with SHA256SUMS.
+# harness/cmake/llvm22.cmake fetches it (gh, else plain HTTPS), checks
 # `sha256`, caches it under <workspace>/.toolchain/lld/<sha256>/ and links
 # with it through --ld-path. Nothing falls back to Homebrew's lld@22.
 #

@@ -180,7 +180,7 @@ endfunction()
 # Sets `variable` to the patched ld64.lld harness/toolchain.lock pins (macOS
 # links; docs/patched-linker.md), or stops the configure with
 # harness/pinned_lld.py's message. `python` runs `script` (pinned_lld.py),
-# which downloads the asset once with gh, checks its SHA-256 and caches it;
+# which downloads the asset once (gh, else plain HTTPS), checks its SHA-256 and caches it;
 # HARNESS_LLD_OVERRIDE (`override`, from the cache or the environment) names
 # a local build instead, which must match the pin unless
 # HARNESS_LLD_UNPINNED=1. There is no fallback to any other lld.

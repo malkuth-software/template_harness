@@ -3,13 +3,15 @@
 
 Every macOS link runs LLVM 22.1.8's ld64.lld with llvm/llvm-project PR
 #225055 applied (docs/patched-linker.md), published as a release asset of a
-private repository. This tool:
+public repository. This tool:
 
   - reads [lld] from harness/toolchain.lock: repository, tag, asset, sha256,
     member, program_sha256, release;
   - downloads the asset and the release's SHA256SUMS with
-    `gh release download` (authenticated: GH_TOKEN in CI, `gh auth login`
-    locally), checks the asset against the lock's sha256 and SHA256SUMS
+    `gh release download` when gh is installed and can, else over plain
+    HTTPS from the release's download URLs (no token needed: the release is
+    public, and the checksums, not the transport, are the protection);
+    checks the asset against the lock's sha256 and SHA256SUMS
     against the lock, unpacks it when it is an archive, and checks ld64.lld
     against program_sha256;
   - keeps it at <cache>/lld/<sha256>/ld64.lld, where <cache> is
@@ -17,7 +19,7 @@ private repository. This tool:
     HARNESS_WORKSPACE, else the directory holding the harness checkout);
     a cached copy is checked again on every use and never downloaded twice.
 
-Every failure (no gh, no access, a wrong checksum, a lock still holding
+Every failure (no network, no such release, a wrong checksum, a lock still holding
 placeholders) exits 1 with a message saying what to do; nothing falls back
 to another linker. HARNESS_LLD_OVERRIDE (or --override) names a local build
 instead of the download: it must match program_sha256, unless
@@ -29,7 +31,8 @@ Usage:
   python3 harness/pinned_lld.py ci-outputs               prints sha256=<asset sha256>
                                                          and directory=<cache dir, relative
                                                          to the workspace when inside it>
-Options: --lock FILE (harness/toolchain.lock), --cache DIR, --gh PROGRAM (gh).
+Options: --lock FILE (harness/toolchain.lock), --cache DIR, --gh PROGRAM (gh), --url TEMPLATE
+(the release download address, {repository}, {tag} and {name}).
 Exit status: 0 done, 1 a fetch or verification failure, 2 a usage error.
 Standard library only; Python 3.11 or later (tomllib).
 """
@@ -45,6 +48,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.request
 
 if sys.version_info < (3, 11):
     print('pinned_lld: needs Python 3.11 or later (tomllib); this is ' + sys.version.split()[0], file=sys.stderr)
@@ -57,6 +61,8 @@ LOCK: Path = HARNESS / 'toolchain.lock'
 PROGRAM: str = 'ld64.lld'
 SUMS: str = 'SHA256SUMS'
 PLACEHOLDER: str = 'PLACEHOLDER'
+# The public release's download address (GitHub's), filled per file.
+RELEASE_URL: str = 'https://github.com/{repository}/releases/download/{tag}/{name}'
 ARCHIVE_SUFFIXES: tuple[str, ...] = ('.tar.gz', '.tgz', '.tar.xz', '.tar.zst', '.tar')
 OVERRIDE_VARIABLE: str = 'HARNESS_LLD_OVERRIDE'
 UNPINNED_VARIABLE: str = 'HARNESS_LLD_UNPINNED'
@@ -145,23 +151,45 @@ def sums_entry(text: str, asset: str) -> str | None:
     return None
 
 
-def download(pin: Pin, gh: str, destination: Path) -> None:
-    """The asset and SHA256SUMS into destination, through gh (authenticated)."""
+def download_with_gh(pin: Pin, gh: str, destination: Path) -> str:
+    """The asset and SHA256SUMS through gh into destination; '' when done, else why not."""
     command: list[str] = [gh, 'release', 'download', pin.tag, '--repo', pin.repository, '--pattern', pin.asset,
-                          '--pattern', SUMS, '--dir', str(destination)]
+                          '--pattern', SUMS, '--dir', str(destination), '--clobber']
     try:
         completed = subprocess.run(command, capture_output=True, text=True, check=False, timeout=900)
     except FileNotFoundError:
-        raise PinError(f'{gh} is not installed: the patched ld64.lld is fetched with the GitHub CLI '
-                       f'(`gh release download {pin.tag} --repo {pin.repository}`). Install gh and run '
-                       '`gh auth login`, or set HARNESS_LLD_OVERRIDE to a local build') from None
+        return f'{gh} is not installed'
     except subprocess.TimeoutExpired:
-        raise PinError(f'gh release download {pin.tag} --repo {pin.repository} timed out') from None
+        return f'{gh} release download timed out'
     if completed.returncode != 0:
-        raise PinError(f'gh release download {pin.tag} --repo {pin.repository} failed (exit '
-                       f'{completed.returncode}): {(completed.stderr or completed.stdout).strip()}. The repository '
-                       'is private: in CI pass a token that can read it as GH_TOKEN; locally run `gh auth login` '
-                       'with an account that can (docs/patched-linker.md)')
+        return f'{gh} release download failed: {(completed.stderr or completed.stdout).strip()}'
+    return ''
+
+
+def download_over_https(pin: Pin, url: str, destination: Path) -> str:
+    """The asset and SHA256SUMS from the public release URLs; '' when done, else why not."""
+    name: str
+    for name in (pin.asset, SUMS):
+        address: str = url.format(repository=pin.repository, tag=pin.tag, name=name)
+        try:
+            with urllib.request.urlopen(address, timeout=900) as response, (destination / name).open('wb') as out:
+                shutil.copyfileobj(response, out)
+        except (OSError, ValueError) as error:
+            return f'{address}: {error}'
+    return ''
+
+
+def download(pin: Pin, gh: str, url: str, destination: Path) -> None:
+    """The asset and SHA256SUMS into destination: through gh when it is installed and can, else over plain
+    HTTPS from the public release. Neither is trusted: the checksums decide."""
+    through_gh: str = download_with_gh(pin, gh, destination)
+    if not through_gh:
+        return
+    over_https: str = download_over_https(pin, url, destination)
+    if over_https:
+        raise PinError(f'cannot download release {pin.tag} of {pin.repository}: {through_gh}; and over HTTPS, '
+                       f'{over_https}. Check the network and that the release exists, or set HARNESS_LLD_OVERRIDE '
+                       'to a local build (docs/patched-linker.md)')
 
 
 def unpack(pin: Pin, asset: Path, destination: Path) -> Path:
@@ -190,7 +218,7 @@ def unpack(pin: Pin, asset: Path, destination: Path) -> Path:
     return program
 
 
-def fetch(pin: Pin, root: Path, gh: str) -> Path:
+def fetch(pin: Pin, root: Path, gh: str, url: str = RELEASE_URL) -> Path:
     """The verified ld64.lld in the cache, downloading it once."""
     directory: Path = directory_of(pin, root)
     program: Path = directory / PROGRAM
@@ -203,7 +231,7 @@ def fetch(pin: Pin, root: Path, gh: str) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root, prefix='.lld-') as scratch_name:
         scratch: Path = Path(scratch_name)
-        download(pin, gh, scratch)
+        download(pin, gh, url, scratch)
         asset: Path = scratch / pin.asset
         if not asset.is_file():
             raise PinError(f'release {pin.tag} of {pin.repository} has no asset {pin.asset}')
@@ -258,6 +286,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument('--lock', default=str(LOCK))
     parser.add_argument('--cache', default=None)
     parser.add_argument('--gh', default='gh')
+    parser.add_argument('--url', default=RELEASE_URL, help='the release download address, with {repository}, '
+                        '{tag} and {name} (default: GitHub\'s)')
     parser.add_argument('--override', default=None)
     arguments = parser.parse_args(argv)
     try:
@@ -274,7 +304,7 @@ def main(argv: list[str]) -> int:
             return 0
         override: str = arguments.override if arguments.override is not None else \
             os.environ.get(OVERRIDE_VARIABLE, '')
-        program: Path = check_override(pin, override) if override else fetch(pin, root, arguments.gh)
+        program: Path = check_override(pin, override) if override else fetch(pin, root, arguments.gh, arguments.url)
     except PinError as error:
         print('pinned_lld: ' + str(error), file=sys.stderr)
         return 1

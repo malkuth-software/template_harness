@@ -1,33 +1,47 @@
-paint-icon-palette-tests:	file format mach-o arm64
 
+paint-icon-palette-tests:	file format mach-o arm64
 Unwind info:
 
 Contents of __unwind_info section:
   Version:                                   0x1
   Common encodings array section offset:     0x1c
-  Number of common encodings in array:       0x2
-  Personality function array section offset: 0x24
-  Number of personality functions in array:  0x1
-  Index array section offset:                0x28
-  Number of indices in array:                0x3
-  Common encodings: (count = 2)
-    encoding[0]: 0x04000001
-    encoding[1]: 0x00000000
-  Personality functions: (count = 1)
-    personality[1]: 0x00004010
-  Top level indices: (count = 3)
-    [0]: function offset=0x00181c00, 2nd level page offset=0x00000058, LSDA offset=0x00000040
-    [1]: function offset=0x00fb79d0, 2nd level page offset=0x00000098, LSDA offset=0x00000048
-    [2]: function offset=0x00fb9000, 2nd level page offset=0x00000000, LSDA offset=0x00000050
+  Number of common encodings in array:       0x7f
+  Personality function array section offset: 0x218
+  Number of personality functions in array:  0x2
+  Index array section offset:                0x220
+  Number of indices in array:                0x1f
+  Common encodings: (count = 127)
+    encoding[0]: 0x02000000
+    encoding[7]: 0x5400001f
+    encoding[9]: 0x0400001f
+    encoding[65]: 0x00000000
+  Top level indices: (count = 31)
+    [0]: function offset=0x00004670, 2nd level page offset=0x00014d6c, LSDA offset=0x00000394
+    [1]: function offset=0x0005bea0, 2nd level page offset=0x00015d6c, LSDA offset=0x00000fc4
+    [2]: function offset=0x00111ac4, 2nd level page offset=0x00016d6c, LSDA offset=0x000018cc
   LSDA descriptors:
-    [0]: function offset=0x00fb79d0, LSDA offset=0x00200000
-    [1]: function offset=0x00fb79d0, LSDA offset=0x00200000
+    [0]: function offset=0x00004ba0, LSDA offset=0x00fcf554
+    [1]: function offset=0x000051dc, LSDA offset=0x00fcf568
+    [10545]: function offset=0x00fb79d0, LSDA offset=0x0105342c
   Second level indices:
-    Second level index[0]: offset in section=0x00000058, base function offset=0x00181c00
-      Page header: kind=3 (compressed), entries 3, common encodings 2
-      [0]: function offset=0x00181c00, encoding[0]=0x04000001
-      [1]: function offset=0x00181cc8, encoding[0]=0x04000001
-    Second level index[1]: offset in section=0x00000098, base function offset=0x00fb79d0
-      Page header: kind=2 (regular), entries 3
-      [0]: function offset=0x00fb79d0, encoding=0x5400001f
-      [2]: function offset=0x00fb8c68, encoding=0x0400001f
+    Second level index[2]: offset in section=0x00016d6c, base function offset=0x00111ac4
+      Page encodings: (count = 2)
+        encoding[127]: 0x0201cf01
+        encoding[128]: 0x0201cf0f
+      [0]: function offset=0x00111ac4, encoding[127]=0x0201cf01
+      [684]: function offset=0x00181cb0, encoding[0]=0x02000000
+      [685]: function offset=0x00181cc8, encoding[1]=0x04000001
+      [687]: function offset=0x00181d1c, encoding[0]=0x02000000
+    Second level index[29]: offset in section=0x00031d6c, base function offset=0x00e6ee70
+      Page encodings: (count = 3)
+        encoding[127]: 0x0200731f
+        encoding[128]: 0x0200c000
+        encoding[129]: 0x02005000
+      [423]: function offset=0x00fb7724, encoding[7]=0x5400001f
+      [424]: function offset=0x00fb79d0, encoding[7]=0x5400001f
+      [426]: function offset=0x00fb88d4, encoding[7]=0x5400001f
+      [427]: function offset=0x00fb8c68, encoding[9]=0x0400001f
+      [429]: function offset=0x00fb9c68, encoding[28]=0x0400011f
+    Second level index[30]: offset in section=0x00032d6c, base function offset=0x00fd0000
+      [0]: function offset=0x00fd0000, encoding=0x04000001
+      [2]: function offset=0x00fd0040, encoding=0x5400001f
