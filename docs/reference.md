@@ -187,6 +187,7 @@ Global option `--root DIR` (default: `HARNESS_LOCKSTEP_ROOT`, else
 | `harness/check_const_restrict.py` | Same options as `check_loop_branches.py` |
 | `harness/codemod_records.py` | `--spec FILE --root DIR --compile-database FILE [--jobs N] [--report FILE] [--json FILE] [--apply]` (writes edits only with `--apply`) |
 | `harness/ic_declarations.py` | `{generate,check,list} --config FILE [--root DIR]`; exit 0 current, 1 findings, 2 error ([Constraint declarations](ic_declarations.md)) |
+| `harness/ic_record_run.py` | `{record [--spec FILE] [--only ID],show} --config FILE [--root DIR]`; exit 0 as expected, 1 not, 2 error ([Model-checker runs](ic_declarations.md#9-recorded-model-checker-runs)) |
 
 The three reviews (`check_loop_branches.py`, `check_copies.py`,
 `check_const_restrict.py`) need a configured Ninja tree's compile database,
