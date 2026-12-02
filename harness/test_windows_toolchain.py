@@ -85,6 +85,69 @@ class SpecificationTests(unittest.TestCase):
         self.assertEqual(windows_toolchain.spec_digest(spec), original)
 
 
+class ExtractionReadinessTests(unittest.TestCase):
+    """A toolchain already on disk (extracted by an older harness, restored from any cache) is repaired
+    or refused before use: its compiler drivers are never one file."""
+
+    def setUp(self) -> None:
+        self.directory: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
+        self.destination: Path = Path(self.directory.name) / '.toolchain' / 'digest'
+        self.bin: Path = self.destination / 'msys64' / windows_toolchain.COMPILER_DIRECTORY
+        write_file(self.bin / 'clang.exe', b'clang 22.1.8 fixture')
+        write_file(self.bin / 'ld.lld.exe', b'lld fixture')
+        write_file(self.bin / 'llvm-nm.exe', b'nm fixture')
+        # As MSYS2 installs them and an extraction before 78172a2 left them.
+        os.link(self.bin / 'clang.exe', self.bin / 'clang++.exe')
+        os.link(self.bin / 'clang.exe', self.bin / 'clang-cpp.exe')
+        os.link(self.bin / 'ld.lld.exe', self.bin / 'lld-link.exe')
+
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def test_a_stale_extraction_is_separated_and_stamped(self) -> None:
+        self.assertEqual(windows_toolchain.extraction_version(self.destination), 0)
+        root: Path = windows_toolchain.ready_extraction(self.destination)
+        self.assertEqual(root, self.destination / 'msys64')
+        name: str
+        for name in ('clang.exe', 'clang++.exe', 'clang-cpp.exe', 'ld.lld.exe', 'lld-link.exe', 'llvm-nm.exe'):
+            self.assertEqual((self.bin / name).stat().st_nlink, 1, name)
+        self.assertFalse(os.path.samefile(self.bin / 'clang.exe', self.bin / 'clang++.exe'))
+        self.assertEqual((self.bin / 'clang++.exe').read_bytes(), b'clang 22.1.8 fixture')
+        self.assertEqual(windows_toolchain.linked_drivers(root), [])
+        self.assertEqual(windows_toolchain.extraction_version(self.destination), windows_toolchain.EXTRACTION)
+        self.assertEqual(list(self.bin.glob('*.separate')), [])
+
+    def test_a_ready_extraction_is_left_as_it_is(self) -> None:
+        windows_toolchain.ready_extraction(self.destination)
+        before: int = (self.bin / 'clang++.exe').stat().st_ino
+        self.assertEqual(windows_toolchain.separate_linked_programs(self.destination / 'msys64'), [])
+        windows_toolchain.ready_extraction(self.destination)
+        self.assertEqual((self.bin / 'clang++.exe').stat().st_ino, before)
+
+    def test_a_leftover_copy_of_an_interrupted_separation_is_removed(self) -> None:
+        write_file(self.bin / 'clang.exe.separate', b'half a copy')
+        windows_toolchain.ready_extraction(self.destination)
+        self.assertFalse((self.bin / 'clang.exe.separate').exists())
+
+    def test_drivers_that_cannot_be_separated_are_refused(self) -> None:
+        with patch.object(windows_toolchain, 'separate_linked_programs', return_value=[]):
+            with self.assertRaisesRegex(ValueError, 'clang.exe and clang\\+\\+.exe are one file'):
+                windows_toolchain.ready_extraction(self.destination)
+        self.assertEqual(windows_toolchain.extraction_version(self.destination), 0)
+
+    def test_every_extraction_under_a_workspace_is_readied(self) -> None:
+        workspace: Path = Path(self.directory.name)
+        write_file(workspace / '.toolchain' / 'lld' / 'abc' / 'ld64.lld', b'not an msys64 toolchain')
+        roots: list[Path] = windows_toolchain.ready_workspace(workspace)
+        self.assertEqual(roots, [self.destination / 'msys64'])
+        self.assertEqual((self.bin / 'clang++.exe').stat().st_nlink, 1)
+        self.assertEqual(windows_toolchain.ready_workspace(workspace / 'nowhere'), [])
+
+    def test_a_stamp_that_is_not_a_version_reads_as_none(self) -> None:
+        (self.destination / windows_toolchain.EXTRACTION_STAMP).write_text('[]', encoding='utf-8')
+        self.assertEqual(windows_toolchain.extraction_version(self.destination), 0)
+
+
 @unittest.skipUnless(hasattr(tarfile.TarFile, 'zstopen'), 'requires Python 3.14 zstd')
 class ArchiveTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -159,6 +222,7 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), b'clang 22.1.8 fixture')
             self.assertEqual(path.stat().st_nlink, 1)
         self.assertFalse((restored / 'clang64/bin/clang.exe.separate').exists())
+        self.assertEqual(windows_toolchain.extraction_version(consumer), windows_toolchain.EXTRACTION)
 
     def test_missing_requested_package_is_rejected(self) -> None:
         spec: dict[str, Any] = json.loads(json.dumps(self.spec))

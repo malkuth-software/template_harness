@@ -17,7 +17,8 @@ toolchain
     under the workspace, where CI's build extracts it too
     (windows_toolchain.py restore): inside CCACHE_BASEDIR, so the clang
     resource headers hash the same wherever the workspace is. An existing
-    extraction is kept.
+    extraction is kept, its programs made files of their own first when an
+    older harness extracted it (windows_toolchain.ready_extraction).
     linux-*: prints the package installation (it needs sudo; not run).
     macos-arm64: verifies .build/toolchain/llvm-22.1.8-macos14 when present,
     else prints the command that builds it (not run).
@@ -304,6 +305,8 @@ def restore_windows_toolchain(product: project.Project, dry_run: bool) -> Path |
     destination: Path = windows_toolchain.workspace_destination(product.workspace_root(), digest)
     msys_root: Path = destination / windows_toolchain.ARCHIVE_ROOT
     if (destination / windows_toolchain.COMPILER_MEMBER).is_file():
+        if not dry_run:
+            windows_toolchain.ready_extraction(destination)
         print('The Windows toolchain ' + digest[:12] + ' is already at ' + str(msys_root), flush=True)
         record_toolchain_path(product, msys_root)
         return msys_root

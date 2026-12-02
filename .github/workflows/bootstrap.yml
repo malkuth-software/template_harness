@@ -330,6 +330,18 @@ jobs:
           python -B harness/harness/bootstrap_proof.py first --log "$PROOF_LOGS/bootstrap-first.log"
           --workspace "$PROOF_WORKSPACE" --checkout "$PROOF_CHECKOUT" --notes-branch "$PROOF_NOTES_BRANCH"
           --platform ${{ matrix.platform }}
+      # A product's harness.lock may pin a harness older than 78172a2, whose
+      # restore keeps MSYS2's hard links: clang.exe and clang++.exe one file,
+      # and clang.exe compiling C as C++ once clang++ has run (template_harness#31,
+      # games on windows-2022). This harness's ready step repairs every
+      # toolchain under the workspace the same way a current harness repairs
+      # one it reuses (windows_toolchain.ready_extraction). Drop it when every
+      # product's harness.lock has reached that change.
+      - name: Separate the hard-linked programs an older pinned harness extracted
+        if: runner.os == 'Windows'
+        run: >-
+          HARNESS_PROJECT="$GITHUB_WORKSPACE/harness/projects/$PROOF_PROJECT.toml"
+          python -B harness/harness/windows_toolchain.py ready --workspace "$PROOF_WORKSPACE"
       - name: Name the Ubuntu package cache
         id: linux-image
         if: runner.os == 'Linux'
