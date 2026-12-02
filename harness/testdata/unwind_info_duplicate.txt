@@ -1,0 +1,35 @@
+paint-icon-palette-tests:	file format mach-o arm64
+
+Unwind info:
+
+Contents of __unwind_info section:
+  Version:                                   0x1
+  Common encodings array section offset:     0x1c
+  Number of common encodings in array:       0x2
+  Personality function array section offset: 0x24
+  Number of personality functions in array:  0x1
+  Index array section offset:                0x28
+  Number of indices in array:                0x3
+  Common encodings: (count = 2)
+    encoding[0]: 0x04000001
+    encoding[1]: 0x00000000
+  Personality functions: (count = 1)
+    personality[1]: 0x00004010
+  Top level indices: (count = 3)
+    [0]: function offset=0x00181c00, 2nd level page offset=0x00000058, LSDA offset=0x00000040
+    [1]: function offset=0x00fb79d0, 2nd level page offset=0x00000098, LSDA offset=0x00000048
+    [2]: function offset=0x00fb9000, 2nd level page offset=0x00000000, LSDA offset=0x00000050
+  LSDA descriptors:
+    [0]: function offset=0x00fb79d0, LSDA offset=0x00200000
+    [1]: function offset=0x00fb79d0, LSDA offset=0x00200000
+  Second level indices:
+    Second level index[0]: offset in section=0x00000058, base function offset=0x00181c00
+      Page header: kind=3 (compressed), entries 3, common encodings 2
+      [0]: function offset=0x00181c00, encoding[0]=0x04000001
+      [1]: function offset=0x00181cc8, encoding[0]=0x04000001
+      [2]: function offset=0x00181cc8, encoding[1]=0x00000000
+    Second level index[1]: offset in section=0x00000098, base function offset=0x00fb79d0
+      Page header: kind=2 (regular), entries 3
+      [0]: function offset=0x00fb79d0, encoding=0x5400001f
+      [1]: function offset=0x00fb79d0, encoding=0x00000000
+      [2]: function offset=0x00fb8c68, encoding=0x0400001f

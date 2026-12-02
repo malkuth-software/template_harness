@@ -67,12 +67,14 @@ Every host builds with LLVM 22.1.8 and ccache:
 | Host | Compiler | C++ runtime | Linker |
 |---|---|---|---|
 | Windows x64 | The published CLANG64 toolchain (an MSYS2 package set, `harness/windows_toolchain.json`), restored by `harness/windows_toolchain.py restore` | Part of the toolchain | lld (`mingw-w64-clang-x86_64-lld` is in the package set) |
-| macOS arm64 | Homebrew `llvm@22` | Static, hermetic libc++, libc++abi and libunwind for a macOS 14 minimum, built by `harness/build_macos_runtimes.py` | `ld64.lld` from Homebrew `lld@22` |
+| macOS arm64 | Homebrew `llvm@22` | Static, hermetic libc++, libc++abi and libunwind for a macOS 14 minimum, built by `harness/build_macos_runtimes.py` | The patched `ld64.lld` `harness/toolchain.lock` pins (22.1.8 with LLVM PR #225055; [The patched macOS linker](patched-linker.md)) |
 | Linux x64 and arm64 | apt.llvm.org `clang-22` (only the bootstrap compiler) | Static, position-independent libc++, libc++abi and libunwind for the host's C library (glibc or musl), built by `harness/build_linux_runtimes.py` | `ld.lld` from apt.llvm.org `lld-22` (`lld22` on Alpine) |
 
 `harness/compiler_identity.py` checks the compiler and writes the identity
-that cache keys use. On macOS and Linux it also looks for lld of the same
-release and records it (`linker=22.1.8`, or `linker=none` when absent).
+that cache keys use. On Linux it also looks for lld of the same release and
+records it (`linker=22.1.8`, or `linker=none` when absent); on macOS it
+records the pinned, patched ld64.lld (`linker=22.1.8-pinned`, with the pin's
+tag and checksum).
 
 ### `cmake/llvm22.cmake` and lld
 
@@ -84,9 +86,12 @@ to every configure. On macOS and Linux the toolchain file:
   `HARNESS_LLVM_RUNTIME`. On Linux it refuses to configure without the
   static archives there;
 - links with lld of clang's own release, found by path, never on `PATH`:
-  beside clang, through clang's symbolic link, or in Homebrew's `lld@22`
-  keg. `HARNESS_LLD` names another lld, whose release must still equal
-  clang's;
+  beside clang or through clang's symbolic link. `HARNESS_LLD` names
+  another lld, whose release must still equal clang's. On macOS the lld is
+  the patched `ld64.lld` that `harness/toolchain.lock` pins, fetched, checked
+  and cached by `harness/pinned_lld.py`, with no fallback
+  (`HARNESS_LLD_OVERRIDE` names a local build; see
+  [The patched macOS linker](patched-linker.md));
 - names that lld by the target triple (`llvm22-lld-name.cmake`): `ld64.lld`
   on macOS, `ld.lld` on Linux and for `*-windows-gnu` (MSYS2 CLANG64),
   `lld-link` for `*-windows-msvc`; a Windows `.exe` suffix is ignored;
@@ -101,9 +106,9 @@ to every configure. On macOS and Linux the toolchain file:
   either slash, and on Windows `.exe` and case ignored.
 
 So lld is required on every platform. A product whose CI installs the
-toolchain itself installs lld beside clang: `brew install llvm@22 lld@22`
-on macOS, `lld-22` beside `clang-22` on Ubuntu (the project file's package
-lists carry it).
+toolchain itself installs lld beside clang on Linux: `lld-22` beside
+`clang-22` on Ubuntu (the project file's package lists carry it). On macOS
+it needs `gh`, authenticated for the pinned linker's private release.
 
 ## Caches and reuse
 

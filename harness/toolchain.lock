@@ -1,0 +1,41 @@
+# The toolchain programs the harness pins by checksum (harness/pinned_lld.py).
+#
+# [lld] is the patched ld64.lld every macOS link runs (docs/patched-linker.md):
+# LLVM 22.1.8's lld with llvm/llvm-project PR #225055 ("[lld-macho] Ignore
+# symbols in empty sections for unwind info"), which stops the duplicate
+# __unwind_info entries (encoding 0) that abort C++ exceptions (LLVM issues
+# #216154 and #224949). The integrator builds it on the M4 and publishes it
+# as a release asset of the private repository below, with SHA256SUMS.
+# harness/cmake/llvm22.cmake fetches it with `gh release download`, checks
+# `sha256`, caches it under <workspace>/.toolchain/lld/<sha256>/ and links
+# with it through --ld-path. Nothing falls back to Homebrew's lld@22.
+#
+# Fields:
+#   repository      the GitHub repository whose release holds the asset
+#   tag             the release tag
+#   asset           the asset's file name: ld64.lld itself, or a .tar.gz,
+#                   .tar.xz or .tar.zst archive holding it
+#   sha256          SHA-256 of the asset as downloaded (also in the
+#                   release's SHA256SUMS, which must agree)
+#   member          inside an archive, the path of ld64.lld; empty when the
+#                   asset is the program itself
+#   program_sha256  SHA-256 of ld64.lld itself (equal to sha256 when member
+#                   is empty); a local build given as HARNESS_LLD_OVERRIDE
+#                   must match it
+#   release         the LLVM release lld --version must report
+#   patches         what is applied over that release
+#
+# PLACEHOLDER values stop every macOS configure with a message until the
+# integrator writes the published tag and checksums here (the expected tag
+# is lld-22.1.8-gf1).
+schema = 1
+
+[lld]
+repository = "malkuth-software/toolchain-cache"
+tag = "PLACEHOLDER"
+asset = "PLACEHOLDER"
+sha256 = "PLACEHOLDER"
+member = ""
+program_sha256 = "PLACEHOLDER"
+release = "22.1.8"
+patches = ["llvm/llvm-project#225055"]

@@ -186,6 +186,8 @@ Global option `--root DIR` (default: `HARNESS_LOCKSTEP_ROOT`, else
 | `harness/check_copies.py` | Same options as `check_loop_branches.py` |
 | `harness/check_const_restrict.py` | Same options as `check_loop_branches.py` |
 | `harness/codemod_records.py` | `--spec FILE --root DIR --compile-database FILE [--jobs N] [--report FILE] [--json FILE] [--apply]` (writes edits only with `--apply`) |
+| `harness/pinned_lld.py` | `{path [--override FILE],ci-outputs} [--lock FILE] [--cache DIR] [--gh PROGRAM]`; exit 0 done, 1 failure, 2 usage ([The patched macOS linker](patched-linker.md)) |
+| `harness/check_unwind_unique.py` | `[--objdump PROGRAM] PATH...`; exit 0 no duplicate `__unwind_info` offset, 1 one, 2 error ([The patched macOS linker](patched-linker.md)) |
 | `harness/ic_declarations.py` | `{generate,check,list} --config FILE [--root DIR]`; exit 0 current, 1 findings, 2 error ([Constraint declarations](ic_declarations.md)) |
 | `harness/ic_record_run.py` | `{record [--spec FILE] [--only ID],show} --config FILE [--root DIR]`; exit 0 as expected, 1 not, 2 error ([Model-checker runs](ic_declarations.md#9-recorded-model-checker-runs)) |
 

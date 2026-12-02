@@ -30,6 +30,12 @@ and new form. Provisional rows there may change without an entry.
   MSYS2 (Windows paths, CRLF) and MSVC, and refusals of each.
 
 ### Added
+- `harness/check_unwind_unique.py`: fails on a linked Mach-O whose
+  `__unwind_info` lists a function offset twice (`llvm-objdump
+  --unwind-info`); `harness-native.yml` runs it after every macOS build
+  over `macos_unwind_paths` (the product's checkout by default). Tests:
+  `harness/test_check_unwind_unique.py` (fixtures in `harness/testdata/`),
+  `harness/test_pinned_lld.py`, `test_lld_name.py` (PinnedLldTests).
 - Recorded model-checker runs discharge IC obligations in every product, as
   in STXlib: `harness/ic_record_run.py` (ported from STXlib's
   `tools/ic_record_run.py`) runs a spec's checks and records each run's end
@@ -105,6 +111,19 @@ and new form. Provisional rows there may change without an entry.
   over once.
 
 ### Breaking changes
+- macOS links run the patched ld64.lld `harness/toolchain.lock` pins
+  (LLVM 22.1.8 with llvm/llvm-project PR #225055, against duplicate
+  `__unwind_info` entries that abort exceptions; `docs/patched-linker.md`),
+  not Homebrew's `lld@22`. Old: `llvm22.cmake` found `ld64.lld` beside
+  clang or in the `lld@22` keg, or took `HARNESS_LLD`. New: it runs
+  `harness/pinned_lld.py`, which fetches the private release asset with an
+  authenticated `gh`, checks its SHA-256 and caches it under
+  `<workspace>/.toolchain/lld/`; any failure stops the configure, with no
+  fallback. `HARNESS_LLD` in the environment is refused on macOS;
+  `HARNESS_LLD_OVERRIDE` names a local build (checksum-verified, or
+  accepted with `HARNESS_LLD_UNPINNED=1` and labelled unpinned).
+  `harness-native.yml` no longer installs `lld@22`, caches the linker by
+  its SHA-256, and takes an optional `toolchain_cache_token` secret.
 - `harness/cmake/llvm22.cmake` links with lld of clang's release on macOS
   and Linux (was: the system linker, Xcode's ld or /usr/bin/ld). It finds
   `ld64.lld` or `ld.lld` beside clang, through clang's symbolic link, or in

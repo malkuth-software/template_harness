@@ -38,11 +38,24 @@ again; it updates and never resets.
 
 ## Configure and link
 
-**"No ld64.lld beside .../clang: the harness links with lld from the ..."**
-(or `ld.lld` on Linux). `harness/cmake/llvm22.cmake` requires lld of
-clang's own release. Install it beside clang: `brew install lld@22` with
-Homebrew's `llvm@22`, or `lld-22` from apt.llvm.org with `clang-22`. To use
-another lld of the same release, set `HARNESS_LLD` to it.
+**"No ld.lld beside .../clang: the harness links with lld from the ..."**
+(Linux; macOS uses the pinned linker, below). `harness/cmake/llvm22.cmake`
+requires lld of clang's own release. Install it beside clang: `lld-22` from
+apt.llvm.org with `clang-22`. To use another lld of the same release, set
+`HARNESS_LLD` to it.
+
+**"The harness links macOS programs with the patched ld64.lld that
+harness/toolchain.lock pins, and could not provide it ..."**: the rest of
+the message is `harness/pinned_lld.py`'s. A lock holding placeholders means
+the linker is not published yet. A `gh release download` failure means no
+access: run `gh auth login` with an account that can read
+`malkuth-software/toolchain-cache`, or in CI pass a token that can (the
+`toolchain_cache_token` secret). A checksum mismatch is never worked around.
+See [The patched macOS linker](patched-linker.md).
+
+**"DUPLICATE <binary>: offset 0x..."** from `check_unwind_unique.py`: that
+binary's `__unwind_info` lists a function twice, so exceptions thrown
+through it may terminate. Check that the link ran the pinned ld64.lld.
 
 **"The harness links with lld of the compiler's release, ..."** from
 `llvm22-check-linker.cmake`. Something in the project (a `-fuse-ld` flag,
