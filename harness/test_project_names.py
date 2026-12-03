@@ -119,7 +119,7 @@ class ReferenceProjectTests(unittest.TestCase):
     def test_state_machine_scope(self) -> None:
         self.assertEqual(check_state_machines.FIRST_PARTY, (
             'include', 'src', 'demo', 'tests', 'examples', 'tools', 'file_manager_demoboard', 'stx_vorbis',
-            'stx_zlib', 'stx_png', 'stx_conv', 'fuzz'))
+            'stx_zlib', 'stx_png', 'fuzz'))
         self.assertEqual(check_state_machines.VOCABULARY_HEADERS, (
             'include/gui_forms/anatomy/types/anatomy_types.hpp',
             'include/gui_forms/semantics/types/semantic_types.hpp',
@@ -132,7 +132,7 @@ class ReferenceProjectTests(unittest.TestCase):
             ('src/abi/', 'c-abi'), ('src/audio/', 'audio'), ('src/runtime/', 'runtime'), ('src/core/', 'core'),
             ('include/', 'core'), ('tests/', 'tests'), ('file_manager_demoboard/', 'demoboard'),
             ('stx_vorbis/', 'stx_vorbis'), ('stx_zlib/', 'stx_zlib'), ('stx_png/', 'stx_png'),
-            ('stx_conv/', 'stx_conv'), ('fuzz/', 'fuzz'), ('examples/', 'examples'), ('tools/', 'tools')))
+            ('fuzz/', 'fuzz'), ('examples/', 'examples'), ('tools/', 'tools')))
         # The gate's workflow and harness.lock left the triggers (974093d): the workflow's
         # flags reach the unit cache's key, and a pin bump widens only when the checker changed.
         self.assertEqual(check_state_machines.CHECKER_FILES, (
