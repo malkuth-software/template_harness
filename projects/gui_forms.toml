@@ -83,7 +83,7 @@ packages = ["xdotool", "patchelf", "dpkg-dev"]
 [state_machines]
 first_party_dirs = [
     "include", "src", "demo", "tests", "examples", "tools",
-    "file_manager_demoboard", "stx_vorbis", "stx_zlib", "stx_png", "stx_conv",
+    "file_manager_demoboard", "stx_vorbis", "stx_zlib", "stx_png",
     "fuzz",
 ]
 # The atom vocabulary: PartRole, AnatomyState, SemanticRole, PartMark,
@@ -114,7 +114,6 @@ areas = [
     ["stx_vorbis/", "stx_vorbis"],
     ["stx_zlib/", "stx_zlib"],
     ["stx_png/", "stx_png"],
-    ["stx_conv/", "stx_conv"],
     ["fuzz/", "fuzz"],
     ["examples/", "examples"],
     ["tools/", "tools"],
