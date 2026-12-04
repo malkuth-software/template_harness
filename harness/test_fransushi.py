@@ -20,8 +20,8 @@ import unittest
 import harness_testing
 
 CLAUDE: Path = harness_testing.REPOSITORY / 'claude'
-PLUGINS: tuple[str, ...] = ('sushibuild', 'sushicomms', 'sushidelivery', 'sushirice', 'sushistyle', 'sushiwrap',
-                            'wasabi')
+PLUGINS: tuple[str, ...] = ('sushibuild', 'sushici', 'sushicomms', 'sushidelivery', 'sushirice', 'sushistyle',
+                            'sushiwrap', 'wasabi')
 HOUSE_STYLE_SECTIONS: dict[str, str] = {
     '1': 'Memory use', '2': 'Failure and foreign interfaces', '3': 'Types and values', '4': 'Objects and authority',
     '5': 'Callbacks and execution', '6': 'Procedures and data', '7': 'Admitted abstractions', '8': 'Repeated kernels',
@@ -29,13 +29,13 @@ HOUSE_STYLE_SECTIONS: dict[str, str] = {
 # Variables a session or a seat sets; a plugin test must not inherit them.
 SEAT_VARIABLES: tuple[str, ...] = (
     'SUSHI_ROLE', 'SUSHI_SEAT', 'CLAUDE_PROJECT_DIR', 'CLAUDE_PLUGIN_ROOT', 'SUSHIWRAP_CONFIG', 'SUSHIBUILD_CONFIG',
-    'SUSHIRICE_CONFIG', 'SUSHISTYLE_CONFIG', 'WASABI_CONFIG', 'SUSHICOMMS_STATE', 'SUSHICOMMS_REGISTRY',
-    'SUSHICOMMS_PROJECT', 'SUSHIWRAP_TEST_HOST')
+    'SUSHIRICE_CONFIG', 'SUSHISTYLE_CONFIG', 'SUSHICI_CONFIG', 'SUSHIBUILD_SCRIPT', 'WASABI_CONFIG',
+    'SUSHICOMMS_STATE', 'SUSHICOMMS_REGISTRY', 'SUSHICOMMS_PROJECT', 'SUSHIWRAP_TEST_HOST')
 PLUGIN_TEST_TIMEOUT_S: int = 600
 
 
 class MarketplaceTests(unittest.TestCase):
-    def test_the_marketplace_lists_the_seven_plugins_with_their_versions(self) -> None:
+    def test_the_marketplace_lists_the_eight_plugins_with_their_versions(self) -> None:
         marketplace: dict[str, Any] = json.loads((CLAUDE / '.claude-plugin' / 'marketplace.json').read_text())
         self.assertEqual(marketplace['name'], 'fransushi')
         names: list[str] = []
@@ -125,6 +125,9 @@ class PluginSuiteTests(unittest.TestCase):
 
     def test_sushibuild(self) -> None:
         self.run_plugin_suite('sushibuild')
+
+    def test_sushici(self) -> None:
+        self.run_plugin_suite('sushici')
 
     def test_sushicomms(self) -> None:
         self.run_plugin_suite('sushicomms')

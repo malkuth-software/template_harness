@@ -1,0 +1,28 @@
+name: Docs
+# The documentation site (docs/, mkdocs.yml; Read the Docs builds it from
+# .readthedocs.yaml): MkDocs at the version docs/requirements.txt pins
+# builds it with --strict, so a broken link, a missing page or a page left
+# out of the nav fails here before Read the Docs sees it. Only changes to
+# the site run it.
+on:
+  push:
+    branches: [main]
+    paths: ['docs/**', 'mkdocs.yml', '.readthedocs.yaml', '.github/workflows/docs.yml']
+  pull_request:
+    paths: ['docs/**', 'mkdocs.yml', '.readthedocs.yaml', '.github/workflows/docs.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the site, strictly
+        run: |
+          pip install -r docs/requirements.txt
+          mkdocs build --strict

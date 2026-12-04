@@ -55,15 +55,18 @@ class FileManagerProjectNameTests(unittest.TestCase):
             self.assertEqual(self.product.artifact(kind + 'linux-x64-' + TREE),
                              'file-manager-' + kind + 'linux-x64-' + TREE)
 
-    def test_no_cache_publication(self) -> None:
-        self.assertIsNone(self.product.cache_asset_prefix)
+    def test_cache_publication(self) -> None:
+        self.assertEqual(self.product.cache_asset('macos-arm64'), 'file-manager-cache-macos-arm64.tar.gz')
+        self.assertIsNone(self.product.runtime_asset('macos-arm64'))
+        self.assertEqual(self.product.pinned_cache_revisions, 'packaging/pinned_cache_revisions.json')
 
     def test_reused_gui_forms_toolchain(self) -> None:
         self.assertEqual(self.product.toolchain_repository, 'malkuth-software/gui_forms')
         self.assertEqual(self.product.toolchain_asset_prefix, 'gui-forms-toolchain-')
 
     def test_linux_package_profile(self) -> None:
-        native: str = ('cmake ninja-build ccache clang-22 llvm-22-dev libclang-22-dev generate-ninja pkg-config '
+        native: str = ('cmake ninja-build ccache clang-22 clang-tidy-22 lld-22 llvm-22-dev libclang-22-dev libclang-cpp22-dev '
+                       'generate-ninja pkg-config '
                        'libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev '
                        'libatk1.0-dev libatk-bridge2.0-dev '
                        'xvfb xauth xcompmgr weston xwayland xdg-utils dbus at-spi2-core python3-gi '

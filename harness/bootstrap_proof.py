@@ -14,26 +14,42 @@ root); the log is the bootstrap's output.
 
 matrix: the jobs to run, one per host for each project file in DIR that has
 a [bootstrap] table and is ready. A project is ready when its notes branch
-exists and the script its smoke command runs is on the product's default
-branch (smoke_paths); until then it is skipped, and the reason is written to
-the summary and printed as a GitHub notice. It reads GitHub through gh, so
+exists, the smoke command the bootstrap will run is this project file's, and
+the script it runs is on the product's default branch (smoke_paths); until
+then it is skipped, and the reason is written to the summary and printed as
+a GitHub notice. The bootstrap runs the smoke command of the product's
+pinned harness (bootstrap.pin_harness reads projects/<name>.toml at the
+harness.lock commit), so a product whose pin names another smoke command
+than this file's (one its default branch has moved past, such as GUI.Forms'
+ci_build.py --tests) waits for its lock to move (pinned_smoke_reason). It reads GitHub through gh, so
 GH_TOKEN must be set. FILE receives "matrix=<JSON>" and "count=<jobs>" lines
 (GITHUB_OUTPUT); the summary is Markdown (GITHUB_STEP_SUMMARY). Each entry
-says whether the job keeps a warm compiler cache (warm_cache): only for a
-project that publishes no compiler cache of its own, whose smoke build would
-otherwise compile its toolkit from nothing on every run.
+names the harness the bootstrap will pin (harness_repository and
+harness_commit, from the product's harness.lock; empty without one) and says
+whether the job keeps a warm compiler cache (warm_cache): only when the
+project file the bootstrap reads (the pinned harness's, or this one without
+a lock) names no published compiler cache, so its smoke build would
+otherwise compile its toolkit from nothing on every run. FILE also receives
+"runtimes=<JSON>" and "runtime_count=<jobs>": one runtime job per platform
+and distinct pinned harness among the macOS and Linux entries, which builds
+the C++ runtime with that harness's scripts so no proof job builds it.
 
 The proof is not repeated (owner, 2026-11-03):
 - --changed-from BASE: when no path changed from BASE to HEAD is a bootstrap
   input (BOOTSTRAP_INPUTS), there are no jobs, and the summary says so. A
   BASE git cannot compare (empty, all zeros, not fetched) runs every job.
 - --skip-passed (the push to main): a job whose project and platform already
-  passed on this checkout's tree in an older trusted bootstrap.yml run (the
-  pull request's) is left out, with a line naming that run. The receipts are
-  the artifacts bootstrap-receipt-<project>-<platform>-<tree> that `receipt`
-  writes at the end of a passing job, checked as ci_tree_receipt.lookup
-  checks GUI.Forms' (the producer run, its job's success, the digest, and
-  that the run checked this tree out). A failed lookup runs the job.
+  passed on this checkout's tree in an older bootstrap.yml run of a pull
+  request from this repository or of a merge group is left out, with a line
+  naming that run. The receipts are the artifacts
+  bootstrap-receipt-<project>-<platform>-<tree> that `receipt` writes at the
+  end of a passing job, checked by ci_main_coverage.covering_receipt (owner,
+  2026-11-30: the push repeats only what the merged pull request's run did
+  not do): that whole run completed with success (a cancelled, failed or
+  unfinished run never counts, whatever its jobs had finished), its job
+  succeeded, the digest matches, the receipt is full and its own, and the
+  run checked this tree out. A push's, a schedule's or a dispatch's run
+  never counts. A failed lookup runs the job.
 
 receipt: writes DIR/receipt.json for a passing job (the tree and commit of
 the harness checkout at --source) and its artifact name to GITHUB_OUTPUT.
@@ -77,8 +93,10 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
+import tomllib
 import urllib.parse
 
+import ci_main_coverage
 import ci_tree_receipt
 import lock
 import project
@@ -103,10 +121,18 @@ HARNESS_FETCHED: re.Pattern[str] = re.compile(r'Fetching [0-9a-f]{12} into ')
 # restore_local.py.
 TOOLCHAIN_RESTORED: re.Pattern[str] = re.compile(r'Restored the Windows toolchain ')
 TOOLCHAIN_IN_PLACE: re.Pattern[str] = re.compile(r'The Windows toolchain [0-9a-f]+ is already at ')
-CACHE_RESTORED: re.Pattern[str] = re.compile(r'Restored the cache of (\S+) into ')
+# restore_cache names the runtime it restored with the cache (' and its runtime', since b553f72);
+# group 1 is the release tag either way.
+CACHE_RESTORED: re.Pattern[str] = re.compile(r'Restored the cache of (\S+)(?: and its runtime)? into ')
 CACHE_IN_PLACE: re.Pattern[str] = re.compile(r'The cache of \S+ is already restored')
 CACHE_NOT_PUBLISHED: re.Pattern[str] = re.compile(r'No published ')
 RUNTIME_IN_PLACE: re.Pattern[str] = re.compile(r'The macOS runtime at .* matches its manifest')
+# The macOS toolchain step's runtime command, "<build command>; then set NAME=<runtime>", which
+# bootstrap.yml runs after installing LLVM: worded so since 56821b3, and as "Build the macOS runtime
+# yourself: " by an older pinned harness. bootstrap.yml's "Read the macOS runtime step" reads both.
+RUNTIME_STEP: re.Pattern[str] = re.compile(
+    r'(?:The macOS runtime comes with the cache, or restore_local\.py runtime builds it|'
+    r'Build the macOS runtime yourself): \S.*; then set \S+=')
 # The smoke command's interpreter placeholder (bootstrap.PYTHON_ARGUMENT).
 PYTHON_ARGUMENT: str = '{python}'
 SCRIPT_SUFFIXES: tuple[str, ...] = ('.py', '.sh', '.ps1', '.cmd', '.bat', '.cmake')
@@ -132,13 +158,17 @@ BOOTSTRAP_INPUTS: tuple[str, ...] = (
     'harness/bootstrap.py', 'harness/bootstrap_proof.py', 'harness/lock.py', 'harness/project.py',
     'harness/restore_local.py', 'harness/windows_toolchain.py', 'harness/windows_toolchain.json',
     'harness/windows_toolchain_release.json', 'harness/ci_reuse.py', 'harness/ci_tree_receipt.py',
+    'harness/ci_main_coverage.py',
     'harness/install_linux_ci_packages.sh', 'harness/build_macos_runtimes.py',
-    'harness/macos_runtime_manifest.py',
+    'harness/macos_runtime_manifest.py', 'harness/build_linux_runtimes.py', 'harness/linux_runtime_manifest.py',
+    'harness/runtime_recipe.py', 'harness/pinned_runtime.py', 'harness/pinned_lld.py', 'harness/toolchain.lock',
     'projects/*.toml',
     '.github/workflows/bootstrap.yml', '.github/scripts/*')
 BOOTSTRAP_WORKFLOW: str = '.github/workflows/bootstrap.yml'
 RECEIPT_PREFIX: str = 'bootstrap-receipt-'
 EMPTY_COMMIT: str = '0' * 40
+# The platforms whose C++ runtime bootstrap.yml's runtime job builds (Windows uses the toolchain's).
+RUNTIME_PLATFORM_PREFIXES: tuple[str, ...] = ('macos-', 'linux-')
 
 # The hosts every ready project is bootstrapped on.
 HOSTS: tuple[Host, ...] = (Host('windows-2022', 'windows-x64'), Host('macos-15', 'macos-arm64'),
@@ -254,12 +284,51 @@ def readiness(product: project.Project, github: GitHub) -> str | None:
         return product.repository + ' cannot be read (missing or private)'
     if not github.has_branch(product.bootstrap.notes_repository, product.bootstrap.notes_branch):
         return product.bootstrap.notes_repository + ' has no branch ' + product.bootstrap.notes_branch + ' yet'
+    stale: str | None = pinned_smoke_reason(product, branch, github)
+    if stale is not None:
+        return stale
     path: str
     for path in smoke_paths(product.bootstrap.smoke):
         inside: str | None = repository_path(product, path)
         if inside is not None and not github.has_path(product.repository, inside, branch):
             return 'its smoke script ' + inside + ' is not on ' + product.repository + ' ' + branch + ' yet'
     return None
+
+
+def pinned_smoke_reason(product: project.Project, branch: str, github: GitHub) -> str | None:
+    """None when the bootstrap will run this project file's smoke command, else why the product waits.
+
+    A product with a harness.lock is bootstrapped with its pinned harness's projects/<name>.toml
+    (bootstrap.pin_harness), so it runs that file's [bootstrap] smoke against its current checkout.
+    This project file names the product's current smoke command; a pinned one that differs is one the
+    product's default branch has moved past, and the product waits for its lock to move. Without a
+    lock, or when the pinned harness has no project file for it, the bootstrap keeps this file.
+    """
+    assert product.bootstrap is not None
+    text: str | None = github.text(product.repository, lock.LOCK_NAME, branch)
+    if text is None:
+        return None
+    try:
+        pinned: lock.Lock = lock.parse(text, product.repository + ' ' + lock.LOCK_NAME)
+    except lock.LockError as error:
+        return str(error)
+    pinned_file: str = 'projects/' + product.name + '.toml'
+    pinned_text: str | None = github.text(pinned.repository, pinned_file, pinned.commit)
+    if pinned_text is None:
+        return None
+    try:
+        document: dict[str, object] = tomllib.loads(pinned_text)
+    except tomllib.TOMLDecodeError as error:
+        return 'its pinned harness\'s ' + pinned_file + ' does not parse: ' + str(error)
+    table: object = document.get('bootstrap')
+    smoke: object = table.get('smoke') if type(table) is dict else None
+    pinned_smoke: tuple[str, ...] = tuple(str(part) for part in smoke) if type(smoke) is list else ()
+    if pinned_smoke == product.bootstrap.smoke:
+        return None
+    reason: str = ('its ' + lock.LOCK_NAME + ' pins the harness at ' + pinned.commit[:12] + ', whose ' + pinned_file
+                   + ' runs the smoke build ' + ' '.join(pinned_smoke or ('(none)',)) + ', not this file\'s '
+                   + ' '.join(product.bootstrap.smoke) + '; its lock must move to a harness that runs this one')
+    return reason
 
 
 def repository_path(product: project.Project, path: str) -> str | None:
@@ -303,6 +372,38 @@ def host_readiness(product: project.Project, host: Host, github: GitHub) -> str 
     return late
 
 
+def pinned_harness(product: project.Project, github: GitHub) -> lock.Lock | None:
+    """The harness the product's harness.lock pins on its default branch, or None (no lock, or unreadable)."""
+    branch: str | None = github.default_branch(product.repository)
+    text: str | None = None if branch is None else github.text(product.repository, lock.LOCK_NAME, branch)
+    if text is None:
+        return None
+    try:
+        pinned: lock.Lock = lock.parse(text, product.repository + ' ' + lock.LOCK_NAME)
+    except lock.LockError:
+        return None
+    return pinned
+
+
+def publishes_cache(product: project.Project, pinned: lock.Lock | None, github: GitHub) -> bool:
+    """Whether the project file the bootstrap reads names a published compiler cache (ci.cache_asset_prefix):
+    the pinned harness's projects/<name>.toml (bootstrap.pin_harness), or this one without a lock or when
+    the pinned harness has none for it. restore_local restores a cache only when that file names one."""
+    if pinned is None:
+        return product.cache_asset_prefix is not None
+    pinned_text: str | None = github.text(pinned.repository, 'projects/' + product.name + '.toml', pinned.commit)
+    if pinned_text is None:
+        return product.cache_asset_prefix is not None
+    try:
+        document: dict[str, object] = tomllib.loads(pinned_text)
+    except tomllib.TOMLDecodeError:
+        return product.cache_asset_prefix is not None
+    table: object = document.get('ci')
+    prefix: object = table.get('cache_asset_prefix') if type(table) is dict else None
+    published: bool = type(prefix) is str and prefix != ''
+    return published
+
+
 def matrix_entries(projects: list[project.Project], github: GitHub) -> tuple[list[dict[str, str]], list[str]]:
     """The ready projects' jobs, one per host, and one line per skipped project or host."""
     entries: list[dict[str, str]] = []
@@ -315,17 +416,39 @@ def matrix_entries(projects: list[project.Project], github: GitHub) -> tuple[lis
         if reason is not None:
             skipped.append(product.name + ': skipped, because ' + reason)
             continue
+        pinned: lock.Lock | None = pinned_harness(product, github)
+        warm: str = 'false' if publishes_cache(product, pinned, github) else 'true'
         host: Host
         for host in HOSTS:
             host_reason: str | None = host_readiness(product, host, github)
             if host_reason is not None:
                 skipped.append(product.name + ' on ' + host.runner + ': skipped, because ' + host_reason)
                 continue
-            warm: str = 'true' if product.cache_asset_prefix is None else 'false'
             entries.append({'project': product.name, 'runner': host.runner, 'platform': host.platform,
                             'checkout': product.source_dir, 'notes_branch': product.bootstrap.notes_branch,
-                            'warm_cache': warm})
+                            'warm_cache': warm,
+                            'harness_repository': '' if pinned is None else pinned.repository,
+                            'harness_commit': '' if pinned is None else pinned.commit})
     return entries, skipped
+
+
+def runtime_entries(entries: list[dict[str, str]]) -> list[dict[str, str]]:
+    """One runtime job per platform and distinct pinned harness among the macOS and Linux entries, in
+    matrix order: the runtime job builds the C++ runtime those entries restore."""
+    runtimes: list[dict[str, str]] = []
+    seen: set[tuple[str, str, str]] = set()
+    entry: dict[str, str]
+    for entry in entries:
+        if not entry['platform'].startswith(RUNTIME_PLATFORM_PREFIXES):
+            continue
+        harness: tuple[str, str, str] = (entry['platform'], entry.get('harness_repository', ''),
+                                         entry.get('harness_commit', ''))
+        if harness in seen:
+            continue
+        seen.add(harness)
+        runtimes.append({'runner': entry['runner'], 'platform': harness[0], 'harness_repository': harness[1],
+                         'harness_commit': harness[2]})
+    return runtimes
 
 
 def bootstrap_input(path: str) -> bool:
@@ -366,7 +489,7 @@ def receipt_artifact(project_name: str, platform: str, tree: str) -> str:
     return name
 
 
-def passed_entries(entries: list[dict[str, str]], github: ci_tree_receipt.GitHub, tree: str,
+def passed_entries(entries: list[dict[str, str]], github: ci_main_coverage.GitHub, tree: str,
                    current_run: int) -> tuple[list[dict[str, str]], list[str]]:
     """The entries still to run, and one line per entry an older run already passed on this tree."""
     remaining: list[dict[str, str]] = []
@@ -375,9 +498,9 @@ def passed_entries(entries: list[dict[str, str]], github: ci_tree_receipt.GitHub
     for entry in entries:
         found: dict[str, object] | None = None
         try:
-            found = ci_tree_receipt.lookup(
-                github, receipt_kind(entry['project'], entry['platform']), job_name(entry), tree, current_run,
-                workflow=BOOTSTRAP_WORKFLOW, name=receipt_artifact(entry['project'], entry['platform'], tree))
+            found = ci_main_coverage.covering_receipt(
+                github, receipt_kind(entry['project'], entry['platform']), tree, current_run, BOOTSTRAP_WORKFLOW,
+                [job_name(entry)], [], name=receipt_artifact(entry['project'], entry['platform'], tree))
         except (subprocess.CalledProcessError, KeyError, ValueError, TypeError) as error:
             print('Receipt lookup failed for ' + job_name(entry) + ' (' + str(error) + '); running it', flush=True)
             found = None
@@ -420,7 +543,7 @@ def plan(args: argparse.Namespace, github: GitHub) -> int:
     if entries and args.skip_passed:
         tree: str = ci_tree_receipt.git_field('%T', source)
         passed: list[str]
-        entries, passed = passed_entries(entries, ci_tree_receipt.GitHub(args.repo), tree, args.run_id)
+        entries, passed = passed_entries(entries, ci_main_coverage.GitHub(args.repo), tree, args.run_id)
         skipped.extend(passed)
     # Each ready project's runners, in matrix order.
     runners: dict[str, list[str]] = {}
@@ -436,7 +559,9 @@ def plan(args: argparse.Namespace, github: GitHub) -> int:
         summary.append('- ' + line)
         print('::notice title=Bootstrap proof::' + line, flush=True)
     summary.append('')
-    output: str = 'matrix=' + json.dumps({'include': entries}) + '\ncount=' + str(len(entries)) + '\n'
+    runtimes: list[dict[str, str]] = runtime_entries(entries)
+    output: str = ('matrix=' + json.dumps({'include': entries}) + '\ncount=' + str(len(entries))
+                   + '\nruntimes=' + json.dumps({'include': runtimes}) + '\nruntime_count=' + str(len(runtimes)) + '\n')
     with args.output.open('a', encoding='utf-8') as handle:
         handle.write(output)
     with args.summary.open('a', encoding='utf-8') as handle:
@@ -490,6 +615,9 @@ def first_failures(lines: list[str], platform: str, notes_branch: str, locked: b
         require(lines, pattern, failures)
     if platform == 'windows-x64':
         require(lines, TOOLCHAIN_RESTORED, failures)
+    if platform.startswith('macos-') and not any_matching(lines, (RUNTIME_STEP, RUNTIME_IN_PLACE)):
+        failures.append('the log names no macOS runtime step (' + repr(RUNTIME_STEP.pattern) + ') and no runtime in '
+                        'place')
     if not any_matching(lines, (CACHE_RESTORED, CACHE_NOT_PUBLISHED, CACHE_SKIPPED)):
         failures.append('the log shows no cache outcome: restored, unpublished, or none published by the project')
     return failures

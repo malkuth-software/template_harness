@@ -1,0 +1,114 @@
+# Builds the LLVM C++ runtimes for a new release of them (docs/runtime-release.md).
+#
+# CI and local machines never build the runtimes once harness/toolchain.lock
+# pins them: they fetch the published release (harness/pinned_runtime.py).
+# This workflow, run by hand, is the one place they are built: each runtime
+# CI uses, on the runner CI uses for it, through the harness's own build
+# script, checked against its manifest, and packed reproducibly with its
+# SHA256SUMS line (pinned_runtime.py pack). The assets, SHA256SUMS and the
+# lock tables come back as one artifact; the integrator publishes them as a
+# release of malkuth-software/toolchain-cache (this workflow has no token for
+# it) and pins that release in harness/toolchain.lock. An asset is never
+# replaced: a new build gets a new tag.
+name: runtime-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release tag the assets will be published under (llvm-runtimes-22.1.8-rt1, rt2, ...)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.directory }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            directory: llvm-22.1.8-macos14
+          - runner: ubuntu-24.04
+            directory: llvm-22.1.8-linux-x86_64-glibc
+          - runner: ubuntu-24.04-arm
+            directory: llvm-22.1.8-linux-aarch64-glibc
+    runs-on: ${{ matrix.runner }}
+    # The CI budget's limit (docs/ci.md): a cold macOS build ran past 20 minutes in a runtime job.
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the macOS build tools
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: |
+          brew install cmake ninja llvm@22
+          echo "$(brew --prefix llvm@22)/bin" >> "$GITHUB_PATH"
+      - name: Install the Linux build tools
+        if: runner.os == 'Linux'
+        run: >-
+          HARNESS_PROJECT="$GITHUB_WORKSPACE/projects/example_app.toml"
+          sh harness/install_linux_ci_packages.sh consumer "$RUNNER_TEMP/apt-archives"
+      - name: Build, check and pack the runtime
+        env:
+          DIRECTORY: ${{ matrix.directory }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          host=$(python -B harness/runtime_recipe.py directory)
+          if [ "$host" != "$DIRECTORY" ]; then
+            echo "This runner's runtime is $host, not $DIRECTORY" >&2
+            exit 1
+          fi
+          prefix="$RUNNER_TEMP/toolchain/$DIRECTORY"
+          if [ "$RUNNER_OS" = macOS ]; then
+            python -B harness/build_macos_runtimes.py --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$prefix" --jobs 4
+            python -B harness/macos_runtime_manifest.py "$prefix"
+            python -B harness/audit_macos_minimum.py "$prefix/lib"
+          else
+            python -B harness/build_linux_runtimes.py --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$prefix" --jobs 4
+            python -B harness/linux_runtime_manifest.py "$prefix"
+          fi
+          mkdir -p "$RUNNER_TEMP/release"
+          python -B harness/pinned_runtime.py pack --prefix "$prefix" --output "$RUNNER_TEMP/release" --tag "$TAG" \
+            > "$RUNNER_TEMP/release/$DIRECTORY.lock.toml"
+          cat "$RUNNER_TEMP/release/$DIRECTORY.lock.toml"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-${{ matrix.directory }}
+          path: ${{ runner.temp }}/release/
+          if-no-files-found: error
+  # One artifact: every asset, one SHA256SUMS, and the lock tables to pin.
+  assemble:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: runtime-*
+          path: parts
+      - name: Merge the checksums and the lock tables
+        run: |
+          set -eu
+          mkdir release
+          cp parts/*/*.tar.xz release/
+          cat parts/*/SHA256SUMS | sort -k2 > release/SHA256SUMS
+          cat parts/*/*.lock.toml > release/toolchain.lock.runtime.toml
+          (cd release && sha256sum -c SHA256SUMS)
+          cat release/SHA256SUMS release/toolchain.lock.runtime.toml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-release-${{ inputs.tag }}
+          path: release/
+          if-no-files-found: error

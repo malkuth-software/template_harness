@@ -6,7 +6,254 @@ and new form. Provisional rows there may change without an entry.
 
 ## Unreleased
 
+### Fixed
+- The LLVM runtimes' cache key names only what goes into a runtime
+  (`runtime_recipe.py`: the LLVM source, the build options, the target, the
+  compiler release, `RECIPE_REVISION`), through `pinned_runtime.py ci`, in
+  `harness-native.yml`, `harness-state-machines.yml` and `bootstrap.yml`
+  (`.github/scripts/runtime_key.sh`, which keeps the old key for an older
+  pinned harness). The compiler identity, which gained the pinned ld64.lld,
+  and the product's name had sent every macOS runtime to a cold rebuild,
+  past the runtime job's 20 minutes. Tests: `harness/test_pinned_runtime.py`,
+  `harness/test_ci_main_coverage.py`.
+- `pinned_runtime.py` fetches, checks and installs the runtimes
+  `toolchain.lock` pins as `[runtime."<directory>"]` (none yet), as
+  `pinned_lld.py` does the linker; the runtime jobs and `restore_local.py
+  runtime` take a pinned runtime instead of building it, and build one the
+  lock does not pin with a "Runtime not pinned" warning. The
+  `runtime-release` workflow builds and packs a release
+  (docs/runtime-release.md). The manifest checks accept a published runtime
+  by its payload, target and compiler release. Tests:
+  `harness/test_pinned_runtime.py`, `harness/test_restore_local.py`.
+- `windows_toolchain.py` extraction makes each hard link in the archive a
+  file of its own (`separate_hard_links`). MSYS2's `clang.exe` and
+  `clang++.exe` are hard links of one file; Windows names a process by the
+  link that first loaded the file, so after `clang++` had run, `clang.exe`
+  compiled C as C++ ("The CMAKE_C_COMPILER is set to a C++ compiler", stx#16
+  stx_skia and the devkit's floor configure). Tests:
+  `harness/test_windows_toolchain.py`.
+- `projects/gui_forms.toml`: the toolkit profile installs
+  `libclang-cpp22-dev`, whose `libclang-cpp.so` GUI.Forms' exception-graph
+  extractor links (`/usr/bin/ld: cannot find -lclang-cpp` on Linux: apt.llvm.org's
+  `libclang-22-dev` no longer brings it). Tests: `harness/test_project_names.py`.
+- `llvm22.cmake` names the lld program by the target triple, not the host
+  alone (`harness/cmake/llvm22-lld-name.cmake`): `ld64.lld` on macOS,
+  `ld.lld` on Linux and for `*-windows-gnu` (MSYS2 CLANG64), `lld-link` for
+  `*-windows-msvc`, and a Windows program's `.exe` no longer fails the
+  check (template_harness#30: `…/clang64/bin/ld.lld.exe` was refused).
+  The triple is `CMAKE_<LANG>_COMPILER_TARGET`, else clang's
+  `-print-target-triple` when Windows is the host or target. Tests:
+  `harness/test_lld_name.py`.
+- `llvm22-check-linker.cmake` probes the link with a real source in the
+  build tree instead of `/dev/null`, which native Windows lacks
+  (template_harness#30: "no such file or directory: '/dev/null'"), and
+  compares the linker path clang prints as a CMake path (backslashes
+  unescaped, case ignored on Windows).
+- The whole lld rule is in `llvm22-lld-name.cmake` as functions that take
+  the host (`harness_find_lld`, `harness_check_planned_linker`), and every
+  path comparison drops a Windows `.exe`: the MSYS2 driver plans
+  `…/ld.lld` for `--ld-path=…/ld.lld.exe` (template_harness#30). A
+  backslash `HARNESS_LLD` is accepted; the probe's flags split with the
+  host's quoting. `harness/test_lld_name.py` runs both files' rules end to
+  end under `cmake -P` with stand-in clang and lld for macOS, Linux,
+  MSYS2 (Windows paths, CRLF) and MSVC, and refusals of each.
+
+### Added
+- `harness/check_unwind_unique.py`: fails on a linked Mach-O whose
+  `__unwind_info` lists a function offset twice (`llvm-objdump
+  --unwind-info`); `harness-native.yml` runs it after every macOS build
+  over `macos_unwind_paths` (the product's checkout by default). Tests:
+  `harness/test_check_unwind_unique.py` (fixtures in `harness/testdata/`),
+  `harness/test_pinned_lld.py`, `test_lld_name.py` (PinnedLldTests).
+- Recorded model-checker runs discharge IC obligations in every product, as
+  in STXlib: `harness/ic_record_run.py` (ported from STXlib's
+  `tools/ic_record_run.py`) runs a spec's checks and records each run's end
+  (pass, fail, error) with the declaration's and sources' hashes; the
+  project file's new `model_checks` key names the record, and
+  `harness/ic_declarations.py` merges it as it merges deductions, only when
+  every run ended as expected and the hashes are current (also without a
+  `deductions` key). Source hashes now ignore CRLF line endings, as
+  STXlib's do. `docs/ic_declarations.md` section 9. Tests:
+  `harness/test_ic_record_run.py`.
+- A push to main skips what the merged pull request's run already did on
+  the same tree (owner, 2026-11-30: "it runs once on the actual merge and
+  once on the pr. so it is actually excess work"). `harness/ci_main_coverage.py`
+  (standalone; the same file is in stx and STXlib): `write` records a pull
+  request or merge group run's tree; `lookup`, on a push to main only, takes
+  it only from an older run of the same workflow in this repository whose
+  whole run completed with success (never a cancelled, failed or unfinished
+  run, a fork's, a push's, a schedule's or a dispatch's), whose named jobs
+  succeeded, which checked out this tree and still holds the named
+  artifacts. `example.yml` uses it: a covered push skips python-tests,
+  house-style and state-machines. `harness-native.yml` gains two optional
+  inputs, `hand_cache_to_main` (a passing pull request or merge group
+  uploads its evicted compiler cache and keys as `harness-objects-<platform>`)
+  and `main_cache_run` (a covered push saves that cache into main's scope
+  under build's key instead of building, unless main's scope lacks the
+  installs that run used); without them nothing changes.
+- `harness/win_syntax_check.py`: compiles the Windows (`x86_64-pc-windows-msvc`,
+  STXlib's own runtime) sources with Homebrew llvm@22's `clang++ -fsyntax-only`
+  on a Mac, from flags CMake exports (`stxlib`: STXlib configured through
+  GUI.Forms' toolchain; `ci-commands`: the Windows CI's `compile_commands.json`
+  or a CI log, with the CI's paths mapped to local checkouts); changed and
+  `_WIN32` files by default. Downloads nothing but the CI artifact, links
+  nothing. A header that is generated or fetched and missing here is reported
+  once as a setup note (exit 2), not as one finding per file. Page:
+  `docs/windows-syntax-check.md`.
+- A documentation site for adopting and using the harness, for Read the
+  Docs: MkDocs (`mkdocs.yml`, the built-in `readthedocs` theme, `mkdocs==1.6.1`
+  pinned in `docs/requirements.txt`) over plain Markdown in `docs/`, built
+  by `.readthedocs.yaml`. Pages: getting started (`new_app` and the
+  bootstrap), the harness (pin, toolchain, lld, caches, bootstrap proof),
+  the CI templates and the CI budget, checkpoints and merging, one page per
+  FranSushi plugin, troubleshooting, and a reference of every script's
+  options; the existing guides join it unchanged in substance. The new
+  `docs.yml` workflow runs `mkdocs build --strict`, only when `docs/`,
+  `mkdocs.yml` or `.readthedocs.yaml` change.
+- SushiCI (`claude/plugins/sushici`), a SushiBuild-style supervisor for
+  GitHub CI (owner, 2026-11-30: "it can only be cheaper if it works like
+  sushibuild"). The caller prepares a batch directory and starts the Haiku
+  `sushi-ci` agent once with the Agent tool in the background (owner: in the
+  foreground it "constantly wakes the integrator"); its one wake is the
+  completion notification carrying the SUSHICI RESULT block. Every GitHub
+  read goes through `sushici.py` (status, wait, triage, log), so the caller
+  allows one rule, `Bash(python3 *sushici/scripts/sushici.py *)`; the
+  plugin's hook denies the supervisor any direct gh, git or other command,
+  cleanly, since a background run can answer no prompt. It sets per-job
+  timeouts from recent job durations, checks job by job on intervals it
+  picks, waits for every job of a failing head, classifies every failed job
+  in one round, fixes stale generated files and cert-err33-c stderr prints
+  (through SushiBuild's sushi-fixer), gates, commits, pushes, and returns one
+  block that lists every failed job of an escalated head. SushiBuild's hook
+  accepts a fixer lock held in a directory above the file, so the lock stays
+  in the batch. Not enabled by `new_app`.
+- lld of the pinned release on macOS and Linux (owner, 2026-11-29: lld on
+  every platform). GUI.Forms' `[linux_packages.toolkit]` installs `lld-22`
+  from the same apt.llvm.org repository as `clang-22`; `harness-native.yml`
+  and `bootstrap.yml` install Homebrew's `lld@22` beside `llvm@22` (Homebrew
+  split lld out of its llvm formulae; `lld@22` is built from the same
+  22.1.8 source, SHA-256 `922f1817...`). `harness/compiler_identity.py`
+  finds `ld.lld` (Linux) or `ld64.lld` (macOS) beside clang, through
+  clang's symbolic link, or in the `lld@22` keg, requires LLD 22.1.8 there,
+  adds it to the identity and writes `linker=22.1.8` (`linker=none` without
+  one). With lld installed the identity changes, so caches keyed by it start
+  over once.
+
+### Breaking changes
+- macOS links run the patched ld64.lld `harness/toolchain.lock` pins
+  (LLVM 22.1.8 with llvm/llvm-project PR #225055, against duplicate
+  `__unwind_info` entries that abort exceptions; `docs/patched-linker.md`),
+  not Homebrew's `lld@22`. Old: `llvm22.cmake` found `ld64.lld` beside
+  clang or in the `lld@22` keg, or took `HARNESS_LLD`. New: it runs
+  `harness/pinned_lld.py`, which fetches the public release asset (through
+  `gh`, else plain HTTPS), checks its SHA-256 and caches it under
+  `<workspace>/.toolchain/lld/`; any failure stops the configure, with no
+  fallback. `HARNESS_LLD` in the environment is refused on macOS;
+  `HARNESS_LLD_OVERRIDE` names a local build (checksum-verified, or
+  accepted with `HARNESS_LLD_UNPINNED=1` and labelled unpinned).
+  `harness-native.yml` no longer installs `lld@22` and caches the linker by
+  its SHA-256. `harness/toolchain.lock` pins the published `lld-22.1.8-gf1`
+  (`lld-22.1.8-gf1-macos-arm64.tar.xz`, whose `ld64.lld --version` prints
+  `gf1 LLD 22.1.8`; release checks accept the vendor prefix).
+- `harness/cmake/llvm22.cmake` links with lld of clang's release on macOS
+  and Linux (was: the system linker, Xcode's ld or /usr/bin/ld). It finds
+  `ld64.lld` or `ld.lld` beside clang, through clang's symbolic link, or in
+  Homebrew's `lld@22` keg, never on PATH (`HARNESS_LLD` names another),
+  requires its release to equal clang's, passes
+  `-fuse-ld=lld --ld-path=<lld>` on every link (and `-adhoc_codesign` on
+  macOS), and sets `CMAKE_LINKER` and, on CMake 3.29+, `CMAKE_LINKER_TYPE`.
+  The new `harness/cmake/llvm22-check-linker.cmake`, the toolchain's
+  `CMAKE_PROJECT_INCLUDE`, stops a configure whose links would run another
+  linker. A product installs lld beside clang: every project file's Linux
+  package lists now carry `lld-22`; a workflow that installs the toolchain
+  itself adds `lld@22` to its `brew install` and `lld-22` to its `apt-get
+  install` (old form: `brew install ... llvm@22`; new: `brew install ...
+  llvm@22 lld@22`).
+
+### Fixed
+- The bootstrap proof reads the pinned harness's current cache and macOS
+  runtime lines ("Restored the cache of <tag> and its runtime into ...",
+  "The macOS runtime comes with the cache, or ..."), which it had missed
+  since the cache bootstrap, failing with "no cache outcome".
+- `llvm22-check-linker.cmake` quotes `-###`; unquoted, CMake read `#` as a
+  comment and clang refused the bare `-`.
+- FranSushi plugin tests on Linux. sushirice's live watchdog tests found
+  their fake compilers by the full path in `ps -o comm=`, which Linux gives
+  as a 15-character basename, so `test_sigterm_to_wrapper_releases_paused_jobs`
+  saw "nothing was paused" and the tests' "nothing left" checks passed
+  without looking. They now confirm a basename match from
+  `/proc/<pid>/cmdline`. sushiwrap's `anonymize` replaced the user name
+  inside a host name that contains it (GitHub's runner on runnervm...),
+  leaving `<user>vm...`; it now replaces the longer name first.
+
 ### Changed
+- No CI job builds cold work inline that a cache job can bring (owner,
+  2026-11-30: every job, cold ones included, under the 30-minute budget).
+  `harness-native.yml` and `harness-state-machines.yml` gain a `runtime`
+  job that builds the C++ runtime (macOS 14 or static Linux) only when its
+  cache key has none and saves it, under the keys `build` used before; it
+  computes the key, the path and the compiler identity once and passes
+  them on, and `build` (or the gate) restores exactly that with
+  `fail-on-cache-miss` and never builds the runtime. `bootstrap.yml` gains
+  the same job, one per platform and harness whose runtime scripts a
+  product's bootstrap runs (`bootstrap_proof.py` writes `runtimes` and
+  `runtime_count`, and each matrix entry names its pinned
+  `harness_repository` and `harness_commit`); the proof job restores the
+  runtime under `bootstrap-macos-runtime-v2-<digest>` or
+  `bootstrap-linux-runtime-v2-<arch>-<image>-<digest>` (the digest of the
+  pinned harness's runtime scripts) and never builds it
+  (`build_macos_runtime` rebuilds the macOS one in that job).
+  The proof's warm compiler cache now follows the project file the
+  bootstrap reads (the pinned harness's), and `projects/file_manager.toml`
+  names `cache_asset_prefix = "file-manager-cache-"`: file_manager
+  publishes its compiler cache from its own CI, and its proof restores it
+  once its lock pins this change. A push to main that takes a pull
+  request's build (`main_cache_run`) also takes that run's installs when
+  main's scope lacks them: the pull request hands them on as
+  `.ci/handed-installs.tar.gz` in `harness-objects-<platform>`, and
+  `main-cache` saves them under build's installs key, so a lock bump builds
+  cold once, not twice.
+- No CI job's timeout is over 50 minutes (owner, 2026-11-30: "30 minutes is
+  the budget. if it goes over 50 minutes this is a problem"). The example's
+  and the app template's native jobs drop from 90 to 50 minutes and their
+  state-machine gates from 90 to 40; the bootstrap proof drops from 150 to
+  50. Recent runs fit: a cold native build (a new lock or compiler) took 17
+  to 35 minutes, a bootstrap job at most 44. `docs/ci.md` lists what makes
+  each job fit and how the bootstrap's cold dispatch options are handled;
+  the new `harness/test_ci_budget.py` fails on any timeout over 50 in the
+  workflows or the app template. A product made from the template keeps
+  its own `ci.yml` until it takes the change.
+- `bootstrap.yml`'s push to main (`bootstrap_proof.py --skip-passed`) now
+  leaves a job out only for a receipt from a pull request or merge group run
+  whose whole run completed with success (`ci_main_coverage.covering_receipt`);
+  before, any trusted run whose job passed counted, a cancelled one included.
+- GUI.Forms' Linux toolkit packages add clang-tidy-22, for the CERT
+  clang-tidy gate GUI.Forms' `tools/ci_build.py` runs after the plain Linux
+  x64 build (`tools/check_cert_tidy.py`, STXC A6 and A7).
+- Linux links the harness's own C++ runtime, on every distribution.
+  `harness/build_linux_runtimes.py` builds libc++, libc++abi and libunwind
+  from the pinned LLVM 22.1.8 as position-independent, hermetic static
+  archives for the host's C library (glibc or musl) and architecture, into
+  `.build/toolchain/llvm-22.1.8-linux-<arch>-<libc>`. A shared library can
+  therefore carry the runtime: a distribution's archives need not be
+  position independent (Alpine's libc++abi.a is not). On Linux
+  `harness/cmake/llvm22.cmake` now requires `<env_prefix>_LLVM_RUNTIME` and
+  the archives, and refuses to configure without them; the distribution's
+  packages are only the bootstrap compiler. `harness/linux_runtime_manifest.py`
+  records and verifies the payload. `harness-native.yml` gains the
+  `linux_runtimes` input (default on) and caches the runtime, keyed on both
+  scripts and the compiler identity.
+- macOS links its C++ runtime statically, as Linux and Windows do (one
+  module per program, owner decision 2026-11-15).
+  `harness/build_macos_runtimes.py` builds hermetic static archives of
+  libc++, libc++abi and libunwind beside the dylibs. Hermetic means hidden
+  visibility, so a shared library that links them exports none of their
+  symbols. `harness/macos_runtime_manifest.py` requires and records the
+  archives, so a cached runtime tree without them is rebuilt: the cache key
+  hashes both scripts. When the archives are present, `harness/cmake/llvm22.cmake`
+  links them with `-nostdlib++`, and a program then depends only on system
+  libraries. `HARNESS_STATIC_CXX_RUNTIME` reports which runtime was linked.
+  A tree with dylibs only still links them through the rpath.
 - `claude/` is now where the FranSushi plugins are developed: each plugin
   keeps its tests in `claude/plugins/<name>/tests/`, and
   `harness/test_fransushi.py` runs them with the harness suite. The
@@ -16,7 +263,15 @@ and new form. Provisional rows there may change without an entry.
   provenance.
 
 ### Added
-
+- `[state_machines] expected_compile_failures` in the project file: `[glob,
+  reason]` pairs naming translation units meant not to compile, such as
+  GUI.Forms' `tests/effect_pass` refusal cases built with its effect-pass
+  Clang plugin. Since a unit whose front end fails now fails
+  `check_state_machines.py --gate`, those units failed it by design.
+  A listed unit in scope runs even without a switch, is never cached, and
+  is not analysed; its failure is counted. One that compiles is listed with
+  its entry and fails `--gate`, so the list cannot go stale silently.
+  `projects/gui_forms.toml` lists the 17 reject cases.
 - `harness/ic_declarations.py`: a declaration's `represents` table (each
   state as a condition over the object's members, with `sources`, `build`,
   `assume`, `succeeds` and `untouching`), `identity.state` and

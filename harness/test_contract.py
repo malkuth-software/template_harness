@@ -32,6 +32,8 @@ CONTRACT_FILES: tuple[str, ...] = (
     'harness/check_house_style.py',
     'harness/check_lifetime_rules.py',
     'harness/cmake/llvm22.cmake',
+    'harness/cmake/llvm22-check-linker.cmake',
+    'harness/cmake/llvm22-lld-name.cmake',
     'checkpoint/checkpoint.py',
     'bootstrap.sh',
     'bootstrap.ps1',
@@ -138,6 +140,22 @@ class ContractTests(unittest.TestCase):
         toolchain: str = (HARNESS / 'cmake' / 'llvm22.cmake').read_text(encoding='utf-8')
         self.assertIn('"$ENV{HARNESS_ENV_PREFIX}_LLVM_RUNTIME"', toolchain, CHANGE_RULE)
         self.assertIn('HARNESS_LLVM_RUNTIME', toolchain, CHANGE_RULE)
+
+    def test_the_toolchain_file_pins_lld_by_path(self) -> None:
+        # lld of the compiler's release on macOS and Linux (owner, 2026-11-29),
+        # named by path, overridable by HARNESS_LLD, checked after project().
+        toolchain: str = (HARNESS / 'cmake' / 'llvm22.cmake').read_text(encoding='utf-8')
+        self.assertIn('HARNESS_LLD', toolchain, CHANGE_RULE)
+        self.assertIn('--ld-path=${HARNESS_LLD}', toolchain, CHANGE_RULE)
+        self.assertIn('-fuse-ld=lld', toolchain, CHANGE_RULE)
+        self.assertIn('llvm22-check-linker.cmake', toolchain, CHANGE_RULE)
+        self.assertIn('harness_find_lld(HARNESS_LLD', toolchain, CHANGE_RULE)
+        rules: str = (HARNESS / 'cmake' / 'llvm22-lld-name.cmake').read_text(encoding='utf-8')
+        self.assertIn('NO_DEFAULT_PATH', rules, CHANGE_RULE)
+        self.assertIn('-###', rules, CHANGE_RULE)
+        check: str = (HARNESS / 'cmake' / 'llvm22-check-linker.cmake').read_text(encoding='utf-8')
+        self.assertIn('CMAKE_${_harness_check_language}_COMPILER_LINKER_ID', check, CHANGE_RULE)
+        self.assertIn('harness_check_planned_linker(', check, CHANGE_RULE)
 
 
 if __name__ == '__main__':

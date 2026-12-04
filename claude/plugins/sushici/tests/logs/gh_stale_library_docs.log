@@ -1,0 +1,612 @@
+﻿2026-11-29T15:24:26.5167556Z Current runner version: '2.338.2'
+2026-11-29T15:24:26.5195228Z ##[group]Runner Image Provisioner
+2026-11-29T15:24:26.5196208Z Hosted Compute Agent
+2026-11-29T15:24:26.5196854Z Version: 20261111.635
+2026-11-29T15:24:26.5197534Z Commit: b8a594ea514ff44cadb5342986c68b1eac6e22ed
+2026-11-29T15:24:26.5198296Z Build Date: 2026-11-11T01:49:01Z
+2026-11-29T15:24:26.5198974Z Worker ID: {bb2788d9-bf99-4a0f-a6b1-d1904adf4001}
+2026-11-29T15:24:26.5199748Z Region: eastus
+2026-11-29T15:24:26.5200335Z Cloud: Azure
+2026-11-29T15:24:26.5200856Z ##[endgroup]
+2026-11-29T15:24:26.5202958Z ##[group]Operating System
+2026-11-29T15:24:26.5203669Z Ubuntu
+2026-11-29T15:24:26.5204349Z 24.04.5
+2026-11-29T15:24:26.5204875Z LTS
+2026-11-29T15:24:26.5205439Z ##[endgroup]
+2026-11-29T15:24:26.5206025Z ##[group]Runner Image
+2026-11-29T15:24:26.5206622Z Image: ubuntu-24.04
+2026-11-29T15:24:26.5207253Z Version: 20261122.23.1
+2026-11-29T15:24:26.5208612Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261122.23/images/ubuntu/Ubuntu2404-Readme.md
+2026-11-29T15:24:26.5210253Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261122.23
+2026-11-29T15:24:26.5211205Z ##[endgroup]
+2026-11-29T15:24:26.5212813Z ##[group]GITHUB_TOKEN Permissions
+2026-11-29T15:24:26.5214723Z Actions: read
+2026-11-29T15:24:26.5215463Z Contents: read
+2026-11-29T15:24:26.5216047Z Metadata: read
+2026-11-29T15:24:26.5216691Z ##[endgroup]
+2026-11-29T15:24:26.5218951Z Secret source: Actions
+2026-11-29T15:24:26.5220061Z Cache mode: write
+2026-11-29T15:24:26.5220813Z Prepare workflow directory
+2026-11-29T15:24:26.6822201Z Prepare all required actions
+2026-11-29T15:24:26.6874436Z Getting action download info
+2026-11-29T15:24:26.8769252Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-11-29T15:24:27.0202330Z Download action repository 'actions/setup-python@v5' (SHA:a26af69be951a213d495a4c3e4e4022e16d87065)
+2026-11-29T15:24:27.1011005Z Download action repository 'actions/cache@v4' (SHA:0057852bfaa89a56745cba8c7296529d2fc39830)
+2026-11-29T15:24:27.7000792Z Complete job name: house-style
+2026-11-29T15:24:28.1628519Z ##[group]Run actions/checkout@v4
+2026-11-29T15:24:28.1629454Z with:
+2026-11-29T15:24:28.1629882Z   path: gui_forms
+2026-11-29T15:24:28.1630360Z   repository: malkuth-software/gui_forms
+2026-11-29T15:24:28.1634733Z   token: ***
+2026-11-29T15:24:28.1635172Z   ssh-strict: true
+2026-11-29T15:24:28.1635606Z   ssh-user: git
+2026-11-29T15:24:28.1636053Z   persist-credentials: true
+2026-11-29T15:24:28.1636533Z   clean: true
+2026-11-29T15:24:28.1636966Z   sparse-checkout-cone-mode: true
+2026-11-29T15:24:28.1637477Z   fetch-depth: 1
+2026-11-29T15:24:28.1637900Z   fetch-tags: false
+2026-11-29T15:24:28.1638341Z   show-progress: true
+2026-11-29T15:24:28.1638786Z   lfs: false
+2026-11-29T15:24:28.1639207Z   submodules: false
+2026-11-29T15:24:28.1639653Z   set-safe-directory: true
+2026-11-29T15:24:28.1640154Z   allow-unsafe-pr-checkout: false
+2026-11-29T15:24:28.1640949Z ##[endgroup]
+2026-11-29T15:24:28.4352034Z Syncing repository: malkuth-software/gui_forms
+2026-11-29T15:24:28.4354255Z ##[group]Getting Git version info
+2026-11-29T15:24:28.4355247Z Working directory is '/home/runner/work/gui_forms/gui_forms/gui_forms'
+2026-11-29T15:24:28.4357374Z [command]/usr/bin/git version
+2026-11-29T15:24:28.4459649Z git version 2.56.1
+2026-11-29T15:24:28.4484929Z ##[endgroup]
+2026-11-29T15:24:28.4501249Z Temporarily overriding HOME='/home/runner/work/_temp/b530f553-f189-45fc-8877-5c5adfde9251' before making global git config changes
+2026-11-29T15:24:28.4503154Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-29T15:24:28.4507547Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/gui_forms/gui_forms/gui_forms
+2026-11-29T15:24:28.4570709Z ##[group]Initializing the repository
+2026-11-29T15:24:28.4577858Z [command]/usr/bin/git init /home/runner/work/gui_forms/gui_forms/gui_forms
+2026-11-29T15:24:28.4704310Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-11-29T15:24:28.4705970Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-11-29T15:24:28.4706918Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-11-29T15:24:28.4708011Z hint: call:
+2026-11-29T15:24:28.4708425Z hint:
+2026-11-29T15:24:28.4708955Z hint: 	git config --global init.defaultBranch <name>
+2026-11-29T15:24:28.4709570Z hint:
+2026-11-29T15:24:28.4710219Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-11-29T15:24:28.4712196Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-11-29T15:24:28.4713837Z hint:
+2026-11-29T15:24:28.4714637Z hint: 	git branch -m <name>
+2026-11-29T15:24:28.4715467Z hint:
+2026-11-29T15:24:28.4716628Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-11-29T15:24:28.4721902Z Initialized empty Git repository in /home/runner/work/gui_forms/gui_forms/gui_forms/.git/
+2026-11-29T15:24:28.4735304Z [command]/usr/bin/git remote add origin https://github.com/malkuth-software/gui_forms
+2026-11-29T15:24:28.4793698Z ##[endgroup]
+2026-11-29T15:24:28.4796674Z ##[group]Disabling automatic garbage collection
+2026-11-29T15:24:28.4798470Z [command]/usr/bin/git config --local gc.auto 0
+2026-11-29T15:24:28.4868914Z ##[endgroup]
+2026-11-29T15:24:28.4870548Z ##[group]Setting up auth
+2026-11-29T15:24:28.4877632Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-29T15:24:28.4954092Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-29T15:24:28.5475890Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-29T15:24:28.5551361Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-29T15:24:28.5861146Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-29T15:24:28.5924611Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-29T15:24:28.6191082Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-11-29T15:24:28.6246953Z ##[endgroup]
+2026-11-29T15:24:28.6248435Z ##[group]Fetching the repository
+2026-11-29T15:24:28.6261056Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +eda66ef9ee5cfbd5f5e60b5935af19b016323418:refs/remotes/pull/497/merge
+2026-11-29T15:24:31.9246694Z From https://github.com/malkuth-software/gui_forms
+2026-11-29T15:24:31.9248950Z  * [new ref]         eda66ef9ee5cfbd5f5e60b5935af19b016323418 -> pull/497/merge
+2026-11-29T15:24:31.9253490Z ##[endgroup]
+2026-11-29T15:24:31.9254945Z ##[group]Determining the checkout info
+2026-11-29T15:24:31.9256480Z ##[endgroup]
+2026-11-29T15:24:31.9261857Z [command]/usr/bin/git sparse-checkout disable
+2026-11-29T15:24:31.9342494Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-11-29T15:24:31.9385228Z ##[group]Checking out the ref
+2026-11-29T15:24:31.9389018Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/497/merge
+2026-11-29T15:24:32.5284560Z Note: switching to 'refs/remotes/pull/497/merge'.
+2026-11-29T15:24:32.5300444Z 
+2026-11-29T15:24:32.5300998Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-11-29T15:24:32.5302264Z changes and commit them, and you can discard any commits you make in this
+2026-11-29T15:24:32.5303336Z state without impacting any branches by switching back to a branch.
+2026-11-29T15:24:32.5303991Z 
+2026-11-29T15:24:32.5304464Z If you want to create a new branch to retain commits you create, you may
+2026-11-29T15:24:32.5305988Z do so (now or later) by using -c with the switch command. Example:
+2026-11-29T15:24:32.5306892Z 
+2026-11-29T15:24:32.5307455Z   git switch -c <new-branch-name>
+2026-11-29T15:24:32.5307839Z 
+2026-11-29T15:24:32.5308061Z Or undo this operation with:
+2026-11-29T15:24:32.5308400Z 
+2026-11-29T15:24:32.5308822Z   git switch -
+2026-11-29T15:24:32.5309917Z 
+2026-11-29T15:24:32.5311096Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-11-29T15:24:32.5312345Z 
+2026-11-29T15:24:32.5313070Z HEAD is now at eda66ef Merge feae3e46c1267c0fd5bd41343c8802dd4430d5b2 into 6ebed1b4b9fa1cdafe24d530da20ba71fdc01861
+2026-11-29T15:24:32.5318027Z ##[endgroup]
+2026-11-29T15:24:32.5364122Z [command]/usr/bin/git log -1 --format=%H
+2026-11-29T15:24:32.5403150Z eda66ef9ee5cfbd5f5e60b5935af19b016323418
+2026-11-29T15:24:32.7701979Z Prepare all required actions
+2026-11-29T15:24:32.7702667Z Getting action download info
+2026-11-29T15:24:32.8747832Z Download action repository 'actions/checkout@11d5960a326750d5838078e36cf38b85af677262' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+2026-11-29T15:24:33.0730923Z ##[group]Run ./gui_forms/.github/actions/harness-checkout
+2026-11-29T15:24:33.0731284Z with:
+2026-11-29T15:24:33.0731783Z   product-path: gui_forms
+2026-11-29T15:24:33.0732052Z ##[endgroup]
+2026-11-29T15:24:33.1338346Z ##[start-action display=Run lock=$LOCK;id=harness.lock]
+2026-11-29T15:24:33.1910700Z ##[group]Run lock=$LOCK
+2026-11-29T15:24:33.1911140Z [36;1mlock=$LOCK[0m
+2026-11-29T15:24:33.1911819Z [36;1mrepositories=$(sed -n 's/^repository[[:space:]]*=[[:space:]]*"\([A-Za-z0-9_.-]*\/[A-Za-z0-9_.-]*\)".*$/\1/p' "$lock")[0m
+2026-11-29T15:24:33.1912530Z [36;1mcommits=$(sed -n 's/^commit[[:space:]]*=[[:space:]]*"\([0-9a-f]\{40\}\)".*$/\1/p' "$lock")[0m
+2026-11-29T15:24:33.1913190Z [36;1mif [ -z "$repositories" ] || [ "$(printf '%s\n' "$repositories" | wc -l)" -ne 1 ]; then[0m
+2026-11-29T15:24:33.1913788Z [36;1m  echo "harness-checkout: $lock needs exactly one line repository = \"owner/name\"" >&2[0m
+2026-11-29T15:24:33.1914245Z [36;1m  exit 1[0m
+2026-11-29T15:24:33.1914450Z [36;1mfi[0m
+2026-11-29T15:24:33.1914763Z [36;1mif [ -z "$commits" ] || [ "$(printf '%s\n' "$commits" | wc -l)" -ne 1 ]; then[0m
+2026-11-29T15:24:33.1915443Z [36;1m  echo "harness-checkout: $lock needs exactly one line commit = \"<40 lowercase hexadecimal characters>\"" >&2[0m
+2026-11-29T15:24:33.1915962Z [36;1m  exit 1[0m
+2026-11-29T15:24:33.1916158Z [36;1mfi[0m
+2026-11-29T15:24:33.1916421Z [36;1mecho "repository=$repositories" >> "$GITHUB_OUTPUT"[0m
+2026-11-29T15:24:33.1916794Z [36;1mecho "commit=$commits" >> "$GITHUB_OUTPUT"[0m
+2026-11-29T15:24:33.1964495Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-29T15:24:33.1964864Z env:
+2026-11-29T15:24:33.1965071Z   LOCK: gui_forms/harness.lock
+2026-11-29T15:24:33.1965337Z ##[endgroup]
+2026-11-29T15:24:33.2164742Z ##[end-action id=harness.lock;outcome=success;conclusion=success;duration_ms=82]
+2026-11-29T15:24:33.2739213Z ##[start-action display=Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262;id=harness.__actions_checkout]
+2026-11-29T15:24:33.6232519Z ##[group]Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+2026-11-29T15:24:33.6232897Z with:
+2026-11-29T15:24:33.6233129Z   repository: malkuth-software/template_harness
+2026-11-29T15:24:33.6233445Z   ref: 56821b38f24769b276167d15fea8e3de85f79549
+2026-11-29T15:24:33.6233732Z   path: template_harness
+2026-11-29T15:24:33.6233973Z   persist-credentials: false
+2026-11-29T15:24:33.6236828Z   token: ***
+2026-11-29T15:24:33.6237032Z   ssh-strict: true
+2026-11-29T15:24:33.6237229Z   ssh-user: git
+2026-11-29T15:24:33.6237416Z   clean: true
+2026-11-29T15:24:33.6237625Z   sparse-checkout-cone-mode: true
+2026-11-29T15:24:33.6237888Z   fetch-depth: 1
+2026-11-29T15:24:33.6238104Z   fetch-tags: false
+2026-11-29T15:24:33.6238316Z   show-progress: true
+2026-11-29T15:24:33.6238524Z   lfs: false
+2026-11-29T15:24:33.6238705Z   submodules: false
+2026-11-29T15:24:33.6238912Z   set-safe-directory: true
+2026-11-29T15:24:33.6239406Z   allow-unsafe-pr-checkout: false
+2026-11-29T15:24:33.6239654Z ##[endgroup]
+2026-11-29T15:24:33.7137263Z Syncing repository: malkuth-software/template_harness
+2026-11-29T15:24:33.7138362Z ##[group]Getting Git version info
+2026-11-29T15:24:33.7142426Z Working directory is '/home/runner/work/gui_forms/gui_forms/template_harness'
+2026-11-29T15:24:33.7185932Z [command]/usr/bin/git version
+2026-11-29T15:24:33.7230852Z git version 2.56.1
+2026-11-29T15:24:33.7253723Z ##[endgroup]
+2026-11-29T15:24:33.7268985Z Temporarily overriding HOME='/home/runner/work/_temp/8099e088-1305-46b0-b323-8c6bdcdebf7f' before making global git config changes
+2026-11-29T15:24:33.7270440Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-29T15:24:33.7276580Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/gui_forms/gui_forms/template_harness
+2026-11-29T15:24:33.7315085Z ##[group]Initializing the repository
+2026-11-29T15:24:33.7321411Z [command]/usr/bin/git init /home/runner/work/gui_forms/gui_forms/template_harness
+2026-11-29T15:24:33.7370937Z hint: Using 'master' as the name for the initial branch. This default branch name
+2026-11-29T15:24:33.7372221Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+2026-11-29T15:24:33.7374174Z hint: to use in all of your new repositories, which will suppress this warning,
+2026-11-29T15:24:33.7375030Z hint: call:
+2026-11-29T15:24:33.7375608Z hint:
+2026-11-29T15:24:33.7376114Z hint: 	git config --global init.defaultBranch <name>
+2026-11-29T15:24:33.7376709Z hint:
+2026-11-29T15:24:33.7377242Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+2026-11-29T15:24:33.7378173Z hint: 'development'. The just-created branch can be renamed via this command:
+2026-11-29T15:24:33.7378904Z hint:
+2026-11-29T15:24:33.7379271Z hint: 	git branch -m <name>
+2026-11-29T15:24:33.7379686Z hint:
+2026-11-29T15:24:33.7380296Z hint: Disable this message with "git config set advice.defaultBranchName false"
+2026-11-29T15:24:33.7381419Z Initialized empty Git repository in /home/runner/work/gui_forms/gui_forms/template_harness/.git/
+2026-11-29T15:24:33.7387058Z [command]/usr/bin/git remote add origin https://github.com/malkuth-software/template_harness
+2026-11-29T15:24:33.7424611Z ##[endgroup]
+2026-11-29T15:24:33.7425207Z ##[group]Disabling automatic garbage collection
+2026-11-29T15:24:33.7429307Z [command]/usr/bin/git config --local gc.auto 0
+2026-11-29T15:24:33.7465333Z ##[endgroup]
+2026-11-29T15:24:33.7470764Z ##[group]Setting up auth
+2026-11-29T15:24:33.7502969Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-29T15:24:33.7552156Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-29T15:24:33.7853723Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-29T15:24:33.7905883Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-29T15:24:33.8181648Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-29T15:24:33.8235987Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-29T15:24:33.8519309Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+2026-11-29T15:24:33.8581011Z ##[endgroup]
+2026-11-29T15:24:33.8582196Z ##[group]Fetching the repository
+2026-11-29T15:24:33.8593230Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin 56821b38f24769b276167d15fea8e3de85f79549
+2026-11-29T15:24:34.2124988Z From https://github.com/malkuth-software/template_harness
+2026-11-29T15:24:34.2126947Z  * branch            56821b38f24769b276167d15fea8e3de85f79549 -> FETCH_HEAD
+2026-11-29T15:24:34.2131392Z ##[endgroup]
+2026-11-29T15:24:34.2132494Z ##[group]Determining the checkout info
+2026-11-29T15:24:34.2135358Z ##[endgroup]
+2026-11-29T15:24:34.2153867Z [command]/usr/bin/git sparse-checkout disable
+2026-11-29T15:24:34.2208698Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+2026-11-29T15:24:34.2250734Z ##[group]Checking out the ref
+2026-11-29T15:24:34.2255125Z [command]/usr/bin/git checkout --progress --force 56821b38f24769b276167d15fea8e3de85f79549
+2026-11-29T15:24:34.2564047Z Note: switching to '56821b38f24769b276167d15fea8e3de85f79549'.
+2026-11-29T15:24:34.2564829Z 
+2026-11-29T15:24:34.2565496Z You are in 'detached HEAD' state. You can look around, make experimental
+2026-11-29T15:24:34.2566785Z changes and commit them, and you can discard any commits you make in this
+2026-11-29T15:24:34.2567745Z state without impacting any branches by switching back to a branch.
+2026-11-29T15:24:34.2568296Z 
+2026-11-29T15:24:34.2568632Z If you want to create a new branch to retain commits you create, you may
+2026-11-29T15:24:34.2569562Z do so (now or later) by using -c with the switch command. Example:
+2026-11-29T15:24:34.2570027Z 
+2026-11-29T15:24:34.2570225Z   git switch -c <new-branch-name>
+2026-11-29T15:24:34.2570573Z 
+2026-11-29T15:24:34.2570755Z Or undo this operation with:
+2026-11-29T15:24:34.2571070Z 
+2026-11-29T15:24:34.2571230Z   git switch -
+2026-11-29T15:24:34.2571456Z 
+2026-11-29T15:24:34.2572069Z Turn off this advice by setting config variable advice.detachedHead to false
+2026-11-29T15:24:34.2572678Z 
+2026-11-29T15:24:34.2573183Z HEAD is now at 56821b3 Bootstrap: a restored runtime that does not verify is set aside and rebuilt
+2026-11-29T15:24:34.2575793Z ##[endgroup]
+2026-11-29T15:24:34.2628139Z [command]/usr/bin/git log -1 --format=%H
+2026-11-29T15:24:34.2663935Z 56821b38f24769b276167d15fea8e3de85f79549
+2026-11-29T15:24:34.2674349Z ##[group]Removing auth
+2026-11-29T15:24:34.2678030Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-29T15:24:34.2720685Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-29T15:24:34.2985292Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-29T15:24:34.3023990Z http.https://github.com/.extraheader
+2026-11-29T15:24:34.3032097Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-11-29T15:24:34.3076436Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-29T15:24:34.3335146Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-29T15:24:34.3387137Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-29T15:24:34.3659832Z ##[endgroup]
+2026-11-29T15:24:34.3790304Z ##[end-action id=harness.__actions_checkout;outcome=success;conclusion=success;duration_ms=1104]
+2026-11-29T15:24:34.3874960Z ##[start-action display=Run head=$(git -C template_harness rev-parse HEAD);id=harness.__run]
+2026-11-29T15:24:34.4016455Z ##[group]Run head=$(git -C template_harness rev-parse HEAD)
+2026-11-29T15:24:34.4016906Z [36;1mhead=$(git -C template_harness rev-parse HEAD)[0m
+2026-11-29T15:24:34.4017240Z [36;1mif [ "$head" != "$COMMIT" ]; then[0m
+2026-11-29T15:24:34.4017676Z [36;1m  echo "harness-checkout: template_harness is at $head, not the locked $COMMIT" >&2[0m
+2026-11-29T15:24:34.4018128Z [36;1m  exit 1[0m
+2026-11-29T15:24:34.4018323Z [36;1mfi[0m
+2026-11-29T15:24:34.4018710Z [36;1mecho "HARNESS_PROJECT=$WORKSPACE/template_harness/projects/gui_forms.toml" >> "$GITHUB_ENV"[0m
+2026-11-29T15:24:34.4019404Z [36;1mecho "HARNESS_WORKSPACE=$WORKSPACE" >> "$GITHUB_ENV"[0m
+2026-11-29T15:24:34.4019751Z [36;1mecho "template_harness at $COMMIT"[0m
+2026-11-29T15:24:34.4062643Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-11-29T15:24:34.4062983Z env:
+2026-11-29T15:24:34.4063204Z   COMMIT: 56821b38f24769b276167d15fea8e3de85f79549
+2026-11-29T15:24:34.4063535Z   WORKSPACE: /home/runner/work/gui_forms/gui_forms
+2026-11-29T15:24:34.4063833Z ##[endgroup]
+2026-11-29T15:24:34.4150413Z template_harness at 56821b38f24769b276167d15fea8e3de85f79549
+2026-11-29T15:24:34.4161371Z ##[end-action id=harness.__run;outcome=success;conclusion=success;duration_ms=28]
+2026-11-29T15:24:34.4959526Z ##[group]Run actions/setup-python@v5
+2026-11-29T15:24:34.4959826Z with:
+2026-11-29T15:24:34.4960016Z   python-version: 3.14
+2026-11-29T15:24:34.4960237Z   check-latest: false
+2026-11-29T15:24:34.4963106Z   token: ***
+2026-11-29T15:24:34.4963327Z   update-environment: true
+2026-11-29T15:24:34.4963574Z   allow-prereleases: false
+2026-11-29T15:24:34.4963830Z   freethreaded: false
+2026-11-29T15:24:34.4964030Z env:
+2026-11-29T15:24:34.4964407Z   HARNESS_PROJECT: /home/runner/work/gui_forms/gui_forms/template_harness/projects/gui_forms.toml
+2026-11-29T15:24:34.4964919Z   HARNESS_WORKSPACE: /home/runner/work/gui_forms/gui_forms
+2026-11-29T15:24:34.4965231Z ##[endgroup]
+2026-11-29T15:24:34.6433550Z ##[group]Installed versions
+2026-11-29T15:24:34.6527364Z (node:2557) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-29T15:24:34.6529288Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-29T15:24:34.6530166Z Successfully set up CPython (3.14.10)
+2026-11-29T15:24:34.6531189Z ##[endgroup]
+2026-11-29T15:24:34.7312160Z ##[group]Run actions/cache/restore@v4
+2026-11-29T15:24:34.7312484Z with:
+2026-11-29T15:24:34.7312712Z   path: .ci/harness-tests-passed
+2026-11-29T15:24:34.7313079Z   key: gui-harness-tests-v1-56821b38f24769b276167d15fea8e3de85f79549
+2026-11-29T15:24:34.7313473Z   enableCrossOsArchive: false
+2026-11-29T15:24:34.7313720Z   fail-on-cache-miss: false
+2026-11-29T15:24:34.7313949Z   lookup-only: false
+2026-11-29T15:24:34.7314151Z env:
+2026-11-29T15:24:34.7314522Z   HARNESS_PROJECT: /home/runner/work/gui_forms/gui_forms/template_harness/projects/gui_forms.toml
+2026-11-29T15:24:34.7315034Z   HARNESS_WORKSPACE: /home/runner/work/gui_forms/gui_forms
+2026-11-29T15:24:34.7315439Z   pythonLocation: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-29T15:24:34.7315907Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.14.10/x64/lib/pkgconfig
+2026-11-29T15:24:34.7316329Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-29T15:24:34.7316742Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-29T15:24:34.7317116Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-29T15:24:34.7317497Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.14.10/x64/lib
+2026-11-29T15:24:34.7317818Z ##[endgroup]
+2026-11-29T15:24:34.8436418Z (node:2565) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+2026-11-29T15:24:34.8437493Z (Use `node --trace-deprecation ...` to show where the warning was created)
+2026-11-29T15:24:34.9203943Z Cache hit for: gui-harness-tests-v1-56821b38f24769b276167d15fea8e3de85f79549
+2026-11-29T15:24:34.9341722Z (node:2565) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+2026-11-29T15:24:34.9746530Z Received 235 of 235 (100.0%), 0.0 MBs/sec
+2026-11-29T15:24:34.9747199Z Cache Size: ~0 MB (235 B)
+2026-11-29T15:24:34.9775821Z [command]/usr/bin/tar -xf /home/runner/work/_temp/0ae7f10a-e180-4905-9843-6afc72dd9f3a/cache.tzst -P -C /home/runner/work/gui_forms/gui_forms --use-compress-program unzstd
+2026-11-29T15:24:34.9828664Z Cache restored successfully
+2026-11-29T15:24:35.0022666Z Cache restored from key: gui-harness-tests-v1-56821b38f24769b276167d15fea8e3de85f79549
+2026-11-29T15:24:35.0555056Z ##[group]Run python3 -B -m unittest discover -s tools -p test_harness_shims.py
+2026-11-29T15:24:35.0555658Z [36;1mpython3 -B -m unittest discover -s tools -p test_harness_shims.py[0m
+2026-11-29T15:24:35.0651704Z shell: /usr/bin/bash -e {0}
+2026-11-29T15:24:35.0651962Z env:
+2026-11-29T15:24:35.0652363Z   HARNESS_PROJECT: /home/runner/work/gui_forms/gui_forms/template_harness/projects/gui_forms.toml
+2026-11-29T15:24:35.0652907Z   HARNESS_WORKSPACE: /home/runner/work/gui_forms/gui_forms
+2026-11-29T15:24:35.0653309Z   pythonLocation: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-29T15:24:35.0653727Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.14.10/x64/lib/pkgconfig
+2026-11-29T15:24:35.0654156Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-29T15:24:35.0654547Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-29T15:24:35.0654923Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-29T15:24:35.0655362Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.14.10/x64/lib
+2026-11-29T15:24:35.0655688Z ##[endgroup]
+2026-11-29T15:24:41.5441072Z ........
+2026-11-29T15:24:41.5441805Z ----------------------------------------------------------------------
+2026-11-29T15:24:41.5442427Z Ran 8 tests in 5.775s
+2026-11-29T15:24:41.5442669Z 
+2026-11-29T15:24:41.5442813Z OK
+2026-11-29T15:24:41.5791150Z ##[group]Run python3 -B -m unittest discover -s tools -p test_readthedocs_build.py
+2026-11-29T15:24:41.5792150Z [36;1mpython3 -B -m unittest discover -s tools -p test_readthedocs_build.py[0m
+2026-11-29T15:24:41.5792667Z [36;1mpython3 -B -m unittest discover -s tools -p test_stack_frames.py[0m
+2026-11-29T15:24:41.5793164Z [36;1mpython3 -B -m unittest discover -s tools -p test_workflow_pipelines.py[0m
+2026-11-29T15:24:41.5793682Z [36;1mpython3 -B -m unittest discover -s tools -p test_workflow_cache_saves.py[0m
+2026-11-29T15:24:41.5794200Z [36;1mpython3 -B -m unittest discover -s tools -p test_control_registry.py[0m
+2026-11-29T15:24:41.5794723Z [36;1mpython3 -B -m unittest discover -s tools -p test_verify_install.py[0m
+2026-11-29T15:24:41.5795233Z [36;1mpython3 -B -m unittest discover -s tools -p test_sdk_consumer_link.py[0m
+2026-11-29T15:24:41.5795712Z [36;1mpython3 -B -m unittest discover -s tools -p test_sdk_manifest.py[0m
+2026-11-29T15:24:41.5796219Z [36;1mpython3 -B -m unittest discover -s tools -p test_drawing_bridge.py[0m
+2026-11-29T15:24:41.5796713Z [36;1mpython3 -B -m unittest discover -s tools -p test_factory_bundle_sizes.py[0m
+2026-11-29T15:24:41.5797137Z [36;1mpython3 tools/control_registry.py check[0m
+2026-11-29T15:24:41.5797502Z [36;1mpython3 tools/control_registry.py emit-cpp --check[0m
+2026-11-29T15:24:41.5797887Z [36;1mpython3 tools/control_registry.py emit-abi --check[0m
+2026-11-29T15:24:41.5798318Z [36;1m# Stage C: the C ABI's generated C# interop and C++ wrappers (with the[0m
+2026-11-29T15:24:41.5798780Z [36;1m# wrappers' 1:1 slot map). The blocking audit against the sealed[0m
+2026-11-29T15:24:41.5799233Z [36;1m# 1.1 baseline is gui_forms_tests' gui_forms_abi_audit test, with[0m
+2026-11-29T15:24:41.5799593Z [36;1m# the pinned clang.[0m
+2026-11-29T15:24:41.5799880Z [36;1mpython3 -B tools/abi_bindings.py csharp --check[0m
+2026-11-29T15:24:41.5800235Z [36;1mpython3 -B tools/abi_bindings.py cpp --check[0m
+2026-11-29T15:24:41.5800574Z [36;1mpython3 -B tools/drawing_bridge.py --check[0m
+2026-11-29T15:24:41.5800983Z [36;1m# The class tables (ABI 1.3): generated outputs and the append-only ledger[0m
+2026-11-29T15:24:41.5801431Z [36;1m# (the C# hook test is gui_forms_tests', checked there).[0m
+2026-11-29T15:24:41.5802016Z [36;1mpython3 -B tools/abi_class_tables.py --check[0m
+2026-11-29T15:24:41.5802417Z [36;1m# IC3: every interface-contract declaration with its generated[0m
+2026-11-29T15:24:41.5802884Z [36;1m# outputs (template_harness's ic_declarations, beside this checkout[0m
+2026-11-29T15:24:41.5803363Z [36;1m# here; the test cache carries no harness, so gui_forms_tests cannot).[0m
+2026-11-29T15:24:41.5804088Z [36;1mpython3 -B tools/ic_declarations.py check --config tools/ic/project.toml --root .[0m
+2026-11-29T15:24:41.5804592Z [36;1mpython3 tools/control_registry.py emit-forms --check[0m
+2026-11-29T15:24:41.5805054Z [36;1mpython3 -B -m unittest discover -s tools -p test_control_schema.py[0m
+2026-11-29T15:24:41.5805466Z [36;1mpython3 tools/control_schema.py check[0m
+2026-11-29T15:24:41.5805798Z [36;1mpython3 tools/control_schema.py render --check[0m
+2026-11-29T15:24:41.5806222Z [36;1m# Stage T4: the stock anatomies the default theme's sheets compile against.[0m
+2026-11-29T15:24:41.5806656Z [36;1mpython3 -B tools/stock_anatomies.py --check[0m
+2026-11-29T15:24:41.5807065Z [36;1m# Every recorded difference from Windows Forms' observable contract.[0m
+2026-11-29T15:24:41.5807566Z [36;1mpython3 -B -m unittest discover -s tools -p test_winforms_divergences.py[0m
+2026-11-29T15:24:41.5807995Z [36;1mpython3 tools/winforms_divergences.py check[0m
+2026-11-29T15:24:41.5808396Z [36;1mpython3 tools/winforms_divergences.py render --check[0m
+2026-11-29T15:24:41.5808879Z [36;1m# Stage T4: direct drawing in controls may only fall (manifests/paint_census.json).[0m
+2026-11-29T15:24:41.5809411Z [36;1mpython3 -B -m unittest discover -s tools -p test_paint_census.py[0m
+2026-11-29T15:24:41.5810045Z [36;1m# The C++ and C counter (code-statistics.yml runs it on main).[0m
+2026-11-29T15:24:41.5810518Z [36;1mpython3 -B -m unittest discover -s tools -p test_code_statistics.py[0m
+2026-11-29T15:24:41.5810982Z [36;1m# The audit findings counter for the high-integrity report.[0m
+2026-11-29T15:24:41.5811446Z [36;1mpython3 -B -m unittest discover -s tools -p test_integrity_counts.py[0m
+2026-11-29T15:24:41.5812151Z [36;1m# Property families: shared enumerations get their traits once.[0m
+2026-11-29T15:24:41.5812634Z [36;1mpython3 -B -m unittest discover -s tools -p test_property_codemod.py[0m
+2026-11-29T15:24:41.5813047Z [36;1mpython3 -B tools/paint_census.py check[0m
+2026-11-29T15:24:41.5813515Z [36;1m# The host's sin, cos, tan, atan2 and hypot stay out of src/core, src/controls and src/render[0m
+2026-11-29T15:24:41.5814086Z [36;1m# (stxlib/math.hpp instead; manifests/host_trig_allowance.json only shrinks).[0m
+2026-11-29T15:24:41.5814618Z [36;1mpython3 -B -m unittest discover -s tools -p test_host_trig_check.py[0m
+2026-11-29T15:24:41.5815040Z [36;1mpython3 -B tools/host_trig_check.py check[0m
+2026-11-29T15:24:41.5815466Z [36;1m# Platform headers only under src/surface/<platform>/; the rest reaches the[0m
+2026-11-29T15:24:41.5816045Z [36;1m# system through STXlib (manifests/platform_header_allowance.json, empty, only shrinks).[0m
+2026-11-29T15:24:41.5816631Z [36;1mpython3 -B -m unittest discover -s tools -p test_check_platform_headers.py[0m
+2026-11-29T15:24:41.5817087Z [36;1mpython3 -B tools/check_platform_headers.py check[0m
+2026-11-29T15:24:41.5817488Z [36;1m# Theme variants stage B: the colour relocation instrument.[0m
+2026-11-29T15:24:41.5817953Z [36;1mpython3 -B -m unittest discover -s tools -p test_relocate_colours.py[0m
+2026-11-29T15:24:41.5818455Z [36;1mpython3 -B -m unittest discover -s tools -p test_generate_library_docs.py[0m
+2026-11-29T15:24:41.5818977Z [36;1mpython3 -B -m unittest discover -s tools -p test_flatten_control_headers.py[0m
+2026-11-29T15:24:41.5819426Z [36;1mpython3 tools/generate_library_docs.py --check[0m
+2026-11-29T15:24:41.5819857Z [36;1m# The documentation's one table of numbers (docs/conf.py): the README's[0m
+2026-11-29T15:24:41.5820416Z [36;1m# version, ABI and platform lines from it, its source links and the[0m
+2026-11-29T15:24:41.5820942Z [36;1m# preview plumbing (tools/capture_previews.py, docs/_ext/gf_preview.py).[0m
+2026-11-29T15:24:41.5821437Z [36;1mpython3 -B -m unittest discover -s tools -p test_docs_numbers.py[0m
+2026-11-29T15:24:41.5822125Z [36;1mpython3 -B -m unittest discover -s tools -p test_capture_previews.py[0m
+2026-11-29T15:24:41.5822548Z [36;1mpython3 -B tools/readme_numbers.py --check[0m
+2026-11-29T15:24:41.5823454Z [36;1mpython3 -B ../template_harness/harness/check_house_style.py include src lab demo examples tools[0m
+2026-11-29T15:24:41.5824476Z [36;1mpython3 -B -m unittest discover -s tools -p test_ci_build.py[0m
+2026-11-29T15:24:41.5825029Z [36;1mpython3 -B -m unittest discover -s tools -p test_ci_docs_only.py[0m
+2026-11-29T15:24:41.5825508Z [36;1mpython3 -B -m unittest discover -s tools -p test_ninja_phases.py[0m
+2026-11-29T15:24:41.5825979Z [36;1mpython3 -B -m unittest discover -s tools -p test_profile_cache.py[0m
+2026-11-29T15:24:41.5826476Z [36;1m# The shim: the harness's lifetime rules, then GUI.Forms' member-view[0m
+2026-11-29T15:24:41.5826992Z [36;1m# rule, the termination rule for statics in src/ (exit-releases-nothing) and the[0m
+2026-11-29T15:24:41.5827429Z [36;1m# tests' stable-ID literal rule.[0m
+2026-11-29T15:24:41.5827819Z [36;1mpython3 -B -m unittest discover -s tools -p test_check_exit_statics.py[0m
+2026-11-29T15:24:41.5828382Z [36;1mpython3 -B -m unittest discover -s tools -p test_check_stable_id_literals.py[0m
+2026-11-29T15:24:41.5828936Z [36;1m# The state-agreement candidates (hunt 2026-11-23): report-only, never fails.[0m
+2026-11-29T15:24:41.5829472Z [36;1mpython3 -B -m unittest discover -s tools -p test_check_state_agreement.py[0m
+2026-11-29T15:24:41.5830116Z [36;1mpython3 -B tools/check_state_agreement.py src | tail -n 1[0m
+2026-11-29T15:24:41.5830621Z [36;1mpython3 -B tools/check_lifetime_rules.py include src lab demo examples tools[0m
+2026-11-29T15:24:41.5831136Z [36;1m# D15 (decision 6a): the standard-library rules, STXlib's check_std_rules[0m
+2026-11-29T15:24:41.5831882Z [36;1m# copied at 60dea8f; tools/std_rules_allowance.txt only shrinks.[0m
+2026-11-29T15:24:41.5832375Z [36;1mpython3 -B -m unittest discover -s tools -p test_check_std_rules.py[0m
+2026-11-29T15:24:41.5832866Z [36;1mpython3 -I tools/check_std_rules.py --config tools/std_rules.toml[0m
+2026-11-29T15:24:41.5833346Z [36;1m# STXC F4: the globals gate, STXlib's tools/check_globals.py copied;[0m
+2026-11-29T15:24:41.5833777Z [36;1m# tools/globals_allowance.txt only shrinks.[0m
+2026-11-29T15:24:41.5834295Z [36;1mpython3 -I tools/check_globals.py --root . --allowance tools/globals_allowance.txt src include[0m
+2026-11-29T15:24:41.5834887Z [36;1m# The std:: census of the C++ surface (manifests/std_surface_census.json)[0m
+2026-11-29T15:24:41.5835383Z [36;1m# is a change report: std types in public signatures are fine (owner,[0m
+2026-11-29T15:24:41.5835876Z [36;1m# 2026-11-17, restated 2026-11-24; D15 V2 to V6 dropped), so it reports[0m
+2026-11-29T15:24:41.5836252Z [36;1m# and never blocks.[0m
+2026-11-29T15:24:41.5836617Z [36;1mpython3 -B -m unittest discover -s tools -p test_std_surface_census.py[0m
+2026-11-29T15:24:41.5837279Z [36;1mpython3 -I tools/std_surface_census.py check || echo "std_surface_census: reported, not blocking (a change report)"[0m
+2026-11-29T15:24:41.5837918Z [36;1m# Every public declaration carries its library's export macro.[0m
+2026-11-29T15:24:41.5838331Z [36;1mpython3 -B tools/export_annotations.py check[0m
+2026-11-29T15:24:41.5838774Z [36;1m# 1.0 condition 3: every control and member, supported, deferred or excluded.[0m
+2026-11-29T15:24:41.5839298Z [36;1mpython3 -B -m unittest discover -s tools -p test_member_manifest.py[0m
+2026-11-29T15:24:41.5839759Z [36;1mpython3 -B tools/control_registry.py members --check[0m
+2026-11-29T15:24:41.5884098Z shell: /usr/bin/bash -e {0}
+2026-11-29T15:24:41.5884373Z env:
+2026-11-29T15:24:41.5884799Z   HARNESS_PROJECT: /home/runner/work/gui_forms/gui_forms/template_harness/projects/gui_forms.toml
+2026-11-29T15:24:41.5885344Z   HARNESS_WORKSPACE: /home/runner/work/gui_forms/gui_forms
+2026-11-29T15:24:41.5885741Z   pythonLocation: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-29T15:24:41.5886181Z   PKG_CONFIG_PATH: /opt/hostedtoolcache/Python/3.14.10/x64/lib/pkgconfig
+2026-11-29T15:24:41.5886643Z   Python_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-29T15:24:41.5887268Z   Python2_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-29T15:24:41.5887659Z   Python3_ROOT_DIR: /opt/hostedtoolcache/Python/3.14.10/x64
+2026-11-29T15:24:41.5888058Z   LD_LIBRARY_PATH: /opt/hostedtoolcache/Python/3.14.10/x64/lib
+2026-11-29T15:24:41.5888385Z ##[endgroup]
+2026-11-29T15:24:41.7258427Z ......
+2026-11-29T15:24:41.7259093Z ----------------------------------------------------------------------
+2026-11-29T15:24:41.7259754Z Ran 6 tests in 0.001s
+2026-11-29T15:24:41.7259997Z 
+2026-11-29T15:24:41.7260126Z OK
+2026-11-29T15:24:42.0779833Z stack frames: no first-party object under /tmp/tmpygh14gd0/gui-forms-sanitize although this run built 3 build outputs of the selected tests
+2026-11-29T15:24:42.0787852Z .stack frames: no first-party object under /tmp/tmp0g8uodbc/gui-forms-sanitize
+2026-11-29T15:24:42.0856651Z ...................
+2026-11-29T15:24:42.0857182Z ----------------------------------------------------------------------
+2026-11-29T15:24:42.0857795Z Ran 20 tests in 0.009s
+2026-11-29T15:24:42.0858047Z 
+2026-11-29T15:24:42.0858171Z OK
+2026-11-29T15:24:42.0858839Z stack frames: no objects built (no test reads the 1 paths changed since origin/main); nothing to check
+2026-11-29T15:24:42.2241957Z ...
+2026-11-29T15:24:42.2242511Z ----------------------------------------------------------------------
+2026-11-29T15:24:42.2243068Z Ran 3 tests in 0.018s
+2026-11-29T15:24:42.2243295Z 
+2026-11-29T15:24:42.2243743Z OK
+2026-11-29T15:24:42.3497583Z ......
+2026-11-29T15:24:42.3498120Z ----------------------------------------------------------------------
+2026-11-29T15:24:42.3498687Z Ran 6 tests in 0.009s
+2026-11-29T15:24:42.3498845Z 
+2026-11-29T15:24:42.3498954Z OK
+2026-11-29T15:24:42.9308420Z ............................
+2026-11-29T15:24:42.9309044Z ----------------------------------------------------------------------
+2026-11-29T15:24:42.9311885Z Ran 28 tests in 0.446s
+2026-11-29T15:24:42.9312153Z 
+2026-11-29T15:24:42.9312297Z OK
+2026-11-29T15:24:43.0612983Z ...
+2026-11-29T15:24:43.0613447Z ----------------------------------------------------------------------
+2026-11-29T15:24:43.0613835Z Ran 3 tests in 0.005s
+2026-11-29T15:24:43.0613990Z 
+2026-11-29T15:24:43.0614074Z OK
+2026-11-29T15:24:43.0614421Z One module: no first-party shared library besides the C ABI library
+2026-11-29T15:24:43.1830329Z .s..
+2026-11-29T15:24:43.1830725Z ----------------------------------------------------------------------
+2026-11-29T15:24:43.1831115Z Ran 4 tests in 0.000s
+2026-11-29T15:24:43.1831265Z 
+2026-11-29T15:24:43.1831350Z OK (skipped=1)
+2026-11-29T15:24:43.6303960Z ........
+2026-11-29T15:24:43.6304530Z ----------------------------------------------------------------------
+2026-11-29T15:24:43.6305076Z Ran 8 tests in 0.008s
+2026-11-29T15:24:43.6305297Z 
+2026-11-29T15:24:43.6305426Z OK
+2026-11-29T15:24:43.7611710Z ....
+2026-11-29T15:24:43.7612284Z ----------------------------------------------------------------------
+2026-11-29T15:24:43.7612837Z Ran 4 tests in 0.007s
+2026-11-29T15:24:43.7613075Z 
+2026-11-29T15:24:43.7613241Z OK
+2026-11-29T15:24:43.7613557Z drawing_bridge: up to date
+2026-11-29T15:24:43.8785129Z ...
+2026-11-29T15:24:43.8785508Z ----------------------------------------------------------------------
+2026-11-29T15:24:43.8785888Z Ran 3 tests in 0.002s
+2026-11-29T15:24:43.8786109Z 
+2026-11-29T15:24:43.8786199Z OK
+2026-11-29T15:24:44.1091061Z control registry: 159 records OK
+2026-11-29T15:24:44.1854650Z emit-cpp: /home/runner/work/gui_forms/gui_forms/gui_forms/demo/gallery_catalog.inc is current
+2026-11-29T15:24:44.2580292Z emit-abi: /home/runner/work/gui_forms/gui_forms/gui_forms/src/abi/stable/schema/abi_schema_catalog.hpp is current
+2026-11-29T15:24:44.4551338Z drawing_bridge: up to date
+2026-11-29T15:24:54.9818859Z abi_class_tables: 41 class ids, 11 segments (83 entries), 34 class tables (checked)
+2026-11-29T15:24:55.4280927Z SUMMARY 75 declaration(s), 274 output(s) current
+2026-11-29T15:24:55.5037776Z emit-forms: /home/runner/work/gui_forms/gui_forms/gui_forms/src/controls/form_catalog/form_registry_catalog.hpp is current
+2026-11-29T15:25:02.1730443Z ....................
+2026-11-29T15:25:02.1731023Z ----------------------------------------------------------------------
+2026-11-29T15:25:02.1731825Z Ran 20 tests in 6.521s
+2026-11-29T15:25:02.1732067Z 
+2026-11-29T15:25:02.1732195Z OK
+2026-11-29T15:25:02.9748695Z control schema: 160 types OK
+2026-11-29T15:25:03.0966979Z control schema: /home/runner/work/gui_forms/gui_forms/gui_forms/docs/controls/generated/schema.md is current
+2026-11-29T15:25:03.1788378Z stock anatomies: /home/runner/work/gui_forms/gui_forms/gui_forms/src/core/theme/stock_anatomies/stock_anatomies.inc is current
+2026-11-29T15:25:03.3003506Z .........
+2026-11-29T15:25:03.3004053Z ----------------------------------------------------------------------
+2026-11-29T15:25:03.3004499Z Ran 9 tests in 0.002s
+2026-11-29T15:25:03.3004656Z 
+2026-11-29T15:25:03.3004741Z OK
+2026-11-29T15:25:03.3589412Z winforms divergences: 20 entries OK
+2026-11-29T15:25:03.4158723Z winforms divergences: /home/runner/work/gui_forms/gui_forms/gui_forms/docs/controls/generated/winforms-divergences.md is current
+2026-11-29T15:25:03.5415396Z ....
+2026-11-29T15:25:03.5416053Z ----------------------------------------------------------------------
+2026-11-29T15:25:03.5416806Z Ran 4 tests in 0.008s
+2026-11-29T15:25:03.5417108Z 
+2026-11-29T15:25:03.5417273Z OK
+2026-11-29T15:25:03.7593505Z ..........................
+2026-11-29T15:25:03.7594173Z ----------------------------------------------------------------------
+2026-11-29T15:25:03.7594564Z Ran 26 tests in 0.082s
+2026-11-29T15:25:03.7594717Z 
+2026-11-29T15:25:03.7594808Z OK
+2026-11-29T15:25:04.0917985Z .........................
+2026-11-29T15:25:04.0918546Z ----------------------------------------------------------------------
+2026-11-29T15:25:04.0918933Z Ran 25 tests in 0.193s
+2026-11-29T15:25:04.0919079Z 
+2026-11-29T15:25:04.0919164Z OK
+2026-11-29T15:25:04.7035793Z .....
+2026-11-29T15:25:04.7036350Z ----------------------------------------------------------------------
+2026-11-29T15:25:04.7036865Z Ran 5 tests in 0.467s
+2026-11-29T15:25:04.7037026Z 
+2026-11-29T15:25:04.7037109Z OK
+2026-11-29T15:25:05.3880747Z paint census: ok; stock 0 files, 0 calls
+2026-11-29T15:25:05.5067647Z src/core/a.cpp: allowance 2 but 1 calls; lower it with `update`
+2026-11-29T15:25:05.5086190Z src/core/a.cpp: 2 host trigonometry calls, allowance 1; use stxlib/math.hpp
+2026-11-29T15:25:05.5090975Z src/core/a.cpp: 2 calls above allowance 1; the allowance only shrinks
+2026-11-29T15:25:05.5103519Z .src/core/a.cpp: 2 host trigonometry calls, allowance 0; use stxlib/math.hpp
+2026-11-29T15:25:05.5108000Z src/core/a.cpp: 2 calls above allowance 0; the allowance only shrinks
+2026-11-29T15:25:05.5112517Z ...
+2026-11-29T15:25:05.5112948Z ----------------------------------------------------------------------
+2026-11-29T15:25:05.5113520Z Ran 4 tests in 0.007s
+2026-11-29T15:25:05.5113742Z 
+2026-11-29T15:25:05.5113878Z OK
+2026-11-29T15:25:05.5114253Z host trigonometry: ok; 2 allowed calls in 1 files
+2026-11-29T15:25:05.5114638Z host trigonometry allowance: 1 calls in 1 files
+2026-11-29T15:25:05.5114977Z host trigonometry: ok; 1 allowed calls in 1 files
+2026-11-29T15:25:08.2995507Z host trigonometry: ok; 0 allowed calls in 0 files
+2026-11-29T15:25:08.4304358Z .........
+2026-11-29T15:25:08.4304884Z ----------------------------------------------------------------------
+2026-11-29T15:25:08.4305340Z Ran 9 tests in 0.010s
+2026-11-29T15:25:08.4306512Z 
+2026-11-29T15:25:09.0051439Z OK
+2026-11-29T15:25:09.0052332Z check_platform_headers: 1988 files, 0 findings
+2026-11-29T15:25:09.1263206Z .......
+2026-11-29T15:25:09.1263721Z ----------------------------------------------------------------------
+2026-11-29T15:25:09.1264379Z Ran 7 tests in 0.001s
+2026-11-29T15:25:09.1264624Z 
+2026-11-29T15:25:09.1264760Z OK
+2026-11-29T15:25:32.0568024Z ..........GUI.Forms API reference is stale; run python3 tools/generate_library_docs.py
+2026-11-29T15:25:32.0569624Z   content differs: library.window.rst
+2026-11-29T15:25:39.9941190Z F...........
+2026-11-29T15:25:39.9946406Z ======================================================================
+2026-11-29T15:25:39.9947581Z FAIL: test_committed_reference_is_current (test_generate_library_docs.ReferenceTests.test_committed_reference_is_current)
+2026-11-29T15:25:39.9948611Z ----------------------------------------------------------------------
+2026-11-29T15:25:39.9949159Z Traceback (most recent call last):
+2026-11-29T15:25:39.9957344Z   File "/home/runner/work/gui_forms/gui_forms/gui_forms/tools/test_generate_library_docs.py", line 87, in test_committed_reference_is_current
+2026-11-29T15:25:39.9958162Z     self.assertEqual(generator.check(), 0)
+2026-11-29T15:25:39.9958476Z     ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+2026-11-29T15:25:39.9958747Z AssertionError: 1 != 0
+2026-11-29T15:25:39.9958895Z 
+2026-11-29T15:25:39.9959043Z ----------------------------------------------------------------------
+2026-11-29T15:25:39.9959391Z Ran 22 tests in 30.703s
+2026-11-29T15:25:39.9959531Z 
+2026-11-29T15:25:39.9959619Z FAILED (failures=1)
+2026-11-29T15:25:40.0118079Z ##[error]Process completed with exit code 1.
+2026-11-29T15:25:40.0688293Z Post job cleanup.
+2026-11-29T15:25:40.0813391Z ##[start-action display=Run actions/checkout@11d5960a326750d5838078e36cf38b85af677262;id=__f0453ee2-dee7-4359-b830-6eca803c35b4.__actions_checkout]
+2026-11-29T15:25:40.1640809Z Post job cleanup.
+2026-11-29T15:25:40.2678631Z [command]/usr/bin/git version
+2026-11-29T15:25:40.2730449Z git version 2.56.1
+2026-11-29T15:25:40.2774837Z Temporarily overriding HOME='/home/runner/work/_temp/0989fa47-4891-4d86-8df1-5882db94a1aa' before making global git config changes
+2026-11-29T15:25:40.2776232Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-29T15:25:40.2782614Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/gui_forms/gui_forms/template_harness
+2026-11-29T15:25:40.2826999Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-29T15:25:40.2868775Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-29T15:25:40.3154006Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-29T15:25:40.3196633Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-29T15:25:40.3522438Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-29T15:25:40.3570198Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-29T15:25:40.3953561Z ##[end-action id=__f0453ee2-dee7-4359-b830-6eca803c35b4.__actions_checkout;outcome=success;conclusion=success;duration_ms=313]
+2026-11-29T15:25:40.5219681Z Post job cleanup.
+2026-11-29T15:25:40.6171359Z [command]/usr/bin/git version
+2026-11-29T15:25:40.6220996Z git version 2.56.1
+2026-11-29T15:25:40.6292674Z Temporarily overriding HOME='/home/runner/work/_temp/4228f0d7-cb5f-4bd1-b2b0-117987a4b28c' before making global git config changes
+2026-11-29T15:25:40.6294086Z Adding repository directory to the temporary git global config as a safe directory
+2026-11-29T15:25:40.6298095Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/gui_forms/gui_forms/gui_forms
+2026-11-29T15:25:40.6347653Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+2026-11-29T15:25:40.6387474Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+2026-11-29T15:25:40.6721715Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+2026-11-29T15:25:40.6784032Z http.https://github.com/.extraheader
+2026-11-29T15:25:40.6805929Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+2026-11-29T15:25:40.6882729Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+2026-11-29T15:25:40.7227882Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+2026-11-29T15:25:40.7322185Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+2026-11-29T15:25:40.7777778Z Evaluate and set job outputs
+2026-11-29T15:25:40.7835102Z Cleaning up orphan processes
+2026-11-29T15:25:40.8175543Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/cache/restore@v4, actions/checkout@11d5960a326750d5838078e36cf38b85af677262, actions/checkout@v4, actions/setup-python@v5. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

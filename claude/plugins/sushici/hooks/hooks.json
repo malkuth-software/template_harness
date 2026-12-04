@@ -1,0 +1,17 @@
+{
+  "description": "SushiCI enforcement: the supervisor (the sushi-ci agent, started in the background, or a session that ran `sushici.py begin` in a batch directory) edits nothing outside its batch state; runs in Bash only sushici.py with --project <its batch>, sushibuild.py status or result, and read-only text tools (no gh, git, cd, sleep or builds: every GitHub read and write goes through sushici.py); and starts only SushiBuild's sushi-fixer, in the foreground, while a lock is held in its batch. Denials are clean, so a background run never waits on a prompt. Calls from anyone else pass untouched.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/sushici.py\" hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

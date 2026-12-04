@@ -76,7 +76,7 @@ nothing.
 | `ci_build.py`, `fetch_sdk.py`, `gui_forms.lock`, `test_fetch_sdk.py` | the build against the pinned GUI.Forms source SDK; the harness is `../template_harness` (or `HARNESS_ROOT`) |
 | `harness.lock` | the harness pin: the step 2 commit |
 | `.github/workflows/ci.yml` | house style, the state-machine gate and the four native builds through the harness's reusable workflows, `@<pin>` |
-| `.claude/settings.json` | the `fransushi` marketplace (github source: this repository, `path` `claude/.claude-plugin/marketplace.json`, `ref` the pin) and every plugin enabled except sushidelivery |
+| `.claude/settings.json` | the `fransushi` marketplace (a directory source, `../template_harness/claude`, the sibling checkout at the pin) and every plugin enabled but sushici, which it leaves out, and sushidelivery, which it lists disabled |
 | `.claude/agents/<app>-{coder,integrator,tedium}.md` | project agents, from GUI.Forms' worker definitions |
 | `CLAUDE.md`, `AGENTS.md` | imports AGENTS.md and points at `../notes/HOUSE_STYLE.md`; guardrails, the checkpoint workflow, the commands and the roles |
 | `.sushi/*.json`, `.sushi/sushicomms/roles.json` | the plugins' project config: SushiStyle reads `../template_harness/claude/rules/house.json`; seats in `../projects/desks/seats/`; the SushiComms ticket store in `../projects/desks/<app>/sushicomms.json`; the role registry |

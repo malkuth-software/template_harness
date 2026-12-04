@@ -5,7 +5,9 @@
 # the workspace root: from .build/native-<platform>/gui-forms/ the toolkit
 # source must be ../../../gui_forms, as in GUI.Forms' CI, or none of
 # GUI.Forms' published compiler-cache entries can hit. File Manager reuses
-# GUI.Forms' Windows toolchain and publishes no compiler caches of its own.
+# GUI.Forms' Windows toolchain. It publishes its own compiler cache (toolkit
+# and frontend objects) from every passing push to main, so a fresh
+# workspace, and the bootstrap proof, restores it instead of compiling cold.
 # harness/test_file_manager_names.py checks the derived names.
 
 schema = 1
@@ -25,8 +27,12 @@ env_prefix = "FILE_MANAGER"
 [ci]
 # file-manager-validated-, file-manager-inputs-, file-manager-tree-.
 artifact_prefix = "file-manager-"
-# No compiler-cache publication: cache_asset_prefix and
-# pinned_cache_revisions are left out.
+# file-manager-cache-<platform>.tar.gz in the build-<commit> pre-releases
+# native-builds.yml publishes (harness/publish_cache.py's publish).
+cache_asset_prefix = "file-manager-cache-"
+# The revisions harness/prune_cache_releases.py keeps besides the newest
+# (native-builds.yml's publish-cache prunes with --keep 5); none yet.
+pinned_cache_revisions = "packaging/pinned_cache_revisions.json"
 native_workflow = ".github/workflows/native-builds.yml"
 # Matrix jobs named by their platform (linux-x64, macos-arm64, windows-x64).
 native_job = "{platform}"
@@ -47,7 +53,8 @@ name_prefixes = ["file_manager_"]
 # libraries an $ORIGIN RUNPATH.
 [linux_packages.native]
 packages = [
-    "cmake", "ninja-build", "ccache", "clang-22", "llvm-22-dev", "libclang-22-dev", "generate-ninja", "pkg-config",
+    "cmake", "ninja-build", "ccache", "clang-22", "clang-tidy-22", "lld-22", "llvm-22-dev", "libclang-22-dev",
+    "libclang-cpp22-dev", "generate-ninja", "pkg-config",
     "libx11-dev", "libxext-dev", "libxrandr-dev", "libxcursor-dev", "libxfixes-dev", "libxi-dev",
     "libatk1.0-dev", "libatk-bridge2.0-dev",
     "xvfb", "xauth", "xcompmgr", "weston", "xwayland", "xdg-utils", "dbus", "at-spi2-core",

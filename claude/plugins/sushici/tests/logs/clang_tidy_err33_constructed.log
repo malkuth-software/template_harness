@@ -1,0 +1,15 @@
+2026-11-29T10:12:01.1000000Z ##[group]Run python3 -B tools/ci_tidy.py --checks cert-err33-c
+2026-11-29T10:12:01.1000001Z python3 -B tools/ci_tidy.py --checks cert-err33-c
+2026-11-29T10:12:01.1000002Z ##[endgroup]
+2026-11-29T10:14:40.2000000Z [41/310] clang-tidy tools/attach/gui_forms_attach.cpp
+2026-11-29T10:14:40.2000001Z /home/runner/work/gui_forms/gui_forms/gui_forms/tools/attach/gui_forms_attach.cpp:41:9: error: the value returned by this function should not be disregarded; neglecting it may lead to errors [cert-err33-c,-warnings-as-errors]
+2026-11-29T10:14:40.2000002Z    41 |         std::fprintf(stderr, "gui_forms_attach: %s\n", error.what());
+2026-11-29T10:14:40.2000003Z       |         ^~~~~~~~~~~~
+2026-11-29T10:14:40.2000004Z /home/runner/work/gui_forms/gui_forms/gui_forms/tools/attach/gui_forms_attach.cpp:41:9: note: cast the expression to void to silence this warning
+2026-11-29T10:14:52.3000000Z [77/310] clang-tidy tools/allocator_probe/allocator_probe.cpp
+2026-11-29T10:14:52.3000001Z /home/runner/work/gui_forms/gui_forms/gui_forms/tools/allocator_probe/allocator_probe.cpp:58:9: error: the value returned by this function should not be disregarded; neglecting it may lead to errors [cert-err33-c,-warnings-as-errors]
+2026-11-29T10:14:52.3000002Z    58 |         std::fprintf(stderr, "allocator_probe: %s\n", error.what());
+2026-11-29T10:14:52.3000003Z       |         ^~~~~~~~~~~~
+2026-11-29T10:16:03.4000000Z 2 warnings treated as errors
+2026-11-29T10:16:03.4000001Z ci_tidy: 310 files, 2 findings
+2026-11-29T10:16:03.5000000Z ##[error]Process completed with exit code 1.

@@ -1,5 +1,18 @@
 #!/usr/bin/env python3
-"""Build the pinned LLVM runtimes with a real macOS 14 arm64 minimum."""
+"""Build the pinned LLVM runtimes with a real macOS 14 arm64 minimum.
+
+The prefix holds libc++, libc++abi and libunwind both as dylibs and as static
+archives. The archives let a program link its C++ runtime statically, as it
+does on Linux and Windows, so a shipped macOS program depends only on system
+libraries (one module per program; a consumer's toolchain file picks the
+archives when present). They are hermetic: built with hidden visibility, so a
+shared library that links them (a C ABI library) exports none of their
+symbols. The dylibs stay for consumers that still link dynamically.
+
+The configuration is runtime_recipe.py's (macos_options), which also names
+the runtime's recipe digest; a change to what this script installs beyond
+those options raises runtime_recipe.RECIPE_REVISION.
+"""
 from __future__ import annotations
 import argparse
 import hashlib
@@ -10,6 +23,7 @@ import subprocess
 import urllib.request
 
 from macos_runtime_manifest import VERSION, SOURCE_SHA256, description
+import runtime_recipe
 
 
 def run(arguments: list[str]) -> None:
@@ -22,6 +36,8 @@ def main() -> None:
     parser.add_argument('--prefix', type=Path, required=True)
     parser.add_argument('--jobs', type=int, default=4)
     args: argparse.Namespace = parser.parse_args()
+    # The recipe's compiler (runtime_recipe.py): clang of the runtimes' own release.
+    runtime_recipe.require_compiler()
     work: Path = args.work.resolve()
     prefix: Path = args.prefix.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -43,18 +59,9 @@ def main() -> None:
     if len(entries) > 5:
         run(entries)
     build: Path = work / 'build'
-    run(['cmake', '-S', str(source / 'runtimes'), '-B', str(build), '-G', 'Ninja',
-         '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_C_COMPILER=clang', '-DCMAKE_CXX_COMPILER=clang++',
-         '-DCMAKE_ASM_COMPILER=clang', '-DCMAKE_OSX_ARCHITECTURES=arm64',
-         '-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0',
-         '-DCMAKE_OSX_SYSROOT=' + subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip(), '-DCMAKE_INSTALL_PREFIX=' + str(prefix),
-         '-DCMAKE_INSTALL_NAME_DIR=@rpath', '-DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON',
-         '-DLLVM_ENABLE_RUNTIMES=libcxx;libcxxabi;libunwind',
-         '-DLLVM_INCLUDE_TESTS=OFF', '-DLIBCXX_INCLUDE_TESTS=OFF', '-DLIBCXX_INCLUDE_BENCHMARKS=OFF',
-         '-DLIBCXXABI_INCLUDE_TESTS=OFF', '-DLIBUNWIND_INCLUDE_TESTS=OFF',
-         '-DLIBCXX_ENABLE_STATIC=OFF', '-DLIBCXXABI_ENABLE_STATIC=OFF',
-         '-DLIBUNWIND_ENABLE_STATIC=OFF', '-DLIBCXXABI_USE_LLVM_UNWINDER=ON',
-         '-DLIBCXX_ENABLE_VENDOR_AVAILABILITY_ANNOTATIONS=OFF'])
+    sysroot: str = subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip()
+    run(['cmake', '-S', str(source / 'runtimes'), '-B', str(build), '-DCMAKE_OSX_SYSROOT=' + sysroot,
+         '-DCMAKE_INSTALL_PREFIX=' + str(prefix)] + runtime_recipe.macos_options())
     run(['cmake', '--build', str(build), '--parallel', str(args.jobs)])
     run(['cmake', '--install', str(build)])
     licenses: Path = prefix / 'share/licenses/llvm-runtimes'
