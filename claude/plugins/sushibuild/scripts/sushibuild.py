@@ -808,6 +808,7 @@ def cmd_begin(args):
     }
     write_json(os.path.join(directory, "run.json"), run)
     append_log(root, "begin command=%r cwd=%s" % (command, run["cwd"]))
+    register_root(root)
     emit({"ok": True, "project_root": root, "command": command, "cwd": run["cwd"],
           "max_fixes": run["max_fixes"], "max_wall_minutes": config["max_wall_minutes"],
           "fixer_model": config.get("fixer_model")})
@@ -1054,6 +1055,7 @@ def cmd_lock(args):
         "fix": args.fix, "error": args.error, "locked_at": time.time(),
     }
     write_json(lock_path, lock)
+    register_root(root)
     append_log(root, "lock %s fix=%r" % (lock["path"], args.fix))
     emit({"ok": True, "locked": lock["path"], "caps": caps})
     return 0
@@ -1194,6 +1196,7 @@ def cmd_summary(args):
             handle.write(text)
     except OSError:
         pass
+    unregister_root(root)
     run_path = os.path.join(state_dir(root), "run.json")
     run = read_json(run_path)
     if run:
@@ -1319,6 +1322,67 @@ def lock_above(target):
         if parent == directory:
             return None
         directory = parent
+
+
+def lock_registry(env=None):
+    """The directory where `lock` records which project root holds a lock, so the hook finds a lock taken
+    with --project from a session whose working directory is another tree (one small file per root)."""
+    env = os.environ if env is None else env
+    return env.get("SUSHIBUILD_LOCK_REGISTRY") or os.environ.get("SUSHIBUILD_LOCK_REGISTRY") or os.path.join(os.path.expanduser("~"), ".sushi", "state",
+                                                                "sushibuild-locks")
+
+
+def register_root(root):
+    """Record root in the registry (begin, lock): best effort, the hook still reads its own root."""
+    try:
+        os.makedirs(lock_registry(), exist_ok=True)
+        write_json(registry_entry(root), {"root": os.path.realpath(root)})
+    except OSError:
+        pass
+
+
+def unregister_root(root):
+    try:
+        os.remove(registry_entry(root))
+    except OSError:
+        pass
+
+
+def registered_roots(env=None):
+    """The project roots of the SushiBuild runs in progress, as begin and lock recorded them."""
+    roots = []
+    directory = lock_registry(env)
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError:
+        return roots
+    for name in names:
+        entry = read_json(os.path.join(directory, name))
+        if isinstance(entry, dict) and isinstance(entry.get("root"), str) and os.path.isdir(entry["root"]):
+            roots.append(entry["root"])
+    return roots
+
+
+def registry_entry(root, env=None):
+    import hashlib
+    name = hashlib.sha256(os.path.realpath(root).encode("utf-8")).hexdigest()[:24] + ".json"
+    return os.path.join(lock_registry(env), name)
+
+
+def held_locks(root, env=None):
+    """(root, lock) for every lock held now: the hook's own root first, then each root the registry names
+    whose fixlock.json still exists (an entry whose lock is gone is ignored)."""
+    found = []
+    seen = set()
+    for candidate in [root] + registered_roots(env):
+        key = os.path.realpath(candidate)
+        if key in seen:
+            continue
+        seen.add(key)
+        lock = read_json(os.path.join(candidate, *STATE_PARTS + ("fixlock.json",)))
+        if lock:
+            found.append((candidate, lock))
+    return found
 
 
 def is_within(path, directory):
@@ -1461,7 +1525,19 @@ def hook_decision(payload, env=None):
     config = load_config(root)
     is_fixer = agent_matches(agent_type, config["fixer_agent_types"])
     is_build = agent_matches(agent_type, config["build_agent_types"])
-    lock = read_json(os.path.join(root, *STATE_PARTS + ("fixlock.json",)))
+    held = held_locks(root, env)
+    # The hook's own root's lock, else one taken with --project elsewhere (the registry).
+    lock = held[0][1] if held else None
+
+    def held_for(target):
+        for _, candidate in held:
+            if same_file(target, candidate):
+                return candidate
+        return None
+
+    def in_some_state(target):
+        return any(is_within(target, os.path.join(candidate_root, *STATE_PARTS))
+                   for candidate_root in [root] + registered_roots(env))
     # Fallback for hosts that send no agent_type: while a lock is held, any subagent edit is
     # treated as the fixer's.
     fallback = (not agent_type) and bool(agent_id) and bool(lock)
@@ -1469,7 +1545,7 @@ def hook_decision(payload, env=None):
     if tool == "Read":
         if is_fixer:
             raw = tool_input.get("file_path") or ""
-            if lock and raw and same_file(resolve_path(raw, cwd), lock):
+            if raw and held_for(resolve_path(raw, cwd)):
                 return None
             if raw and lock_above(resolve_path(raw, cwd)):
                 return None
@@ -1488,13 +1564,13 @@ def hook_decision(payload, env=None):
             if not raw:
                 return deny("SushiBuild: the fixer may edit only %s." % lock.get("path"))
             target = resolve_path(raw, cwd)
-            if same_file(target, lock):
+            if held_for(target):
                 return None
             return deny("SushiBuild: the fixer may edit only the locked file %s, not %s. "
                         "If the fix needs another file, stop and report that it is not a one-file fix."
                         % (lock.get("path"), raw))
         if is_build:
-            if raw and is_within(resolve_path(raw, cwd), os.path.join(root, *STATE_PARTS)):
+            if raw and in_some_state(resolve_path(raw, cwd)):
                 return None
             return deny("SushiBuild: the build triage agent does not edit code. Route small fixes to the "
                         "sushi-fixer agent; it may write only under .sushi/state/sushibuild/.")
