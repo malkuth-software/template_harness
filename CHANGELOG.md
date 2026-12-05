@@ -16,7 +16,9 @@ and new form. Provisional rows there may change without an entry.
   `compiler_identity.py` and `build_environment.py`'s cache check read the
   same SDK (`macos_sdk.py`) instead of `xcrun --show-sdk-version`, so a
   cache's SDK is the build's. The minimum OS stays 14.0. Tests:
-  `harness/test_macos_sdk.py`.
+  `harness/test_macos_sdk.py`. The macOS CI jobs (bootstrap, runtime-release,
+  harness-native) set `DEVELOPER_DIR` to Xcode 16.4 (SDK 15.5) on the
+  `macos-15` image, whose default Xcode may move to 26.
 
 ### Fixed
 - The LLVM runtimes' cache key names only what goes into a runtime

@@ -284,6 +284,9 @@ jobs:
       path: ${{ steps.name.outputs.path }}
       identity: ${{ steps.compiler.outputs.identity }}
     env:
+      # macOS builds use the macOS 15 SDK (owner ruling, 2026-12-04); the image's
+      # default Xcode may move to 26, so name Xcode 16.4 (SDK 15.5) explicitly.
+      DEVELOPER_DIR: ${{ startsWith(inputs.runner, 'macos') && '/Applications/Xcode_16.4.app/Contents/Developer' || '' }}
       HARNESS_WORKSPACE: ${{ github.workspace }}
       HARNESS_PROJECT: ${{ github.workspace }}/${{ inputs.project }}
       HARNESS_ROOT: ${{ github.workspace }}/${{ inputs.harness_path }}
@@ -416,6 +419,9 @@ jobs:
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     env:
+      # macOS builds use the macOS 15 SDK (owner ruling, 2026-12-04); the image's
+      # default Xcode may move to 26, so name Xcode 16.4 (SDK 15.5) explicitly.
+      DEVELOPER_DIR: ${{ startsWith(inputs.runner, 'macos') && '/Applications/Xcode_16.4.app/Contents/Developer' || '' }}
       HARNESS_WORKSPACE: ${{ github.workspace }}
       HARNESS_PROJECT: ${{ github.workspace }}/${{ inputs.project }}
       HARNESS_ROOT: ${{ github.workspace }}/${{ inputs.harness_path }}

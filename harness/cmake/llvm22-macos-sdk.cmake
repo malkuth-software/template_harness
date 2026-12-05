@@ -4,7 +4,7 @@
 # in the folders (a versioned folder before the unversioned MacOSX15.sdk,
 # which counts as 15.0); none found stops the configure, naming the folders
 # searched. It never falls back to another major version.
-# tests/macos_sdk_test.cmake checks it with cmake -P over made-up folders.
+# harness/test_macos_sdk.py checks it with cmake -P over made-up folders.
 function(harness_macos_sdk out override)
     if(override)
         if(NOT EXISTS "${override}/SDKSettings.json" AND NOT EXISTS "${override}/SDKSettings.plist")
