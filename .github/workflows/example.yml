@@ -169,7 +169,7 @@ jobs:
   # with the pinned arm64 LLVM. Not in the coverage list until it is green (D7).
   native-windows-arm64:
     needs: coverage
-    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'checkpoint/')) }}
+    if: ${{ !cancelled() && needs.coverage.outputs.covered != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'checkpoint/')) }}
     permissions:
       contents: read
       actions: read

@@ -364,6 +364,12 @@ class WorkflowTests(unittest.TestCase):
                 self.assertIn('      actions: read\n', job)
                 self.assertIn('      hand_cache_to_main: true\n', job)
                 self.assertIn('      main_cache_run: ${{ needs.coverage.outputs.producer-run }}\n', job)
+            elif name == 'native-windows-arm64':
+                # The coverage skip, then D7's gate (checkpoint pull requests, the
+                # schedule and dispatch) until windows-arm64 is green.
+                gate: str = SKIP[:-len(' }}')] + " && (github.event_name == 'schedule'"
+                self.assertIn('    ' + gate, job, name)
+                self.assertIn("startsWith(github.head_ref, 'checkpoint/')) }}\n", job, name)
             else:
                 self.assertIn('    ' + SKIP + '\n', job, name)
 
