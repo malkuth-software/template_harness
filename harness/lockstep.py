@@ -102,6 +102,7 @@ import time
 from typing import Any, BinaryIO
 
 import lock as harness_lock
+import macos_sdk
 
 DEFAULT_REPOSITORY: str = 'https://github.com/malkuth-software/gui_forms.git'
 ROOT_VARIABLE: str = 'HARNESS_LOCKSTEP_ROOT'
@@ -393,7 +394,8 @@ def toolchain_identity(compiler: Path) -> str:
     values: list[str] = [file_sha256(compiler), host_platform.machine(),
                          subprocess.check_output([str(compiler), '--version'], text=True)]
     if host_platform.system() == 'Darwin':
-        values.append(subprocess.check_output(['xcrun', '--show-sdk-version'], text=True))
+        # The SDK builds use (macos_sdk.py: macOS 15), as xcrun printed it, line end included.
+        values.append(macos_sdk.pinned_sdk_version() + '\n')
     result: str = hashlib.sha256('\n'.join(values).encode('utf-8')).hexdigest()
     return result
 

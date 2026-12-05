@@ -38,6 +38,9 @@ class RuntimeManifestTests(unittest.TestCase):
         self.sdk: str = "15.5"
         self.compiler: Path = self.root / 'clang++'
         self.compiler.write_bytes(b'compiler binary')
+        pinned = mock.patch('macos_runtime_manifest.macos_sdk.pinned_sdk_version', side_effect=lambda: self.sdk)
+        pinned.start()
+        self.addCleanup(pinned.stop)
 
     def tearDown(self) -> None:
         self.directory.cleanup()
