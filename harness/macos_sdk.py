@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 
 SDK_NAME: re.Pattern[str] = re.compile(r'^MacOSX(15(?:\.[0-9]+)*)\.sdk$')
 OVERRIDE: str = 'HARNESS_MACOS_SDK'
@@ -84,4 +85,5 @@ def pinned_sdk_version() -> str:
 
 
 if __name__ == '__main__':
-    print(pinned_sdk())
+    # --version prints the pinned SDK's version (gui_forms tools/sdk_manifest.py), else its path.
+    print(pinned_sdk_version() if '--version' in sys.argv[1:] else pinned_sdk())
