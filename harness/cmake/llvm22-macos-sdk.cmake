@@ -40,3 +40,47 @@ function(harness_macos_sdk out override)
     endif()
     set(${out} "${chosen}" PARENT_SCOPE)
 endfunction()
+
+# harness_macos_sdk_pin(<sdk> <description>): builds against <sdk> from now on,
+# in an existing build tree too. CMAKE_OSX_SYSROOT is set in the cache (forced,
+# with <description> as its help), and the SDK is recorded there as
+# HARNESS_MACOS_SDK_RESOLVED. When the record is another SDK, or there is none,
+# every cached path inside another SDK (a find_library or find_path result
+# such as AppKit's, CoreText's, OpenGL's or liblzma's, kept from a configure
+# against the newest SDK) is dropped, so the lookups run again against <sdk>;
+# a cached path outside any SDK is kept. Needs a cache: llvm22.cmake calls it,
+# never a cmake -P script. harness/test_macos_sdk.py checks it over a
+# configure of a project of no language.
+function(harness_macos_sdk_pin sdk description)
+    get_property(previous CACHE HARNESS_MACOS_SDK_RESOLVED PROPERTY VALUE)
+    if(NOT previous STREQUAL sdk)
+        string(LENGTH "${sdk}/" inside_length)
+        set(dropped "")
+        get_cmake_property(entries CACHE_VARIABLES)
+        foreach(entry IN LISTS entries)
+            if(entry STREQUAL "CMAKE_OSX_SYSROOT" OR entry MATCHES "^HARNESS_MACOS_SDK")
+                continue()
+            endif()
+            get_property(type CACHE "${entry}" PROPERTY TYPE)
+            if(NOT type MATCHES "^(FILEPATH|PATH|UNINITIALIZED)$")
+                continue()
+            endif()
+            get_property(value CACHE "${entry}" PROPERTY VALUE)
+            if(NOT value MATCHES "\\.sdk(/|$)" OR value STREQUAL sdk)
+                continue()
+            endif()
+            string(SUBSTRING "${value}" 0 ${inside_length} head)
+            if(head STREQUAL "${sdk}/")
+                continue()
+            endif()
+            unset(${entry} CACHE)
+            list(APPEND dropped "${entry}")
+        endforeach()
+        if(previous AND dropped)
+            string(REPLACE ";" ", " named "${dropped}")
+            message(STATUS "macOS SDK changed from ${previous} to ${sdk}: looking up ${named} again")
+        endif()
+    endif()
+    set(HARNESS_MACOS_SDK_RESOLVED "${sdk}" CACHE INTERNAL "The macOS SDK this build tree was configured against")
+    set(CMAKE_OSX_SYSROOT "${sdk}" CACHE PATH "${description}" FORCE)
+endfunction()

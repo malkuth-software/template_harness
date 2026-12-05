@@ -110,7 +110,9 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     endif()
     include("${CMAKE_CURRENT_LIST_DIR}/llvm22-macos-sdk.cmake")
     harness_macos_sdk(_harness_sdk "${_harness_sdk_override}" ${_harness_sdk_folders})
-    set(CMAKE_OSX_SYSROOT "${_harness_sdk}" CACHE PATH "macOS SDK (harness/cmake/llvm22.cmake: macOS 15 unless HARNESS_MACOS_SDK)" FORCE)
+    # In a build tree configured against another SDK, the cached library and
+    # framework paths of that SDK are dropped and looked up again.
+    harness_macos_sdk_pin("${_harness_sdk}" "macOS SDK (harness/cmake/llvm22.cmake: macOS 15 unless HARNESS_MACOS_SDK)")
     list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES HARNESS_MACOS_SDK)
     set(CMAKE_OSX_ARCHITECTURES arm64 CACHE STRING "Supported Apple architecture")
     set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0 CACHE STRING "Minimum supported macOS")

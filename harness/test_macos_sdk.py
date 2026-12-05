@@ -2,7 +2,9 @@
 run under cmake -P over made-up SDK folders, and its Python twin
 (harness/macos_sdk.py) over the same folders: the newest MacOSX15.x.sdk is
 taken, a versioned folder before MacOSX15.sdk, the 26 SDKs never; none
-stops with a message naming the folders; HARNESS_MACOS_SDK overrides it."""
+stops with a message naming the folders; HARNESS_MACOS_SDK overrides it.
+harness_macos_sdk_pin, over a configure of a project of no language, drops
+the cached paths of another SDK from a build tree and keeps the rest."""
 from __future__ import annotations
 from pathlib import Path
 import shutil
@@ -93,6 +95,86 @@ class MacOSSdkTests(unittest.TestCase):
             result = run_rules([], empty.as_posix())
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('isnotamacOSSDKfolder', ''.join(result.stderr.split()))
+
+
+def configure_pin(build: Path, new: Path, seeds: dict[str, str]) -> dict[str, str]:
+    """Configures a project of no language in `build` (kept between calls, as a
+    build tree is) that pins `new` with harness_macos_sdk_pin, the cache seeded
+    with `seeds` (NAME:TYPE to value); returns the cache as NAME to value."""
+    source: Path = build.parent / 'source'
+    source.mkdir(parents=True, exist_ok=True)
+    (source / 'CMakeLists.txt').write_text(
+        'cmake_minimum_required(VERSION 3.25)\n'
+        f'include("{RULES.as_posix()}")\n'
+        f'harness_macos_sdk_pin("{new.as_posix()}" "probe")\n'
+        'project(probe NONE)\n', encoding='utf-8')
+    command: list[str] = [CMAKE, '-S', str(source), '-B', str(build)]
+    command += [f'-D{name}={value}' for name, value in seeds.items()]
+    result = subprocess.run(command, capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise AssertionError(result.stdout + result.stderr)
+    cache: dict[str, str] = {}
+    for line in (build / 'CMakeCache.txt').read_text(encoding='utf-8').splitlines():
+        if not line or line.startswith(('#', '//')) or '=' not in line:
+            continue
+        key, value = line.split('=', 1)
+        cache[key.split(':', 1)[0]] = value
+    return cache
+
+
+@unittest.skipIf(CMAKE is None, 'cmake is not installed')
+class SdkPinTests(unittest.TestCase):
+    """A build tree configured against another SDK drops that SDK's cached
+    library and framework paths, so find_library looks them up again."""
+
+    def test_a_changed_sdk_drops_the_old_sdks_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            old: Path = sdk(Path(scratch) / 'sdks', 'MacOSX26.5.sdk')
+            new: Path = sdk(Path(scratch) / 'sdks', 'MacOSX15.4.sdk')
+            build: Path = Path(scratch) / 'build'
+            cache = configure_pin(build, new, {
+                'HARNESS_MACOS_SDK_RESOLVED:INTERNAL': old.as_posix(),
+                'CMAKE_OSX_SYSROOT:PATH': old.as_posix(),
+                'APPKIT_FRAMEWORK:FILEPATH': f'{old.as_posix()}/System/Library/Frameworks/AppKit.framework',
+                'LZMA_LIBRARY:FILEPATH': f'{old.as_posix()}/usr/lib/liblzma.tbd',
+                'GL_INCLUDE_DIR:PATH': f'{old.as_posix()}/System/Library/Frameworks/OpenGL.framework/Headers',
+                'OWN_LIBRARY:FILEPATH': '/opt/own/lib/libown.a',
+                'NOTE:STRING': f'{old.as_posix()}/usr/lib',
+            })
+            self.assertEqual(cache['CMAKE_OSX_SYSROOT'], new.as_posix())
+            self.assertEqual(cache['HARNESS_MACOS_SDK_RESOLVED'], new.as_posix())
+            for dropped in ('APPKIT_FRAMEWORK', 'LZMA_LIBRARY', 'GL_INCLUDE_DIR'):
+                self.assertNotIn(dropped, cache)
+            self.assertEqual(cache['OWN_LIBRARY'], '/opt/own/lib/libown.a')
+            self.assertEqual(cache['NOTE'], f'{old.as_posix()}/usr/lib')
+
+    def test_the_same_sdk_keeps_its_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            new: Path = sdk(Path(scratch) / 'sdks', 'MacOSX15.4.sdk')
+            build: Path = Path(scratch) / 'build'
+            appkit: str = f'{new.as_posix()}/System/Library/Frameworks/AppKit.framework'
+            cache = configure_pin(build, new, {
+                'HARNESS_MACOS_SDK_RESOLVED:INTERNAL': new.as_posix(),
+                'APPKIT_FRAMEWORK:FILEPATH': appkit,
+            })
+            self.assertEqual(cache['APPKIT_FRAMEWORK'], appkit)
+            # A second configure of the same tree keeps it too.
+            cache = configure_pin(build, new, {})
+            self.assertEqual(cache['APPKIT_FRAMEWORK'], appkit)
+
+    def test_a_tree_with_no_record_drops_other_sdks_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as scratch:
+            old: Path = sdk(Path(scratch) / 'clt', 'MacOSX.sdk')
+            new: Path = sdk(Path(scratch) / 'sdks', 'MacOSX15.4.sdk')
+            build: Path = Path(scratch) / 'build'
+            kept: str = f'{new.as_posix()}/usr/lib/libz.tbd'
+            cache = configure_pin(build, new, {
+                'CORETEXT_FRAMEWORK:FILEPATH': f'{old.as_posix()}/System/Library/Frameworks/CoreText.framework',
+                'Z_LIBRARY:FILEPATH': kept,
+            })
+            self.assertNotIn('CORETEXT_FRAMEWORK', cache)
+            self.assertEqual(cache['Z_LIBRARY'], kept)
+            self.assertEqual(cache['HARNESS_MACOS_SDK_RESOLVED'], new.as_posix())
 
 
 class PythonTwinTests(unittest.TestCase):
