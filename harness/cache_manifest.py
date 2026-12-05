@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 import build_environment
+import macos_sdk
 import native_tests
 import project
 import windows_toolchain
@@ -74,7 +75,7 @@ def main() -> None:
         'native_options': product.native_options_for(sys.argv[1]),
         'validation': 'provider CTest passed; consumer compilation and tests remain required'}
     if sys.argv[1] == 'macos-arm64':
-        manifest['sdk_version'] = subprocess.check_output(['xcrun', '--show-sdk-version'], text=True).strip()
+        manifest['sdk_version'] = macos_sdk.pinned_sdk_version()
         runtime: Path = Path(os.environ[product.variable('LLVM_RUNTIME')])
         manifest['runtime'] = json.loads((runtime / 'runtime-manifest.json').read_text(encoding='utf-8'))
         manifest['runtime_layout'] = '.build/toolchain/llvm-22.1.8-macos14'

@@ -29,6 +29,7 @@ import sys
 from typing import TextIO
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import macos_sdk  # noqa: E402
 import pinned_lld  # noqa: E402
 
 VERSION: str = '22.1.8'
@@ -86,12 +87,13 @@ def main() -> None:
         raise RuntimeError('clang is missing')
     compiler_hash: str = hashlib.sha256(Path(compiler_path).read_bytes()).hexdigest()
     commands: list[list[str]] = [['clang', '--version'], ['ccache', '--version']]
-    if platform.system() == 'Darwin':
-        commands.append(['xcrun', '--show-sdk-version'])
     values: list[str] = [compiler_hash, os.environ.get('ImageVersion', ''), platform.machine()]
     command: list[str]
     for command in commands:
         values.append(subprocess.check_output(command, text=True))
+    if platform.system() == 'Darwin':
+        # The SDK the build uses (macos_sdk.py), as xcrun printed it, line end included.
+        values.append(macos_sdk.pinned_sdk_version() + '\n')
     linker: Path | None = None if platform.system() == 'Darwin' else find_linker(Path(compiler_path), platform.system())
     linker_release: str = 'none'
     if platform.system() == 'Darwin':

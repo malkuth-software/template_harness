@@ -68,8 +68,14 @@ configure without the static runtime archives. Load `.ci/local-build-env.sh`,
 which names the restored runtime, or build it:
 `python3 template_harness/harness/restore_local.py runtime --platform linux-x64`.
 
+**"The harness builds macOS against the macOS 15 SDK and found no MacOSX15*.sdk ..."**
+from `llvm22.cmake`. Install the Command Line Tools for macOS 15 (they keep
+`MacOSX15.x.sdk` beside newer SDKs) or an Xcode that carries it. To build
+against another SDK on purpose, set `HARNESS_MACOS_SDK` to its folder; a
+cache filled with another SDK misses on every system header.
+
 **libclang finds no system headers on macOS.** Set
-`SDKROOT="$(xcrun --show-sdk-path)"` in the build environment; the AST
+`SDKROOT="$(python3 template_harness/harness/macos_sdk.py)"` (the SDK the build uses) in the build environment; the AST
 reader needs it.
 
 ## Caches

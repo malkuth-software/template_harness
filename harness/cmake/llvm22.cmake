@@ -89,9 +89,29 @@ if(NOT DEFINED CMAKE_PROJECT_INCLUDE)
 endif()
 
 if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
-    execute_process(COMMAND xcrun --show-sdk-path OUTPUT_VARIABLE _harness_sdk
-                    OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-    set(CMAKE_OSX_SYSROOT "${_harness_sdk}" CACHE PATH "Selected Xcode SDK")
+    # The SDK is pinned to macOS 15 (owner ruling, 2026-12-04): the newest
+    # SDK (26 on a current Xcode) gives apps the macOS 26 window design.
+    # llvm22-macos-sdk.cmake takes the newest MacOSX15.x.sdk in the Command
+    # Line Tools' SDKs folder or the selected Xcode's macOS platform (a
+    # versioned folder before the unversioned MacOSX15.sdk); xcrun --sdk does
+    # not see the Command Line Tools' extra SDKs. Missing, configure stops: it
+    # never falls back to the newest SDK. HARNESS_MACOS_SDK (cache or
+    # environment) names another SDK folder, for a deliberate change; the
+    # minimum OS stays 14.0 whatever the SDK.
+    set(_harness_sdk_override "${HARNESS_MACOS_SDK}")
+    if(NOT _harness_sdk_override AND DEFINED ENV{HARNESS_MACOS_SDK})
+        set(_harness_sdk_override "$ENV{HARNESS_MACOS_SDK}")
+    endif()
+    set(_harness_sdk_folders "/Library/Developer/CommandLineTools/SDKs")
+    execute_process(COMMAND xcode-select -p OUTPUT_VARIABLE _harness_developer
+                    OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE _harness_developer_status)
+    if(_harness_developer_status EQUAL 0 AND _harness_developer)
+        list(APPEND _harness_sdk_folders "${_harness_developer}/Platforms/MacOSX.platform/Developer/SDKs")
+    endif()
+    include("${CMAKE_CURRENT_LIST_DIR}/llvm22-macos-sdk.cmake")
+    harness_macos_sdk(_harness_sdk "${_harness_sdk_override}" ${_harness_sdk_folders})
+    set(CMAKE_OSX_SYSROOT "${_harness_sdk}" CACHE PATH "macOS SDK (harness/cmake/llvm22.cmake: macOS 15 unless HARNESS_MACOS_SDK)" FORCE)
+    list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES HARNESS_MACOS_SDK)
     set(CMAKE_OSX_ARCHITECTURES arm64 CACHE STRING "Supported Apple architecture")
     set(CMAKE_OSX_DEPLOYMENT_TARGET 14.0 CACHE STRING "Minimum supported macOS")
     if(DEFINED ENV{HARNESS_ENV_PREFIX})

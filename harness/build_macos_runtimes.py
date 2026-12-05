@@ -17,12 +17,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 import subprocess
 import urllib.request
 
 from macos_runtime_manifest import VERSION, SOURCE_SHA256, description
+import macos_sdk
 import runtime_recipe
 
 
@@ -59,7 +61,7 @@ def main() -> None:
     if len(entries) > 5:
         run(entries)
     build: Path = work / 'build'
-    sysroot: str = subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip()
+    sysroot: str = str(macos_sdk.pinned_sdk())
     run(['cmake', '-S', str(source / 'runtimes'), '-B', str(build), '-DCMAKE_OSX_SYSROOT=' + sysroot,
          '-DCMAKE_INSTALL_PREFIX=' + str(prefix)] + runtime_recipe.macos_options())
     run(['cmake', '--build', str(build), '--parallel', str(args.jobs)])

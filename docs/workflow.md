@@ -144,7 +144,7 @@ coordination files). What it needed:
   - one `CCACHE_DIR` with `CCACHE_BASEDIR` at the workspaces' common root,
     so every workspace hits the same entries (a second workspace built in
     24 s at 99% hits after a 271 s cold build);
-  - on macOS, `SDKROOT="$(xcrun --show-sdk-path)"` (libclang, used by the
+  - on macOS, `SDKROOT="$(python3 template_harness/harness/macos_sdk.py)"` (libclang, used by the
     AST reader, finds no system headers without it) and a resolved
     `TMPDIR` (`/var` is a link to `/private/var`, and path comparisons
     differ).

@@ -46,6 +46,7 @@ import shutil
 import subprocess
 from typing import Any, BinaryIO
 
+import macos_sdk
 import project
 
 BUILD_ENVIRONMENT_RECORD: str = '.ci/local-build-env.json'
@@ -183,8 +184,11 @@ def compatibility(manifest: dict[str, Any], platform: str, environment: dict[str
                             + '): every object misses')
     sdk: str = str(manifest.get('sdk_version', ''))
     if platform == 'macos-arm64' and sdk and shutil.which('xcrun') is not None:
-        local: str = subprocess.run(['xcrun', '--show-sdk-version'], capture_output=True, text=True,
-                                    check=False).stdout.strip()
+        try:
+            local: str = macos_sdk.pinned_sdk_version()
+        except (RuntimeError, OSError, ValueError, subprocess.CalledProcessError) as missing:
+            local = ''
+            problems.append('no macOS SDK the harness builds with: ' + str(missing))
         if local and local != sdk:
             problems.append('the cache was filled with the macOS ' + sdk + ' SDK and this machine has ' + local
                             + ': every object that includes a system header misses')

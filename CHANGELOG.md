@@ -6,6 +6,18 @@ and new form. Provisional rows there may change without an entry.
 
 ## Unreleased
 
+### Changed
+- macOS builds use the macOS 15 SDK, not the newest (owner ruling,
+  2026-12-04; the 26 SDK gives apps the macOS 26 window design):
+  `llvm22.cmake` takes the newest `MacOSX15.x.sdk` in the Command Line Tools'
+  or the selected Xcode's SDKs folder (`llvm22-macos-sdk.cmake`) and stops
+  when there is none, with no fallback; `HARNESS_MACOS_SDK` names another SDK
+  folder. `build_macos_runtimes.py`, `cache_manifest.py`'s `sdk_version`,
+  `compiler_identity.py` and `build_environment.py`'s cache check read the
+  same SDK (`macos_sdk.py`) instead of `xcrun --show-sdk-version`, so a
+  cache's SDK is the build's. The minimum OS stays 14.0. Tests:
+  `harness/test_macos_sdk.py`.
+
 ### Fixed
 - The LLVM runtimes' cache key names only what goes into a runtime
   (`runtime_recipe.py`: the LLVM source, the build options, the target, the
