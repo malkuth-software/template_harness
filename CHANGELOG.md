@@ -25,8 +25,10 @@ and new form. Provisional rows there may change without an entry.
   `HARNESS_WINDOWS_NATIVE_ARCH`. The compiler cache is named by the target
   (`gui-forms-cache-windows-arm64.tar.gz`); the toolchain archive keeps
   `windows-x64`, the platform of its programs. `cmake/llvm22-windows-target.cmake`
-  sets the triple and `CMAKE_SYSTEM_PROCESSOR` (and `CMAKE_SYSTEM_NAME`
-  only for a cross build); `cmake/llvm22-windows-arm64.cmake` is the
+  sets the triple and `CMAKE_SYSTEM_PROCESSOR`, and `CMAKE_SYSTEM_NAME` for
+  every build but x64 on an x64 host (CMake keeps a toolchain's processor
+  only with a system name; a native arm64 build sets `CMAKE_CROSSCOMPILING`
+  FALSE); `cmake/llvm22-windows-arm64.cmake` is the
   toolchain file for the triple. `win_syntax_check.py --arch arm64`. Tests:
   `harness/test_windows_target.py`, `harness/test_windows_toolchain.py`
   (`NativeCompilerTests`).

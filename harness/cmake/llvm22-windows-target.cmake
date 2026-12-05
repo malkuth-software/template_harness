@@ -15,10 +15,14 @@
 # CMAKE_SYSTEM_PROCESSOR is set explicitly: on an arm64 host cmake.exe from
 # the CLANG64 tree is an x64 program under emulation and would report AMD64,
 # and the products branch on it (hardening, import-library machine, Skia's
-# trap instruction). CMAKE_SYSTEM_NAME is set only for a cross build (the
-# host's native machine is not the target's, or the host is not Windows):
-# setting it marks the build as cross compiling, so a native build leaves it
-# unset and still runs what it builds (the form compiler, the tests).
+# trap instruction). CMake keeps a toolchain's processor only when the
+# toolchain also sets CMAKE_SYSTEM_NAME; otherwise it replaces it with the
+# host's (CMakeDetermineSystem.cmake, "Build for the host platform and
+# architecture by default"). So CMAKE_SYSTEM_NAME is set for every build but
+# the x64 build on an x64 Windows host (left exactly as before), and setting
+# it would mark the build as cross compiling, so a native arm64 build sets
+# CMAKE_CROSSCOMPILING FALSE itself (and the host's system version) and still
+# runs what it builds (the form compiler, the tests).
 set(_harness_windows_arch "${HARNESS_WINDOWS_ARCH}")
 if(NOT _harness_windows_arch AND DEFINED ENV{HARNESS_WINDOWS_ARCH})
     set(_harness_windows_arch "$ENV{HARNESS_WINDOWS_ARCH}")
@@ -53,4 +57,10 @@ set(CMAKE_CXX_COMPILER_TARGET "${_harness_windows_triple}")
 set(CMAKE_SYSTEM_PROCESSOR "${_harness_windows_processor}")
 if(NOT CMAKE_HOST_WIN32 OR NOT _harness_windows_arch STREQUAL _harness_windows_native)
     set(CMAKE_SYSTEM_NAME Windows)
+elseif(NOT _harness_windows_arch STREQUAL "x64")
+    set(CMAKE_SYSTEM_NAME Windows)
+    set(CMAKE_CROSSCOMPILING FALSE)
+    if(NOT DEFINED CMAKE_SYSTEM_VERSION)
+        set(CMAKE_SYSTEM_VERSION "${CMAKE_HOST_SYSTEM_VERSION}")
+    endif()
 endif()
