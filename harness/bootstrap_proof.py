@@ -102,7 +102,7 @@ import lock
 import project
 
 RUNS: tuple[str, ...] = ('first', 'again')
-PLATFORMS: tuple[str, ...] = ('windows-x64', 'macos-arm64', 'linux-x64', 'linux-arm64')
+PLATFORMS: tuple[str, ...] = ('windows-x64', 'windows-arm64', 'macos-arm64', 'linux-x64', 'linux-arm64')
 HARNESS_DIRECTORY: str = 'template_harness'
 # restore_local.CACHE_RECORD (test_bootstrap_proof checks that the two agree).
 CACHE_RECORD: str = '.ci/local-cache.json'
@@ -613,7 +613,7 @@ def first_failures(lines: list[str], platform: str, notes_branch: str, locked: b
     for pattern in (PRODUCT_CLONED, NOTES_CLONED, worktree_pattern(notes_branch, 'adding the worktree'),
                     harness, FINISHED):
         require(lines, pattern, failures)
-    if platform == 'windows-x64':
+    if platform.startswith('windows-'):
         require(lines, TOOLCHAIN_RESTORED, failures)
     if platform.startswith('macos-') and not any_matching(lines, (RUNTIME_STEP, RUNTIME_IN_PLACE)):
         failures.append('the log names no macOS runtime step (' + repr(RUNTIME_STEP.pattern) + ') and no runtime in '
@@ -639,7 +639,7 @@ def again_failures(lines: list[str], platform: str, notes_branch: str, before: B
     else:
         forbid(lines, HARNESS_FETCHED, failures)
         forbid(lines, TOOLCHAIN_RESTORED, failures)
-        if platform == 'windows-x64':
+        if platform.startswith('windows-'):
             require(lines, TOOLCHAIN_IN_PLACE, failures)
     if platform.startswith('macos-'):
         require(lines, RUNTIME_IN_PLACE, failures)

@@ -26,7 +26,9 @@ name: Harness native build
 # Per host:
 # - Windows: the CLANG64 toolchain the project's [toolchain] repository
 #   publishes, restored without MSYS2 mirrors (harness/windows_toolchain.py);
-#   it puts msys2.cmd on PATH, so shell 'msys2 {0}' works after it.
+#   it puts msys2.cmd on PATH, so shell 'msys2 {0}' works after it. On
+#   windows-11-arm (platform windows-arm64) restore adds the pinned native
+#   arm64 LLVM (harness/windows_llvm_native.json) ahead of CLANG64's clang.
 # - macOS: Homebrew's llvm@22, the patched ld64.lld harness/toolchain.lock
 #   pins (LLVM 22.1.8 with llvm/llvm-project PR #225055, docs/patched-linker.md;
 #   fetched from its public release and checked by harness/pinned_lld.py,
@@ -83,7 +85,7 @@ on:
         type: string
         required: true
       platform:
-        description: windows-x64, macos-arm64, linux-x64 or linux-arm64
+        description: windows-x64, windows-arm64, macos-arm64, linux-x64 or linux-arm64
         type: string
         required: true
       shell:
@@ -421,6 +423,9 @@ jobs:
       HARNESS_ROOT: ${{ github.workspace }}/${{ inputs.harness_path }}
       # Outside every checkout, so nothing built there shows up as a source change.
       HARNESS_CACHE: ${{ github.workspace }}/.harness-cache
+      # The Windows target (harness/windows_target.py, cmake/llvm22-windows-target.cmake): named,
+      # never read from the host, whose x64 tools run emulated on windows-11-arm.
+      HARNESS_WINDOWS_ARCH: ${{ inputs.platform == 'windows-arm64' && 'arm64' || (inputs.platform == 'windows-x64' && 'x64' || '') }}
       OBJCXX: clang++
       CC: clang
       CXX: clang++

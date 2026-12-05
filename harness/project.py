@@ -511,7 +511,7 @@ def checkpoint_table(value: Any) -> CheckpointTable | None:
 
 
 # The platform names a [bootstrap.<platform>] table may use (harness/bootstrap.py PLATFORMS).
-BOOTSTRAP_PLATFORMS: tuple[str, ...] = ('windows-x64', 'linux-x64', 'linux-arm64', 'macos-arm64')
+BOOTSTRAP_PLATFORMS: tuple[str, ...] = ('windows-x64', 'windows-arm64', 'linux-x64', 'linux-arm64', 'macos-arm64')
 
 
 def bootstrap_platform(value: Any, platform: str) -> BootstrapPlatform:

@@ -6,6 +6,31 @@ and new form. Provisional rows there may change without an entry.
 
 ## Unreleased
 
+### Added
+- windows-arm64 (`aarch64-pc-windows-msvc`, owner 2026-12-05): the platform
+  `windows-arm64` in every platform list (`bootstrap.py`, `project.py`'s
+  `[bootstrap.<platform>]`, `restore_local.py`, `lockstep.py`,
+  `bootstrap_proof.py`, `build_environment.py`, `fetch_sdk.py`).
+  `windows_target.py` names the Windows target (triple, processor, machine
+  names) from `HARNESS_WINDOWS_ARCH` or `<env_prefix>_WINDOWS_ARCH`, else a
+  Windows host's native machine through `IsWow64Process2`, never an
+  emulated Python's `platform.machine()` (which says `AMD64` on an arm64
+  host); other hosts default to x64 as before. `windows_toolchain.py
+  restore` on an arm64 host also restores the pinned native LLVM
+  (`windows_llvm_native.json`: LLVM's official
+  `clang+llvm-22.1.8-aarch64-pc-windows-msvc.tar.xz`, sha256 and size
+  pinned; only `bin/` and `lib/clang/` kept), puts its `bin/` first in the
+  msys2 login shell (`etc/profile.d/harness-native-llvm.sh`) and sets
+  `<env_prefix>_WINDOWS_LLVM_BIN`; every restore sets
+  `HARNESS_WINDOWS_NATIVE_ARCH`. The compiler cache is named by the target
+  (`gui-forms-cache-windows-arm64.tar.gz`); the toolchain archive keeps
+  `windows-x64`, the platform of its programs. `cmake/llvm22-windows-target.cmake`
+  sets the triple and `CMAKE_SYSTEM_PROCESSOR` (and `CMAKE_SYSTEM_NAME`
+  only for a cross build); `cmake/llvm22-windows-arm64.cmake` is the
+  toolchain file for the triple. `win_syntax_check.py --arch arm64`. Tests:
+  `harness/test_windows_target.py`, `harness/test_windows_toolchain.py`
+  (`NativeCompilerTests`).
+
 ### Fixed
 - The LLVM runtimes' cache key names only what goes into a runtime
   (`runtime_recipe.py`: the LLVM source, the build options, the target, the
