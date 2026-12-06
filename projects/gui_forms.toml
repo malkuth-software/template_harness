@@ -223,6 +223,12 @@ environment = { GUI_FORMS_STX_PACKAGE_DIR = "{workspace}/.ci/stx-package" }
 [bootstrap.windows-x64]
 prepare = [["{python}", "gui_forms/tools/own_runtime.py", "build", "--out", ".ci/own-runtime", "--jobs", "4"]]
 
+# windows-arm64 (aarch64-pc-windows-msvc, owner 2026-12-05): the same runtime
+# for the arm64 target, kept apart from the x64 one by its own folder and
+# own_runtime.py's architecture-keyed stamp.
+[bootstrap.windows-arm64]
+prepare = [["{python}", "gui_forms/tools/own_runtime.py", "build", "--arch", "arm64", "--out", ".ci/own-runtime-arm64", "--jobs", "4"]]
+
 [const_restrict]
 # harness/check_const_restrict.py (E3): the recorded restrict decisions,
 # maintained with the restrict changes in the GUI.Forms checkout.

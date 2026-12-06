@@ -46,7 +46,8 @@ that is unset, the build gets the harness's runtime prefix
 (<HARNESS_ENV_PREFIX>_LLVM_RUNTIME, else HARNESS_LLVM_RUNTIME), the one the
 native workflow builds or restores.
 
-On Windows, GUI.Forms builds for x86_64-pc-windows-msvc on STXlib's own
+On Windows, GUI.Forms builds for x86_64-pc-windows-msvc (windows-x64) or
+aarch64-pc-windows-msvc (windows-arm64) on STXlib's own
 runtime (cmake/llvm22-windows-msvc.cmake with GUI_FORMS_MSVC_RUNTIME=OWN),
 whose three locations GUI_FORMS_OWN_RUNTIME_SOURCE, GUI_FORMS_OWN_RUNTIME_PREFIX
 and GUI_FORMS_LIBCXX_PREFIX its build reads from the environment. When the
@@ -99,7 +100,7 @@ HERE: Path = Path(__file__).resolve().parent
 REPOSITORY_ROOT: Path = HERE.parent
 LOCK_PATH: Path = HERE / 'gui_forms.lock'
 HARNESS_TOOLCHAIN_FILE: Path = REPOSITORY_ROOT / 'harness' / 'cmake' / 'llvm22.cmake'
-PLATFORMS: tuple[str, ...] = ('windows-x64', 'macos-arm64', 'linux-x64', 'linux-arm64')
+PLATFORMS: tuple[str, ...] = ('windows-x64', 'windows-arm64', 'macos-arm64', 'linux-x64', 'linux-arm64')
 # The release's checksum list: `<sha256>  <asset name>` per line.
 CHECKSUMS_ASSET: str = 'SHA256SUMS.txt'
 MANIFEST_NAME: str = 'SDK_MANIFEST.json'
@@ -180,13 +181,39 @@ def read_lock(path: Path) -> Lock:
     return result
 
 
+def windows_native_arch() -> str:
+    """HARNESS_WINDOWS_ARCH (x64 or arm64) when set, else the machine Windows runs on, through
+    IsWow64Process2: an emulated x64 Python's platform.machine() says AMD64 on an arm64 host
+    (template_harness harness/windows_target.py)."""
+    named: str = os.environ.get('HARNESS_WINDOWS_ARCH', '').strip().lower()
+    if named in ('x64', 'arm64'):
+        return named
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL('kernel32')
+    function = getattr(kernel32, 'IsWow64Process2', None)
+    if function is not None:
+        function.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.USHORT), ctypes.POINTER(wintypes.USHORT)]
+        function.restype = wintypes.BOOL
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        process_machine: wintypes.USHORT = wintypes.USHORT(0)
+        native_machine: wintypes.USHORT = wintypes.USHORT(0)
+        if function(kernel32.GetCurrentProcess(), ctypes.byref(process_machine), ctypes.byref(native_machine)):
+            if native_machine.value == 0xAA64:
+                return 'arm64'
+            if native_machine.value == 0x8664:
+                return 'x64'
+    result: str = 'arm64' if host_platform.machine().lower() in ('arm64', 'aarch64') else 'x64'
+    return result
+
+
 def running_platform() -> str:
     """The platform name of this host, as the lock and GUI.Forms' releases spell it."""
     system: str = host_platform.system()
     machine: str = host_platform.machine().lower()
     arm: bool = machine in ('arm64', 'aarch64')
-    if system == 'Windows' and not arm:
-        return 'windows-x64'
+    if system == 'Windows':
+        return 'windows-' + windows_native_arch()
     if system == 'Darwin' and arm:
         return 'macos-arm64'
     if system == 'Linux':

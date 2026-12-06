@@ -9,11 +9,13 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from typing import Any
 
 import build_environment
 import macos_sdk
 import native_tests
 import project
+import windows_target
 import windows_toolchain
 
 
@@ -62,14 +64,17 @@ def main() -> None:
         'compiler_launchers': {'CC': 'clang', 'CXX': 'clang++', 'OBJCXX': 'clang++', 'launcher': 'ccache'},
         'runner': os.environ.get(product.variable('RUNNER'), ''),
         'runner_image_version': os.environ.get('ImageVersion', ''),
-        'architecture': platform.machine(),
+        # The built target's processor on Windows (AMD64 or ARM64; an emulated Python reports AMD64).
+        'architecture': (windows_target.current().processor if windows_target.is_windows_platform(sys.argv[1])
+                         else platform.machine()),
         'layout': {'source': product.source_dir + '/', 'build': build + '/'},
         'ccache': {'basedir': basedir, 'compiler_check': 'content',
                    'version': subprocess.check_output(['ccache', '--version'], text=True)},
         'environment': recorded_environment(),
         'compiler_location': compiler_location(compiler_path, workspace),
         'minimum_platform': '14.0' if sys.argv[1] == 'macos-arm64' else
-                            ('Windows 10 (0x0A00)' if sys.argv[1] == 'windows-x64' else 'Ubuntu 24.04'),
+                            ('Windows 10 (0x0A00)' if windows_target.is_windows_platform(sys.argv[1])
+                             else 'Ubuntu 24.04'),
         'run_id': os.environ.get('GITHUB_RUN_ID', ''),
         'profile': product.cache_profile,
         'native_options': product.native_options_for(sys.argv[1]),
@@ -83,13 +88,17 @@ def main() -> None:
         linux_runtime: Path = Path(os.environ[product.variable('LLVM_RUNTIME')])
         manifest['runtime'] = json.loads((linux_runtime / 'runtime-manifest.json').read_text(encoding='utf-8'))
         manifest['runtime_layout'] = '.build/toolchain/' + linux_runtime.name
-    if sys.argv[1] == 'windows-x64':
-        # The packaged MSYS2 tree must contain the compiler that filled this cache.
-        toolchain: dict[str, object] = json.loads(
+    if windows_target.is_windows_platform(sys.argv[1]):
+        # The packaged MSYS2 tree must contain the compiler that filled this cache, or, on an arm64
+        # host, the pinned native LLVM restored beside it (windows_toolchain.restore_native).
+        toolchain: dict[str, Any] = json.loads(
             (workspace / '.ci/windows-toolchain.json').read_text(encoding='utf-8'))
-        if toolchain['compiler_sha256'] != manifest['compiler_sha256']:
+        native_path: Path = workspace / '.ci' / windows_toolchain.LOCAL_NATIVE_MANIFEST.name
+        native: dict[str, Any] | None = (json.loads(native_path.read_text(encoding='utf-8'))
+                                         if native_path.is_file() else None)
+        if windows_toolchain.compiler_sha256(toolchain, native) != manifest['compiler_sha256']:
             raise RuntimeError('Cache compiler differs from the packaged Windows toolchain')
-        manifest['toolchain'] = windows_toolchain.cache_record(toolchain)
+        manifest['toolchain'] = windows_toolchain.cache_record(toolchain, native)
     destination: Path = workspace / 'cache-manifest.json'
     reused: Path = workspace / '.ci/reused.json'
     inputs: Path = workspace / '.ci/inputs.json'

@@ -21,6 +21,10 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # windows-arm64 runs on a schedule and on checkpoint pull requests until it
+  # is green, then on every pull request (owner, 2026-12-05, D7).
+  schedule:
+    - cron: '17 5 * * *'
 permissions:
   contents: read
 concurrency:
@@ -161,3 +165,26 @@ jobs:
       install_cache_key_files: template_harness/example_app/gui_forms.lock
       hand_cache_to_main: true
       main_cache_run: ${{ needs.coverage.outputs.producer-run }}
+  # windows-arm64 (aarch64-pc-windows-msvc) on the hosted arm64 runner, natively
+  # with the pinned arm64 LLVM. Not in the coverage list until it is green (D7).
+  native-windows-arm64:
+    needs: coverage
+    if: ${{ !cancelled() && needs.coverage.outputs.covered != 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'checkpoint/')) }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/harness-native.yml
+    with:
+      runner: windows-11-arm
+      platform: windows-arm64
+      shell: 'msys2 {0}'
+      product_path: template_harness
+      harness_path: template_harness
+      project: template_harness/projects/example_app.toml
+      linux_profile: consumer
+      build_command: python template_harness/example_app/ci_build.py --jobs 4 --allow-network-inputs
+      timeout_minutes: 50
+      install_cache_paths: |
+        .harness-cache/gui-forms-[0-9]*
+        !.harness-cache/*.work
+      install_cache_key_files: template_harness/example_app/gui_forms.lock

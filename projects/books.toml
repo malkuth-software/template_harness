@@ -90,6 +90,9 @@ skia = true
 [cache_manifest.platform_options."windows-x64"]
 skia = false
 
+[cache_manifest.platform_options."windows-arm64"]
+skia = false
+
 # harness/bootstrap.py: the notes clone (main, plus the books side branch as
 # the worktree notes-books), the in-house projects repository, and the smoke
 # build: scripts/smoke-build.py configures .build/native-<platform>/books-smoke

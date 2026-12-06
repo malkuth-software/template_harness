@@ -82,6 +82,7 @@ import macos_runtime_manifest
 import pinned_lld
 import pinned_runtime
 import project
+import windows_target
 import windows_toolchain
 
 # Releases are listed RELEASES_PER_PAGE at a time, at most RELEASE_PAGES pages: a project
@@ -97,7 +98,7 @@ MACOS_RUNTIME: str = '.build/toolchain/llvm-22.1.8-macos14'
 # digest) and the downloaded archives.
 TOOLCHAIN_DIRECTORY: str = windows_toolchain.TOOLCHAIN_DIRECTORY
 DOWNLOAD_DIRECTORY: str = '.bootstrap'
-PLATFORMS: tuple[str, ...] = ('windows-x64', 'linux-x64', 'linux-arm64', 'macos-arm64')
+PLATFORMS: tuple[str, ...] = ('windows-x64', 'windows-arm64', 'linux-x64', 'linux-arm64', 'macos-arm64')
 GITHUB_API: str = 'https://api.github.com/'
 GITHUB_DOWNLOADS: str = 'https://github.com/'
 
@@ -294,10 +295,20 @@ def restore_cache(product: project.Project, platform: str, dry_run: bool, revisi
     return tag
 
 
-def record_toolchain_path(product: project.Project, msys_root: Path) -> None:
+def record_toolchain_path(product: project.Project, msys_root: Path, dry_run: bool = False) -> None:
+    """Record the PATH directories of the Windows toolchain: on an arm64 host the native LLVM's bin/
+    first (windows_toolchain.restore_native, extracted here when missing), then CLANG64's."""
+    lines: list[str] = []
+    if not dry_run:
+        native: dict[str, Any] | None = windows_toolchain.restore_native(
+            product.workspace_root(), windows_target.windows_host_arch(),
+            product.workspace_root() / DOWNLOAD_DIRECTORY)
+        windows_toolchain.write_native_profile(msys_root, native)
+        if native is not None:
+            lines.append(native['bin'])
     record: Path = product.workspace_root() / TOOLCHAIN_PATH_RECORD
     record.parent.mkdir(parents=True, exist_ok=True)
-    lines: list[str] = [str(msys_root / 'clang64' / 'bin'), str(msys_root / 'usr' / 'bin')]
+    lines += [str(msys_root / 'clang64' / 'bin'), str(msys_root / 'usr' / 'bin')]
     record.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
@@ -312,7 +323,7 @@ def restore_windows_toolchain(product: project.Project, dry_run: bool) -> Path |
         if not dry_run:
             windows_toolchain.ready_extraction(destination)
         print('The Windows toolchain ' + digest[:12] + ' is already at ' + str(msys_root), flush=True)
-        record_toolchain_path(product, msys_root)
+        record_toolchain_path(product, msys_root, dry_run)
         return msys_root
     repository: str = product.toolchain_repository
     found: tuple[str, dict[str, Any]] | None = windows_toolchain.pinned_release(repository, digest)
@@ -336,7 +347,7 @@ def restore_windows_toolchain(product: project.Project, dry_run: bool) -> Path |
 
 
 def restore_toolchain(product: project.Project, platform: str, dry_run: bool) -> None:
-    if platform == 'windows-x64':
+    if platform.startswith('windows-'):
         restore_windows_toolchain(product, dry_run)
         return
     harness: Path = Path(__file__).resolve().parent
@@ -388,8 +399,8 @@ def has_clang_22() -> bool:
 def restore_runtime(product: project.Project, platform: str, dry_run: bool) -> Path | None:
     """The runtime prefix, verified when restored and built when missing (see runtime above); None
     when the platform needs none here or it could not be built."""
-    if platform == 'windows-x64':
-        print('The Windows runtime is the product\'s own ([bootstrap.windows-x64] prepare)', flush=True)
+    if platform.startswith('windows-'):
+        print('The Windows runtime is the product\'s own ([bootstrap.' + platform + '] prepare)', flush=True)
         return None
     workspace: Path = product.workspace_root()
     restored: Path | None = build_environment.runtime_prefix(workspace)
