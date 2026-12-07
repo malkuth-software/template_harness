@@ -1,0 +1,35 @@
+name: Restore the pinned Windows tools
+description: >-
+  On a Windows runner, puts the tools harness/windows_toolchain.json pins on
+  PATH: LLVM's, CMake's, Ninja's and ccache's own release archives for the
+  host's architecture, checked by size and sha256 (windows_toolchain.py).
+  The extraction is kept in an Actions cache named by the pins, so a cold
+  job downloads nothing when the cache holds it; restore checks it either
+  way. Needs HARNESS_PROJECT (or harness.toml at HARNESS_WORKSPACE) in the
+  environment, as the harness-checkout actions set it, and a Python on
+  PATH. The steps around it run on the runner's own Git Bash (shell: bash).
+inputs:
+  path:
+    description: The harness checkout, relative to the workspace.
+    default: template_harness
+outputs:
+  compiler-sha256:
+    description: The sha256 of the restored clang.exe.
+    value: ${{ steps.restore.outputs.compiler-sha256 }}
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      env:
+        HARNESS_PATH: ${{ inputs.path }}
+      run: python "$HARNESS_PATH/harness/windows_toolchain.py" key
+    - uses: actions/cache@v4
+      with:
+        path: ${{ steps.key.outputs.path }}
+        key: ${{ steps.key.outputs.key }}
+    - id: restore
+      shell: bash
+      env:
+        HARNESS_PATH: ${{ inputs.path }}
+      run: python "$HARNESS_PATH/harness/windows_toolchain.py" restore

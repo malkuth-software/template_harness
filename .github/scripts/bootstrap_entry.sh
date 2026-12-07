@@ -7,6 +7,7 @@ set -eu
 
 harness=$(cd "$(dirname "$0")/../.." && pwd)
 if [ "${RUNNER_OS:-}" = Windows ]; then
-    exec powershell.exe -NoProfile -NonInteractive -File "$(cygpath -w "$harness/bootstrap.ps1")" "$@"
+    # Git Bash's pwd -W spells the directory as Windows does (D:/a/x), which PowerShell reads.
+    exec powershell.exe -NoProfile -NonInteractive -File "$(cd "$harness" && pwd -W)/bootstrap.ps1" "$@"
 fi
 exec sh "$harness/bootstrap.sh" "$@"

@@ -26,8 +26,8 @@ field is changed deliberately or not at all.
     python3 harness/project.py variable NAME        print the environment variable <env_prefix>_NAME
 
 TOML is read with tomllib (Python 3.11 and later). Every CI job that runs the
-tools sets up Python 3.12 or 3.14, the Windows toolchain itself needs 3.14,
-and Ubuntu 24.04's own python3 is 3.12, so no supported host lacks it.
+tools sets up Python 3.12 or 3.14, and Ubuntu 24.04's own python3 is 3.12,
+so no supported host lacks it.
 """
 from __future__ import annotations
 import argparse
@@ -160,11 +160,6 @@ class Project:
     # (native_job_matches).
     native_workflow: str
     native_job: str
-    # The repository the Windows toolchain manifest records as its publisher.
-    # Releases are read from the running repository (GITHUB_REPOSITORY), as before.
-    toolchain_repository: str
-    # A toolchain archive is <toolchain_asset_prefix><platform>.tar.zst.
-    toolchain_asset_prefix: str
     # Under the source root: the pinned cache revisions and the test-area rules;
     # None when the product has none (the tools that read them fail).
     pinned_cache_revisions: str | None
@@ -584,7 +579,8 @@ def parse(document: dict[str, Any], path: Path) -> Project:
         raise ValueError(str(path) + ': schema must be ' + str(SCHEMA))
     product: dict[str, Any] = table_field(document, 'project')
     ci: dict[str, Any] = table_field(document, 'ci')
-    toolchain: dict[str, Any] = table_field(document, 'toolchain')
+    # A [toolchain] table, which older project files carry, is ignored: the Windows tools are
+    # pinned in harness/windows_toolchain.json.
     tests: dict[str, Any] = table_field(document, 'tests')
     packages: dict[str, Any] = table_field(document, 'linux_packages')
     # [state_machines] may be left out: check_state_machines.py then refuses to run.
@@ -612,8 +608,6 @@ def parse(document: dict[str, Any], path: Path) -> Project:
         sdk_asset_prefix=optional_text(ci, 'sdk_asset_prefix', 'ci'),
         native_workflow=text_field(ci, 'native_workflow', 'ci'),
         native_job=text_field(ci, 'native_job', 'ci'),
-        toolchain_repository=text_field(toolchain, 'repository', 'toolchain'),
-        toolchain_asset_prefix=text_field(toolchain, 'asset_prefix', 'toolchain'),
         pinned_cache_revisions=optional_text(ci, 'pinned_cache_revisions', 'ci'),
         test_areas_file=optional_text(tests, 'areas_file', 'tests'),
         test_name_prefixes=text_list(tests, 'name_prefixes', 'tests'),

@@ -10,8 +10,8 @@ lld-22 in /usr/lib/llvm-22/bin, Alpine's lld22 in /usr/lib/llvm22/bin), and
 on macOS in Homebrew's lld@22 keg, which Homebrew keeps beside llvm@22 since
 it split lld out (built from the same 22.1.8 source). A linker found must be
 LLD 22.1.8; none found is recorded as such (linker=none), for products whose
-toolchain does not pin lld yet. Windows' lld-link is part of the published
-CLANG64 toolchain (windows_toolchain.json) and stays out of this identity.
+toolchain does not pin lld yet. Windows' lld-link comes from the same pinned
+LLVM archive as clang (windows_toolchain.json) and stays out of this identity.
 
 On macOS the linker is not looked up: it is the patched ld64.lld
 harness/toolchain.lock pins (docs/patched-linker.md), so the identity takes
@@ -113,12 +113,13 @@ def main() -> None:
     environment_commands: list[list[str]] = [['cmake', '--version'], ['ninja', '--version']]
     if platform.system() == 'Darwin':
         environment_commands.append(['brew', 'list', '--versions'])
-    elif platform.system() == 'Windows':
-        environment_commands.append(['pacman', '-Q'])
     else:
         environment_commands.append(['dpkg-query', '-W', '-f=${binary:Package}=${Version}\n'])
     for command in environment_commands:
         values.append(subprocess.check_output(command, text=True))
+    if platform.system() == 'Windows':
+        # The pinned tool archives (windows_toolchain.json): their digests, in place of a package listing.
+        values.append(hashlib.sha256((Path(__file__).resolve().parent / 'windows_toolchain.json').read_bytes()).hexdigest())
     environment: str = hashlib.sha256('\n'.join(values).encode('utf-8')).hexdigest()
     destination: Path = Path(os.environ['GITHUB_OUTPUT'])
     stream: TextIO

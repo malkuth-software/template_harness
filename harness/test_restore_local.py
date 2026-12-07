@@ -179,38 +179,37 @@ class ToolchainTests(unittest.TestCase):
             restore_local.restore_toolchain(dataclasses.replace(product, linux_packages={}), 'linux-x64', False)
         self.assertIn('names no Ubuntu packages', printed.getvalue())
 
-    def test_windows_without_a_published_toolchain_stops(self) -> None:
+    def test_windows_tools_are_restored_only_on_a_windows_host(self) -> None:
         product: project.Project = project.load(harness_testing.REFERENCE_PROJECT)
         with tempfile.TemporaryDirectory() as directory, \
              mock.patch.dict(os.environ, {'HARNESS_WORKSPACE': directory}), \
-             mock.patch.object(restore_local.windows_toolchain, 'pinned_release', return_value=None), \
-             mock.patch.object(restore_local.windows_toolchain, 'find_release', return_value=None):
-            with self.assertRaisesRegex(restore_local.RestoreError, 'No published Windows toolchain'):
+             mock.patch.object(restore_local.windows_target, 'windows_host_arch', return_value=None):
+            with self.assertRaisesRegex(restore_local.RestoreError, 'on a Windows host'):
                 restore_local.restore_toolchain(product, 'windows-x64', True)
 
-
-    def test_windows_toolchain_already_in_place_is_repaired_unless_dry_run(self) -> None:
-        # An extraction an older harness left (hard-linked drivers, no stamp) is made usable
-        # before it is reported in place; a dry run changes nothing.
+    def test_windows_tools_dry_run_changes_nothing_and_a_restore_records_the_path(self) -> None:
         product: project.Project = project.load(harness_testing.REFERENCE_PROJECT)
         with tempfile.TemporaryDirectory() as directory, \
-             mock.patch.dict(os.environ, {'HARNESS_WORKSPACE': directory}):
+             mock.patch.dict(os.environ, {'HARNESS_WORKSPACE': directory}), \
+             mock.patch.object(restore_local.windows_target, 'windows_host_arch', return_value='arm64'):
             workspace: Path = product.workspace_root()
-            digest: str = restore_local.windows_toolchain.spec_digest(restore_local.windows_toolchain.load_spec())
-            destination: Path = restore_local.windows_toolchain.workspace_destination(workspace, digest)
-            bin_directory: Path = destination / 'msys64/clang64/bin'
-            bin_directory.mkdir(parents=True)
-            (bin_directory / 'clang.exe').write_bytes(b'clang')
-            os.link(bin_directory / 'clang.exe', bin_directory / 'clang++.exe')
-            with contextlib.redirect_stdout(io.StringIO()):
-                restore_local.restore_toolchain(product, 'windows-x64', True)
-            self.assertEqual((bin_directory / 'clang++.exe').stat().st_nlink, 2)
+            spec: dict[str, Any] = restore_local.windows_toolchain.load_spec()
+            destination: Path = restore_local.windows_toolchain.host_destination(workspace, spec, 'arm64')
             printed: io.StringIO = io.StringIO()
-            with contextlib.redirect_stdout(printed):
-                restore_local.restore_toolchain(product, 'windows-x64', False)
-            self.assertEqual((bin_directory / 'clang++.exe').stat().st_nlink, 1)
-            self.assertIn('Separated 1 hard-linked programs', printed.getvalue())
-            self.assertIn(' is already at ', printed.getvalue())
+            with contextlib.redirect_stdout(printed), \
+                 mock.patch.object(restore_local.windows_toolchain, 'restore_tools') as restore:
+                restore_local.restore_toolchain(product, 'windows-arm64', True)
+            restore.assert_not_called()
+            self.assertIn('would be downloaded from their releases', printed.getvalue())
+            self.assertFalse((workspace / restore_local.TOOLCHAIN_PATH_RECORD).exists())
+            record: dict[str, Any] = {'root': str(destination), 'path': []}
+            with contextlib.redirect_stdout(io.StringIO()), \
+                 mock.patch.object(restore_local.windows_toolchain, 'restore_tools', return_value=record):
+                restore_local.restore_toolchain(product, 'windows-arm64', False)
+            recorded: list[str] = (workspace / restore_local.TOOLCHAIN_PATH_RECORD).read_text(
+                encoding='utf-8').splitlines()
+            self.assertEqual(recorded[0], str(destination / 'llvm' / 'bin'))
+            self.assertEqual(len(recorded), len(restore_local.windows_toolchain.TOOL_NAMES))
 
 
 class PagedGitHub(FakeGitHub):

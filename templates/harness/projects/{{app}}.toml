@@ -27,11 +27,6 @@ native_workflow = ".github/workflows/ci.yml"
 # "native (<runner>, <platform>, <shell>) / ..." from the harness-native.yml calls.
 native_job = "native"
 
-[toolchain]
-# The Windows CLANG64 toolchain GUI.Forms publishes and builds its SDK with.
-repository = "malkuth-software/gui_forms"
-asset_prefix = "gui-forms-toolchain-"
-
 [tests]
 name_prefixes = []
 

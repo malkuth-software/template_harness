@@ -17,16 +17,15 @@ You need:
 - a GitHub repository for the product. The tools read artifacts,
   releases and runs of the running repository through `gh` with
   `GH_TOKEN`;
-- Python 3.11 or later locally (the tools use `tomllib`). CI uses 3.12,
-  and 3.14 for the Windows toolchain;
+- Python 3.11 or later locally (the tools use `tomllib`). CI uses 3.12;
 - a CMake and Ninja build that runs with the harness toolchain (LLVM
   22.1.8 with ccache on every host) and builds in the workspace layout below;
-- a published Windows CLANG64 toolchain release, if you build on Windows
-  (see "The toolchain" in section 2).
 
 The harness provides:
 
-- **The toolchain:** `windows_toolchain.py` restores the Windows toolchain,
+- **The toolchain:** `windows_toolchain.py` restores the Windows tools
+  `windows_toolchain.json` pins (LLVM's, CMake's, Ninja's and ccache's own
+  release archives, by size and sha256, native on x64 and arm64 hosts),
   `build_macos_runtimes.py` builds the macOS 14 runtimes (`pinned_runtime.py`
   fetches the published ones, [The published LLVM runtimes](runtime-release.md)),
   `install_linux_ci_packages.sh` installs the Ubuntu packages and
@@ -57,8 +56,9 @@ The harness provides:
 - **The AST reader:** `clang_ast.py` reads a translation unit from its
   compile command into one tree model, for the checkers and codemods that
   need more than tokens. It reads through the pinned LLVM's libclang
-  (`clang_ast_libclang.py`: CLANG64's bindings on Windows, Homebrew
-  `llvm@22`'s on macOS, apt.llvm.org's `python3-clang-22` on Linux) and falls
+  (`clang_ast_libclang.py`: Homebrew `llvm@22`'s bindings on macOS,
+  apt.llvm.org's `python3-clang-22` on Linux; LLVM's Windows archive ships
+  none) and falls
   back to `clang++ -Xclang -ast-dump=json` (`clang_ast_json.py`) when the
   bindings are missing. `HARNESS_AST_READER=libclang` or `json` chooses one;
   `test_clang_ast.py` checks that both give the same model and lists what
@@ -115,14 +115,12 @@ new history of caches and receipts, so choose the names once.
 | `[project] repository` | `owner/name`; the bootstrap clones it and the manifests record it | yes |
 | `[project] source_dir` | The checkout under the workspace root: a relative directory without `.`, `..` or a trailing slash, or `"."` for a product that is the workspace root (section 1) | yes |
 | `[project] build_name` | The build tree `.build/native-<platform>/<build_name>` | yes |
-| `[project] env_prefix` | Every environment variable the tools read or set: `<env_prefix>_LLVM_RUNTIME`, `_PLATFORM`, `_COMPILER_ID`, `_RUNNER`, `_SANITIZER_DEBUG_INFO`, `_PACKAGE_WINDOWS_TOOLCHAIN` | yes |
+| `[project] env_prefix` | Every environment variable the tools read or set: `<env_prefix>_LLVM_RUNTIME`, `_PLATFORM`, `_COMPILER_ID`, `_RUNNER`, `_SANITIZER_DEBUG_INFO`, `_WINDOWS_ARCH`, `_WINDOWS_LLVM_BIN` | yes |
 | `[ci] artifact_prefix` | Every workflow artifact: `<prefix>validated-…`, `inputs-…`, `tree-…`, `sanitize-ccache-…` | yes |
 | `[ci] cache_asset_prefix` | The compiler-cache release asset `<prefix><platform>.tar.gz` | no: leave it out if you publish no compiler caches (the bootstrap then restores none) |
 | `[ci] runtime_asset_prefix`, `sdk_asset_prefix` | Release assets beside the cache, `<prefix><platform>.tar.gz`, that `publish_cache.py` publishes when the job made them: the C++ runtime the objects were compiled against (extracted into the workspace; the bootstrap restores it with the cache) and the installed SDK an application links instead of compiling the product | no |
 | `[ci] native_workflow`, `native_job` | The workflow file and job whose runs may produce receipts and caches; reuse trusts no other. `native_job` has two forms, described below | yes |
 | `[ci] pinned_cache_revisions` | A JSON file under the source root listing the cache releases the pruner keeps | no; only `prune_cache_releases.py` reads it |
-| `[toolchain] repository` | The Windows toolchain's publisher, and where `restore_local.py` reads it from | yes |
-| `[toolchain] asset_prefix` | `<prefix><platform>.tar.zst` and its manifest | yes |
 | `[tests] areas_file` | The test-area rules `change_selection.py` reads | no; only change selection reads it |
 | `[tests] name_prefixes` | `tests/X.cpp` names the tests `X` and `<prefix>X` | yes, may be `[]` |
 | `[linux_packages.<profile>] packages`, `extends` | The package sets `install_linux_ci_packages.sh <profile>` installs; `extends` names one other profile, one level deep | the table is required; define the profiles your jobs use |
@@ -187,29 +185,16 @@ The compiler-cache release tag `build-<commit>` is shared by design. The
 asset names inside it carry the prefix.
 
 `harness/test_project_prefixes.py` holds these rules for every file in
-`projects/`, and skips a prefix a file leaves out. The one shared name it
-allows is a Windows toolchain: two projects may share one only when they
-name exactly the same `[toolchain] repository` and `asset_prefix`.
+`projects/`, and skips a prefix a file leaves out.
 
-**The toolchain.** A product that builds on Windows can reuse GUI.Forms'
-published CLANG64 toolchain instead of publishing its own:
-
-- Set `[toolchain] repository = "malkuth-software/gui_forms"` and
-  `asset_prefix = "gui-forms-toolchain-"`.
-- The current harness reads the toolchain from the project's
-  `[toolchain] repository`, through CI's `windows_toolchain.py restore`
-  and the bootstrap's `restore_local.py` alike. An empty `repository`
-  falls back to the running repository (`GITHUB_REPOSITORY`).
-- **A harness pinned before PR #1** (before main 7f773d9) reads only the
-  running repository's releases in CI. With such a pin, name GUI.Forms'
-  repository for that one call. The asset names still come from your
-  `[toolchain] asset_prefix`:
-
-  ```sh
-  GITHUB_REPOSITORY=malkuth-software/gui_forms python template_harness/harness/windows_toolchain.py restore
-  ```
-
-  Bumping `harness.lock` past PR #1 removes the need for it.
+**The toolchain.** Every product restores the same Windows tools, the
+harness's `harness/windows_toolchain.json` pins, so a product's compiler is
+byte for byte the one GUI.Forms' published caches were filled with. In CI use
+`.github/actions/windows-tools` (inputs: `path`, the harness checkout) or
+`harness-native.yml`, which runs the same steps; locally
+`restore_local.py toolchain` puts them under `.toolchain/` and records their
+directories for `restore_local.py env`. A project file's `[toolchain]` table,
+which older project files carry, is ignored.
 
 Reading another repository's releases needs a token that can read them.
 The job's own `GITHUB_TOKEN` reads a public repository's releases.
@@ -395,10 +380,8 @@ submodule:
   also default `HARNESS_WORKSPACE` to the submodule's parent. Set
   `HARNESS_WORKSPACE` once for the job. Set `HARNESS_PROJECT` per call,
   to the file whose names that call reads or writes:
-  - **the provider's file** for the provider's artifacts. For example, a
-    toolchain restore reading `gui-forms-toolchain-*` assets can use
-    `template_harness/projects/gui_forms.toml`, or your own file if its
-    `[toolchain]` names them (section 2);
+  - **the provider's file** for the provider's artifacts, such as a restore
+    of `gui-forms-cache-*` assets (`template_harness/projects/gui_forms.toml`);
   - **your own file** for your artifacts, receipts and caches.
 - **The apt cache key:** if it hashes
   `gui_forms/tools/install_linux_ci_packages.sh`, it now hashes a shim
@@ -662,7 +645,7 @@ A product has adopted the harness when all three of these hold:
 - [ ] At the workspace root: `.gitignore` lists `template_harness/`, `notes/`, `notes-*/`, `projects/`, `.build/`, `.ccache/`, `.ci/`, `.toolchain/` and `.bootstrap/`; the bootstrap warns about any it misses.
 - [ ] Any `uses: …@<commit>` pin equals `harness.lock`.
 - [ ] Cache keys hash harness files and the project file, never shims.
-- [ ] Windows: a published toolchain release the restore can read, your own or GUI.Forms' (section 2).
+- [ ] Windows: every step runs on `shell: bash` (Git Bash) after the `windows-tools` restore.
 - [ ] Release and packaging jobs updated too, including ones no PR run reaches.
 - [ ] Anything shipped to consumers runs without the harness.
 - [ ] Bootstrap on a clean machine; smoke command passes.
@@ -683,7 +666,7 @@ A product has adopted the harness when all three of these hold:
   keys every object on the exact bytes of every file the compile reads,
   and on the locale. Before its `.gitattributes`, GUI.Forms' Windows CI
   checked its sources out with CRLF (the runner's git has
-  `core.autocrlf=true`) and ran under MSYS2 with `LANG=en_US.UTF-8`. A
+  `core.autocrlf=true`) and ran with `LANG=en_US.UTF-8`. A
   local build from LF sources with no `LANG` produced byte-identical
   objects under different keys: it hit 3 of 526 compilations against
   CI's published cache. Matching both hit 525 of 526 (2026-10-27). With

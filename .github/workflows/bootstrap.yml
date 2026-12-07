@@ -299,7 +299,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: harness
-      # 3.14 for the Windows toolchain restore (stdlib zstd); the same everywhere.
+      # 3.14 for an older pinned harness's Windows toolchain restore (stdlib zstd); the same everywhere.
       - uses: actions/setup-python@v5
         id: python
         with:
@@ -316,9 +316,10 @@ jobs:
           fi
           workspace="$GITHUB_WORKSPACE/ws"
           logs="$RUNNER_TEMP/proof"
-          if command -v cygpath >/dev/null; then
-            workspace="$(cygpath -m "$workspace")"
-            logs="$(cygpath -m "$logs")"
+          if [ "$RUNNER_OS" = Windows ]; then
+            # Windows programs read D:/a/x, not Git Bash's /d/a/x.
+            workspace="$(python -c 'import os, sys; print(os.path.abspath(sys.argv[1]).replace(os.sep, "/"))' "$workspace")"
+            logs="$(python -c 'import os, sys; print(os.path.abspath(sys.argv[1]).replace(os.sep, "/"))' "$logs")"
           fi
           mkdir "$workspace"
           if [ -n "$(ls -A "$workspace")" ]; then
@@ -343,17 +344,12 @@ jobs:
           --workspace "$PROOF_WORKSPACE" --checkout "$PROOF_CHECKOUT" --notes-branch "$PROOF_NOTES_BRANCH"
           --platform ${{ matrix.platform }}
       # A product's harness.lock may pin a harness older than 78172a2, whose
-      # restore keeps MSYS2's hard links: clang.exe and clang++.exe one file,
-      # and clang.exe compiling C as C++ once clang++ has run (template_harness#31,
-      # games on windows-2022). This harness's ready step repairs every
-      # toolchain under the workspace the same way a current harness repairs
-      # one it reuses (windows_toolchain.ready_extraction). Drop it when every
-      # product's harness.lock has reached that change.
+      # restore extracted the published CLANG64 tree with its hard links kept
+      # (template_harness#31); the script makes each program a file of its own.
+      # Drop it when every product's harness.lock has reached this harness.
       - name: Separate the hard-linked programs an older pinned harness extracted
         if: runner.os == 'Windows'
-        run: >-
-          HARNESS_PROJECT="$GITHUB_WORKSPACE/harness/projects/$PROOF_PROJECT.toml"
-          python -B harness/harness/windows_toolchain.py ready --workspace "$PROOF_WORKSPACE"
+        run: python -B harness/.github/scripts/separate_hard_links.py "$PROOF_WORKSPACE"
       - name: Name the Ubuntu package cache
         id: linux-image
         if: runner.os == 'Linux'
@@ -523,10 +519,12 @@ jobs:
           dependencies=$(git -C "$PROOF_WORKSPACE/$PROOF_CHECKOUT" submodule status --recursive | sed 's/^[-+ U]//' \
             | sha256sum | cut -c1-16)
           if [ "$RUNNER_OS" = Windows ]; then
-            # The pinned harness's toolchain release names the CLANG64 archive the restore unpacked.
-            release="$PROOF_WORKSPACE/template_harness/harness/windows_toolchain_release.json"
-            if [ ! -f "$release" ]; then release=harness/harness/windows_toolchain_release.json; fi
-            compiler=$(sha256sum "$release" | cut -c1-16)
+            # The pinned harness's Windows tool pins (windows_toolchain.json), or, for a harness older
+            # than them, the toolchain release that names the CLANG64 archive its restore unpacked.
+            pins="$PROOF_WORKSPACE/template_harness/harness/windows_toolchain_release.json"
+            if [ ! -f "$pins" ]; then pins="$PROOF_WORKSPACE/template_harness/harness/windows_toolchain.json"; fi
+            if [ ! -f "$pins" ]; then pins=harness/harness/windows_toolchain.json; fi
+            compiler=$(sha256sum "$pins" | cut -c1-16)
           else
             compiler=$(clang --version | head -n 1 | sha256sum | cut -c1-16)
           fi

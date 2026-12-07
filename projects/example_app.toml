@@ -25,11 +25,6 @@ native_job = "native"
 # The example publishes no caches; the path is recorded for the record's shape.
 pinned_cache_revisions = "pinned_cache_revisions.json"
 
-[toolchain]
-# The Windows CLANG64 toolchain GUI.Forms publishes and built the SDK with.
-repository = "malkuth-software/gui_forms"
-asset_prefix = "gui-forms-toolchain-"
-
 [tests]
 areas_file = "test_areas.json"
 name_prefixes = []

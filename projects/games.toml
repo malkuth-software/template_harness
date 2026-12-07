@@ -32,12 +32,6 @@ artifact_prefix = "games-"
 native_workflow = ".github/workflows/applications.yml"
 native_job = "application"
 
-[toolchain]
-# GUI.Forms' published Windows CLANG64 toolchain, which its compiler caches
-# were built with.
-repository = "malkuth-software/gui_forms"
-asset_prefix = "gui-forms-toolchain-"
-
 [tests]
 # tests/X.cpp builds X_tests and names the test X; no prefixes apply.
 name_prefixes = []

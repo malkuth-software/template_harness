@@ -29,11 +29,6 @@ native_workflow = ".github/workflows/build.yml"
 # "application (<runner>, <platform>, <shell>)".
 native_job = "application"
 
-[toolchain]
-# The Windows CLANG64 toolchain GUI.Forms publishes and builds its SDK with.
-repository = "malkuth-software/gui_forms"
-asset_prefix = "gui-forms-toolchain-"
-
 [tests]
 # Plan Paint names its tests paint-<area> (tests/icon_batch_tests.cpp is
 # paint-icon-batch), which no stem prefix describes; it uses no change

@@ -26,7 +26,7 @@ build command. Call it once per host, usually from a matrix.
 |---|---|---|
 | `runner` | required | The runner label |
 | `platform` | required | `windows-x64`, `macos-arm64`, `linux-x64` or `linux-arm64` |
-| `shell` | required | `'msys2 {0}'` on Windows, `bash` elsewhere |
+| `shell` | required | `bash` (Git Bash on Windows) |
 | `product_path` | required | The product's checkout under the workspace root |
 | `project` | required | The project file, relative to the workspace root |
 | `build_command` | required | Run from the workspace root once the toolchain and cache are in place |
@@ -43,7 +43,8 @@ build command. Call it once per host, usually from a matrix.
 | `main_cache_run` | empty | On a push to main the caller found covered: the run whose `harness-objects-<platform>` to save into main's cache scope instead of building. The calling job must grant `actions: read` |
 | `macos_unwind_paths` | the product's checkout | Where the macOS build's linked binaries are (workspace-relative, space-separated); `harness/check_unwind_unique.py` fails the job on a duplicate `__unwind_info` offset in any of them |
 
-Per host it restores the Windows CLANG64 toolchain, or installs Homebrew
+Per host it restores the Windows tools `harness/windows_toolchain.json` pins
+(an Actions cache named by the pins, then `harness/windows_toolchain.py restore`), or installs Homebrew
 `llvm@22` and the pinned, patched ld64.lld (an Actions cache keyed by its
 SHA-256, then `harness/pinned_lld.py`; [The patched macOS linker](patched-linker.md)),
 or the project's Ubuntu packages with

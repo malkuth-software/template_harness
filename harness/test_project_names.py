@@ -21,7 +21,6 @@ import ci_reuse
 import ci_sanitizer_seed
 import ci_tree_receipt
 import prune_cache_releases
-import windows_toolchain
 
 PLATFORMS: tuple[str, ...] = ('linux-x64', 'linux-arm64', 'macos-arm64', 'windows-x64')
 TREE: str = '0123456789abcdef0123456789abcdef01234567'
@@ -50,12 +49,10 @@ class ReferenceProjectTests(unittest.TestCase):
         expected: dict[str, str] = {
             'LLVM_RUNTIME': 'GUI_FORMS_LLVM_RUNTIME', 'PLATFORM': 'GUI_FORMS_PLATFORM',
             'COMPILER_ID': 'GUI_FORMS_COMPILER_ID', 'RUNNER': 'GUI_FORMS_RUNNER',
-            'SANITIZER_DEBUG_INFO': 'GUI_FORMS_SANITIZER_DEBUG_INFO',
-            'PACKAGE_WINDOWS_TOOLCHAIN': 'GUI_FORMS_PACKAGE_WINDOWS_TOOLCHAIN'}
+            'SANITIZER_DEBUG_INFO': 'GUI_FORMS_SANITIZER_DEBUG_INFO'}
         name: str
         for name in expected:
             self.assertEqual(self.reference.variable(name), expected[name])
-        self.assertEqual(windows_toolchain.PACKAGE_VARIABLE, 'GUI_FORMS_PACKAGE_WINDOWS_TOOLCHAIN')
         self.assertEqual(ci_build_steps.DEBUG_INFO_VARIABLE, 'GUI_FORMS_SANITIZER_DEBUG_INFO')
         self.assertEqual(ci_build_steps.CONFIGURE_ENVIRONMENT, (
             'CC', 'CXX', 'OBJCXX', 'CFLAGS', 'CXXFLAGS', 'OBJCXXFLAGS', 'LDFLAGS',
@@ -74,15 +71,10 @@ class ReferenceProjectTests(unittest.TestCase):
         self.assertEqual(self.reference.artifact('validated-' + 'macos-arm64' + '-' + TREE + '-'),
                          'gui-validated-macos-arm64-' + TREE + '-')
 
-    def test_cache_and_toolchain_assets(self) -> None:
+    def test_cache_assets(self) -> None:
         platform: str
         for platform in PLATFORMS:
             self.assertEqual(self.reference.cache_asset(platform), 'gui-forms-cache-' + platform + '.tar.gz')
-        self.assertEqual(windows_toolchain.ARCHIVE_NAME, 'gui-forms-toolchain-windows-x64.tar.zst')
-        self.assertEqual(windows_toolchain.MANIFEST_NAME, 'gui-forms-toolchain-windows-x64.json')
-        self.assertEqual(windows_toolchain.CACHE_NAME, 'gui-forms-cache-windows-x64.tar.gz')
-        self.assertEqual(windows_toolchain.artifact_name('ab' * 32), 'gui-forms-toolchain-windows-x64-' + 'ab' * 32)
-        self.assertEqual(self.reference.toolchain_repository, 'malkuth-software/gui_forms')
 
     def test_checkout_files(self) -> None:
         workspace: Path = project.workspace_root()

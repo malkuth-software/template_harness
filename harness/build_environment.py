@@ -206,13 +206,22 @@ def powershell_line(name: str, value: str) -> str:
     return '$env:' + name + ' = ' + quoted
 
 
+def posix_path(path: str) -> str:
+    """A Windows path as Git Bash spells it (D:\\a\\x -> /d/a/x); a POSIX path unchanged."""
+    text: str = path.replace('\\', '/')
+    if len(text) >= 2 and text[1] == ':':
+        text = '/' + text[0].lower() + text[2:]
+    return text
+
+
 def shell_line(name: str, value: str) -> str:
     if value == '':
         return 'unset ' + name
     if name == 'PATH':
-        # MSYS2 and Git Bash spell D:\x as /d/x; cygpath converts the list.
+        # Git Bash spells D:\x as /d/x, and its PATH separator is ':'.
         listing: str = value.replace(PATH_PLACEHOLDER, '').rstrip(os.pathsep)
-        return 'export PATH="$(cygpath -p -u ' + shlex.quote(listing) + '):$PATH"'
+        entries: list[str] = [posix_path(entry) for entry in listing.split(os.pathsep) if entry]
+        return 'export PATH=' + shlex.quote(':'.join(entries)) + ':"$PATH"'
     return 'export ' + name + '=' + shlex.quote(value)
 
 

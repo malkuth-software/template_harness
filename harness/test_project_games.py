@@ -42,8 +42,7 @@ class GamesProjectTests(unittest.TestCase):
         expected: dict[str, str] = {
             'LLVM_RUNTIME': 'GAMES_LLVM_RUNTIME', 'PLATFORM': 'GAMES_PLATFORM',
             'COMPILER_ID': 'GAMES_COMPILER_ID', 'RUNNER': 'GAMES_RUNNER',
-            'SANITIZER_DEBUG_INFO': 'GAMES_SANITIZER_DEBUG_INFO',
-            'PACKAGE_WINDOWS_TOOLCHAIN': 'GAMES_PACKAGE_WINDOWS_TOOLCHAIN'}
+            'SANITIZER_DEBUG_INFO': 'GAMES_SANITIZER_DEBUG_INFO'}
         name: str
         for name in expected:
             self.assertEqual(self.games.variable(name), expected[name])
@@ -62,13 +61,6 @@ class GamesProjectTests(unittest.TestCase):
         self.assertIsNone(self.games.test_areas_file)
         with self.assertRaises(project.MissingField):
             self.games.cache_asset('linux-x64')
-
-    def test_toolchain_is_gui_forms(self) -> None:
-        self.assertEqual(self.games.toolchain_repository, 'malkuth-software/gui_forms')
-        self.assertEqual(self.games.toolchain_asset_prefix + 'windows-x64.tar.zst',
-                         'gui-forms-toolchain-windows-x64.tar.zst')
-        self.assertEqual(self.games.toolchain_asset_prefix + 'windows-x64.json',
-                         'gui-forms-toolchain-windows-x64.json')
 
     def test_test_name_prefixes(self) -> None:
         self.assertEqual(self.games.test_name_prefixes, ())

@@ -34,13 +34,6 @@ native_workflow = ".github/workflows/native.yml"
 native_job = "native"
 pinned_cache_revisions = "packaging/pinned_cache_revisions.json"
 
-[toolchain]
-# The Windows CLANG64 toolchain is published as releases of the running
-# repository: gui-forms-toolchain-windows-x64.tar.zst and its manifest,
-# which records this repository as its publisher.
-repository = "malkuth-software/gui_forms"
-asset_prefix = "gui-forms-toolchain-"
-
 [tests]
 areas_file = "tools/test_areas.json"
 # tests/X.cpp names the tests X, gui_forms_X and gui_drawing_X.

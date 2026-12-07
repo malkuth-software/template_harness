@@ -26,9 +26,6 @@ cache_asset_prefix = "example-cache-"
 native_workflow = ".github/workflows/native.yml"
 native_job = "native"
 pinned_cache_revisions = "packaging/pinned.json"
-[toolchain]
-repository = ""
-asset_prefix = "example-toolchain-"
 [tests]
 areas_file = "tools/test_areas.json"
 name_prefixes = []

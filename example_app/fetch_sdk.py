@@ -57,8 +57,8 @@ fetches STXlib and the LLVM source, so only with --allow-network-inputs, and
 it reuses a build whose stamp matches) and prints them. The install then
 gets the SDK's Windows toolchain files beside its package configuration and
 a record of the three settings, because a consumer must configure with the
-same toolchain and runtime: the harness's llvm22.cmake targets CLANG64,
-whose objects do not link with the MSVC target's.
+same toolchain and runtime: the harness's llvm22.cmake takes clang's
+default target and none of the SDK's runtime settings.
 
 pin reads a release's asset list and its SHA256SUMS.txt (no archive is
 downloaded) and rewrites the lock's tag and [source] table with the source

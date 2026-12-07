@@ -46,7 +46,7 @@ names Windows; --all runs every entry. A summary names each failing file and
 its first error; the full output of each is under <work>/logs.
 
 Not covered: linking, running tests, the CI's ccache and packaging steps, and
-STXlib's own MSYS2 CLANG64 (MinGW) CI leg. _MSC_VER is clang's default for the
+STXlib's own MinGW-w64 CI leg. _MSC_VER is clang's default for the
 target (the CI passes no -fms-compatibility-version either; our headers only
 test that it is defined).
 """

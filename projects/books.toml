@@ -32,11 +32,6 @@ cache_asset_prefix = "books-cache-"
 native_workflow = ".github/workflows/applications.yml"
 native_job = "native"
 
-[toolchain]
-# GUI.Forms' published Windows CLANG64 toolchain, shared as published.
-repository = "malkuth-software/gui_forms"
-asset_prefix = "gui-forms-toolchain-"
-
 [tests]
 name_prefixes = []
 

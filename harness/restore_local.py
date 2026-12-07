@@ -11,14 +11,13 @@ project of HARNESS_PROJECT in the workspace of HARNESS_WORKSPACE:
     python3 harness/restore_local.py env --platform P [--dry-run] [--set NAME=VALUE ...]
 
 toolchain
-    windows-x64: the published CLANG64 archive of the current specification
-    (windows_toolchain.json), from the pinned release or the newest
-    matching one, verified and extracted to .toolchain/<spec digest>/msys64
-    under the workspace, where CI's build extracts it too
+    windows-*: the pinned Windows tools of this host (windows_toolchain.json:
+    LLVM's, CMake's, Ninja's and ccache's own release archives), checked by
+    size and sha256 and extracted to .toolchain/windows-<arch>-<digest>
+    under the workspace, where CI's build extracts them too
     (windows_toolchain.py restore): inside CCACHE_BASEDIR, so the clang
     resource headers hash the same wherever the workspace is. An existing
-    extraction is kept, its programs made files of their own first when an
-    older harness extracted it (windows_toolchain.ready_extraction).
+    extraction whose stamp and clang match is kept.
     linux-*: prints the package installation (it needs sudo; not run).
     macos-arm64: verifies .build/toolchain/llvm-22.1.8-macos14 when present,
     else prints the command that builds it (not run).
@@ -295,55 +294,33 @@ def restore_cache(product: project.Project, platform: str, dry_run: bool, revisi
     return tag
 
 
-def record_toolchain_path(product: project.Project, msys_root: Path, dry_run: bool = False) -> None:
-    """Record the PATH directories of the Windows toolchain: on an arm64 host the native LLVM's bin/
-    first (windows_toolchain.restore_native, extracted here when missing), then CLANG64's."""
-    lines: list[str] = []
-    if not dry_run:
-        native: dict[str, Any] | None = windows_toolchain.restore_native(
-            product.workspace_root(), windows_target.windows_host_arch(),
-            product.workspace_root() / DOWNLOAD_DIRECTORY)
-        windows_toolchain.write_native_profile(msys_root, native)
-        if native is not None:
-            lines.append(native['bin'])
+def record_toolchain_path(product: project.Project, directories: list[str]) -> None:
+    """Record the PATH directories of the Windows tools, LLVM's first (build_environment reads them)."""
     record: Path = product.workspace_root() / TOOLCHAIN_PATH_RECORD
     record.parent.mkdir(parents=True, exist_ok=True)
-    lines += [str(msys_root / 'clang64' / 'bin'), str(msys_root / 'usr' / 'bin')]
-    record.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    record.write_text('\n'.join(directories) + '\n', encoding='utf-8')
 
 
 def restore_windows_toolchain(product: project.Project, dry_run: bool) -> Path | None:
-    """The extracted msys64 root of the current specification under the workspace, extracting the
-    published archive when needed (windows_toolchain.workspace_destination, CI's place too)."""
+    """The pinned Windows tools of this host under the workspace (windows_toolchain.host_destination,
+    CI's place too), downloaded from their releases when not there already; returns their directory."""
+    arch: str | None = windows_target.windows_host_arch()
+    if arch is None:
+        raise RestoreError('The Windows tools are Windows programs; restore them on a Windows host')
     spec: dict[str, Any] = windows_toolchain.load_spec()
-    digest: str = windows_toolchain.spec_digest(spec)
-    destination: Path = windows_toolchain.workspace_destination(product.workspace_root(), digest)
-    msys_root: Path = destination / windows_toolchain.ARCHIVE_ROOT
-    if (destination / windows_toolchain.COMPILER_MEMBER).is_file():
-        if not dry_run:
-            windows_toolchain.ready_extraction(destination)
-        print('The Windows toolchain ' + digest[:12] + ' is already at ' + str(msys_root), flush=True)
-        record_toolchain_path(product, msys_root, dry_run)
-        return msys_root
-    repository: str = product.toolchain_repository
-    found: tuple[str, dict[str, Any]] | None = windows_toolchain.pinned_release(repository, digest)
-    if found is None:
-        found = windows_toolchain.find_release(repository, 'spec_sha256', digest)
-    if found is None:
-        raise RestoreError('No published Windows toolchain for specification ' + digest + ' in ' + repository)
+    destination: Path = windows_toolchain.host_destination(product.workspace_root(), spec, arch)
     if dry_run:
-        print('would download ' + windows_toolchain.ARCHIVE_NAME + ' from ' + found[0] + ' and extract it to '
-              + str(msys_root), flush=True)
+        state: str = ('in place' if windows_toolchain.stamped_record(destination, spec, arch) is not None
+                      else 'would be downloaded from their releases')
+        print('The Windows tools for ' + arch + ' at ' + str(destination) + ' ' + state, flush=True)
         return None
-    download: Path = product.workspace_root() / DOWNLOAD_DIRECTORY
-    download.mkdir(parents=True, exist_ok=True)
-    archive: Path = windows_toolchain.download_release_archive(repository, found[0], found[1], download)
-    destination.mkdir(parents=True, exist_ok=True)
-    root: Path = windows_toolchain.extract(archive, found[1], destination)
-    record_toolchain_path(product, root)
-    print('Restored the Windows toolchain ' + digest[:12] + ' to ' + str(root)
-          + '; put msys64/clang64/bin and msys64/usr/bin first on PATH', flush=True)
-    return root
+    record: dict[str, Any] = windows_toolchain.located(
+        windows_toolchain.restore_tools(product.workspace_root(), arch, product.workspace_root() / DOWNLOAD_DIRECTORY),
+        destination)
+    record_toolchain_path(product, record['path'])
+    print('The Windows tools for ' + arch + ' are at ' + str(destination) + '; put ' + ', '.join(record['path'])
+          + ' first on PATH', flush=True)
+    return destination
 
 
 def restore_toolchain(product: project.Project, platform: str, dry_run: bool) -> None:

@@ -5,11 +5,11 @@ GUI.Forms builds two Windows targets on STXlib's own runtime (owner,
 2026-12-05, windows-arm64 study D2): x86_64-pc-windows-msvc (windows-x64)
 and aarch64-pc-windows-msvc (windows-arm64). The target is not the host:
 
-- an x64 host cross-compiles windows-arm64 with the x64 CLANG64 toolchain
+- an x64 host cross-compiles windows-arm64 with the pinned x64 LLVM
   (stage (a) of the study; any LLVM 22 clang emits every target);
-- on an arm64 host the MSYS2 tools (bash, cmake, ninja, python, ccache) are
-  x64 programs running under Windows' x64 emulation, and an emulated
-  process's platform.machine() reports AMD64.
+- on an arm64 host an x64 program (a Python, or any tool not built for
+  arm64) runs under Windows' x64 emulation, and an emulated process's
+  platform.machine() reports AMD64.
 
 So a label is never taken from platform.machine() on Windows. The target is
 HARNESS_WINDOWS_ARCH or <env_prefix>_WINDOWS_ARCH (x64 or arm64) when set,

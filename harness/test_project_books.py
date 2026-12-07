@@ -1,8 +1,8 @@
 """The names projects/books.toml produces, literally (Pocket Library, malkuth-software/books).
 
 Each expected value is a name on disk or on GitHub: a build tree, an
-environment variable, a workflow artifact, a compiler-cache asset, the
-shared Windows toolchain's assets or an Ubuntu package profile. If one of
+environment variable, a workflow artifact, a compiler-cache asset or an
+Ubuntu package profile. If one of
 these assertions fails, an edit to the project file would rename it and
 start a new history; change an expected value only deliberately.
 """
@@ -40,8 +40,7 @@ class BooksProjectTests(unittest.TestCase):
         expected: dict[str, str] = {
             'LLVM_RUNTIME': 'BOOKS_LLVM_RUNTIME', 'PLATFORM': 'BOOKS_PLATFORM',
             'COMPILER_ID': 'BOOKS_COMPILER_ID', 'RUNNER': 'BOOKS_RUNNER',
-            'SANITIZER_DEBUG_INFO': 'BOOKS_SANITIZER_DEBUG_INFO',
-            'PACKAGE_WINDOWS_TOOLCHAIN': 'BOOKS_PACKAGE_WINDOWS_TOOLCHAIN'}
+            'SANITIZER_DEBUG_INFO': 'BOOKS_SANITIZER_DEBUG_INFO'}
         name: str
         for name in expected:
             self.assertEqual(self.books.variable(name), expected[name])
@@ -55,19 +54,13 @@ class BooksProjectTests(unittest.TestCase):
         self.assertEqual(self.books.artifact('tree-docs-' + TREE), 'books-tree-docs-' + TREE)
         self.assertEqual(self.books.artifact('sanitize-ccache-linux-x64'), 'books-sanitize-ccache-linux-x64')
 
-    def test_cache_and_toolchain_assets(self) -> None:
+    def test_cache_assets(self) -> None:
         expected: dict[str, str] = {
             'linux-x64': 'books-cache-linux-x64.tar.gz', 'linux-arm64': 'books-cache-linux-arm64.tar.gz',
             'macos-arm64': 'books-cache-macos-arm64.tar.gz', 'windows-x64': 'books-cache-windows-x64.tar.gz'}
         platform: str
         for platform in PLATFORMS:
             self.assertEqual(self.books.cache_asset(platform), expected[platform])
-        # The Windows toolchain is GUI.Forms' published one, shared as published.
-        self.assertEqual(self.books.toolchain_repository, 'malkuth-software/gui_forms')
-        self.assertEqual(self.books.toolchain_asset_prefix + 'windows-x64.tar.zst',
-                         'gui-forms-toolchain-windows-x64.tar.zst')
-        self.assertEqual(self.books.toolchain_asset_prefix + 'windows-x64.json',
-                         'gui-forms-toolchain-windows-x64.json')
 
     def test_linux_package_profiles(self) -> None:
         consumer: str = ('cmake ninja-build ccache clang-22 lld-22 generate-ninja pkg-config '

@@ -65,8 +65,8 @@ class LinkerLookupTests(unittest.TestCase):
         self.assertIsNone(compiler_identity.find_linker(clang, 'Darwin'))
 
     def test_windows_carries_no_linker(self) -> None:
-        clang: Path = executable(self.root / 'msys64/clang64/bin/clang')
-        executable(self.root / 'msys64/clang64/bin/ld.lld')
+        clang: Path = executable(self.root / '.toolchain/windows-x64/llvm/bin/clang')
+        executable(self.root / '.toolchain/windows-x64/llvm/bin/ld.lld')
         self.assertIsNone(compiler_identity.find_linker(clang, 'Windows'))
 
 

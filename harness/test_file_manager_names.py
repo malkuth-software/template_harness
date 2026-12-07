@@ -1,10 +1,9 @@
 """The names projects/file_manager.toml produces, asserted literally.
 
 File Manager runs the harness with its own project file for its own
-artifacts and with GUI.Forms' for GUI.Forms' published Windows toolchain. A
+artifacts and with GUI.Forms' for GUI.Forms' caches. A
 failing assertion here means an edit would rename one of File Manager's
-artifacts, build trees, variables or package profiles, or stop it finding
-GUI.Forms' toolchain. Change an expected value only together with File Manager.
+artifacts, build trees, variables or package profiles. Change an expected value only together with File Manager.
 """
 from __future__ import annotations
 from pathlib import Path
@@ -43,8 +42,7 @@ class FileManagerProjectNameTests(unittest.TestCase):
         expected: dict[str, str] = {
             'LLVM_RUNTIME': 'FILE_MANAGER_LLVM_RUNTIME', 'PLATFORM': 'FILE_MANAGER_PLATFORM',
             'COMPILER_ID': 'FILE_MANAGER_COMPILER_ID', 'RUNNER': 'FILE_MANAGER_RUNNER',
-            'SANITIZER_DEBUG_INFO': 'FILE_MANAGER_SANITIZER_DEBUG_INFO',
-            'PACKAGE_WINDOWS_TOOLCHAIN': 'FILE_MANAGER_PACKAGE_WINDOWS_TOOLCHAIN'}
+            'SANITIZER_DEBUG_INFO': 'FILE_MANAGER_SANITIZER_DEBUG_INFO'}
         name: str
         for name in expected:
             self.assertEqual(self.product.variable(name), expected[name])
@@ -59,10 +57,6 @@ class FileManagerProjectNameTests(unittest.TestCase):
         self.assertEqual(self.product.cache_asset('macos-arm64'), 'file-manager-cache-macos-arm64.tar.gz')
         self.assertIsNone(self.product.runtime_asset('macos-arm64'))
         self.assertEqual(self.product.pinned_cache_revisions, 'packaging/pinned_cache_revisions.json')
-
-    def test_reused_gui_forms_toolchain(self) -> None:
-        self.assertEqual(self.product.toolchain_repository, 'malkuth-software/gui_forms')
-        self.assertEqual(self.product.toolchain_asset_prefix, 'gui-forms-toolchain-')
 
     def test_linux_package_profile(self) -> None:
         native: str = ('cmake ninja-build ccache clang-22 clang-tidy-22 lld-22 llvm-22-dev libclang-22-dev libclang-cpp22-dev '

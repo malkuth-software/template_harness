@@ -134,7 +134,7 @@ folder is replaced by the checkout's, not appended.
 | `ci-commands --log FILE` | the compile lines of a CI log. Ninja prints a failed edge's command, so this works for a run that failed before the export existed, for example `gh run view <run> --repo malkuth-software/gui_forms_tests --log-failed > win.log` |
 
 The CI's paths map to local folders: `.ci/own-runtime/stxlib` to `--stxlib`;
-`.ci/own-runtime/libcxx` to the overlay; the CLANG64 `lib/clang/22/include` to
+`.ci/own-runtime/libcxx` to the overlay; the restored LLVM's `lib/clang/22/include` to
 llvm@22's resource folder; `stx-package/stx/include` to `--stx-include`; the
 build tree's `generated` folder (gui_forms' build, or a test cache's `build/`)
 to `--generated`; the rest of that build tree (`gui_forms_forms/`,
@@ -199,7 +199,7 @@ generator expression, lists that disagree, or a header that isn't there.
   duplicate definitions.
 - **Running tests:** behaviour, timeouts, and anything the Windows host does
   at run time.
-- **STXlib's own MSYS2 CLANG64 CI leg:** STXlib's repository CI builds the
+- **STXlib's own MinGW-w64 CI leg:** STXlib's repository CI builds the
   `x86_64-w64-windows-gnu` target with MinGW headers. STXlib's C library
   guard (`stxlib_crt_common.h`) rejects that triple, and the GUI.Forms OWN
   build compiles STXlib's sources through stx anyway.

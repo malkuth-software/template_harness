@@ -75,7 +75,7 @@ jobs:
           --job "python-tests"
           --job "house-style / house-style"
           --job "state-machines / state-machine-gate"
-          --job "native (windows-2022, windows-x64, msys2 {0}) / build"
+          --job "native (windows-2022, windows-x64, bash) / build"
           --job "native (macos-15, macos-arm64, bash) / build"
           --job "native (ubuntu-24.04, linux-x64, bash) / build"
           --job "native (ubuntu-24.04-arm, linux-arm64, bash) / build"
@@ -138,7 +138,7 @@ jobs:
         include:
           - runner: windows-2022
             platform: windows-x64
-            shell: 'msys2 {0}'
+            shell: bash
           - runner: macos-15
             platform: macos-arm64
             shell: bash
@@ -177,7 +177,7 @@ jobs:
     with:
       runner: windows-11-arm
       platform: windows-arm64
-      shell: 'msys2 {0}'
+      shell: bash
       product_path: template_harness
       harness_path: template_harness
       project: template_harness/projects/example_app.toml
