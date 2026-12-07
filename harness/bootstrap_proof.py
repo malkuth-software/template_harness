@@ -119,8 +119,10 @@ HARNESS_UNLOCKED: re.Pattern[str] = re.compile(r'harness: the product has no ' +
 HARNESS_CLONED: re.Pattern[str] = re.compile(r'Cloning \S+ into ')
 HARNESS_FETCHED: re.Pattern[str] = re.compile(r'Fetching [0-9a-f]{12} into ')
 # restore_local.py.
-TOOLCHAIN_RESTORED: re.Pattern[str] = re.compile(r'Restored the Windows toolchain ')
-TOOLCHAIN_IN_PLACE: re.Pattern[str] = re.compile(r'The Windows toolchain [0-9a-f]+ is already at ')
+# Either harness's words: the pinned tools (windows_toolchain.py), or an older pinned harness's CLANG64 toolchain.
+TOOLCHAIN_RESTORED: re.Pattern[str] = re.compile(r'Restored the Windows (?:tools|toolchain) ')
+TOOLCHAIN_IN_PLACE: re.Pattern[str] = re.compile(
+    r'The Windows tools windows-\S+ are in place|The Windows toolchain [0-9a-f]+ is already at ')
 # restore_cache names the runtime it restored with the cache (' and its runtime', since b553f72);
 # group 1 is the release tag either way.
 CACHE_RESTORED: re.Pattern[str] = re.compile(r'Restored the cache of (\S+)(?: and its runtime)? into ')
@@ -157,7 +159,7 @@ BOOTSTRAP_INPUTS: tuple[str, ...] = (
     'bootstrap.sh', 'bootstrap.ps1',
     'harness/bootstrap.py', 'harness/bootstrap_proof.py', 'harness/lock.py', 'harness/project.py',
     'harness/restore_local.py', 'harness/windows_toolchain.py', 'harness/windows_toolchain.json',
-    'harness/windows_toolchain_release.json', 'harness/ci_reuse.py', 'harness/ci_tree_receipt.py',
+    'harness/ci_reuse.py', 'harness/ci_tree_receipt.py',
     'harness/ci_main_coverage.py',
     'harness/install_linux_ci_packages.sh', 'harness/build_macos_runtimes.py',
     'harness/macos_runtime_manifest.py', 'harness/build_linux_runtimes.py', 'harness/linux_runtime_manifest.py',

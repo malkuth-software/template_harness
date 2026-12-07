@@ -1,10 +1,9 @@
 """The names projects/swiftedit.toml produces, asserted literally.
 
 SwiftEdit runs the harness with its own project file for its own artifacts
-and build tree, and reads GUI.Forms' published Windows toolchain. A failing
+and build tree. A failing
 assertion here means an edit would rename one of SwiftEdit's artifacts,
-build trees, variables or package profiles, or stop it finding GUI.Forms'
-toolchain. Change an expected value only together with SwiftEdit.
+build trees, variables or package profiles. Change an expected value only together with SwiftEdit.
 """
 from __future__ import annotations
 import unittest
@@ -40,8 +39,7 @@ class SwiftEditProjectTests(unittest.TestCase):
         self.assertFalse(self.swiftedit.native_job_matches('prepare', 'linux-x64'))
 
     def test_environment_variables(self) -> None:
-        names: tuple[str, ...] = ('LLVM_RUNTIME', 'PLATFORM', 'COMPILER_ID', 'RUNNER', 'SANITIZER_DEBUG_INFO',
-                                  'PACKAGE_WINDOWS_TOOLCHAIN')
+        names: tuple[str, ...] = ('LLVM_RUNTIME', 'PLATFORM', 'COMPILER_ID', 'RUNNER', 'SANITIZER_DEBUG_INFO')
         name: str
         for name in names:
             self.assertEqual(self.swiftedit.variable(name), 'SWIFTEDIT_' + name)
@@ -61,14 +59,6 @@ class SwiftEditProjectTests(unittest.TestCase):
         for platform in PLATFORMS:
             with self.assertRaisesRegex(project.MissingField, 'project swiftedit has no ci.cache_asset_prefix'):
                 self.swiftedit.cache_asset(platform)
-
-    def test_toolchain(self) -> None:
-        # GUI.Forms' published toolchain, named exactly as GUI.Forms names it.
-        self.assertEqual(self.swiftedit.toolchain_repository, 'malkuth-software/gui_forms')
-        self.assertEqual(self.swiftedit.toolchain_asset_prefix + 'windows-x64.tar.zst',
-                         'gui-forms-toolchain-windows-x64.tar.zst')
-        self.assertEqual(self.swiftedit.toolchain_asset_prefix + 'windows-x64.json',
-                         'gui-forms-toolchain-windows-x64.json')
 
     def test_linux_package_profiles(self) -> None:
         app: str = ('cmake ninja-build ccache clang-22 lld-22 generate-ninja pkg-config '

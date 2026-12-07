@@ -35,7 +35,7 @@ FIRST_WINDOWS_LOG: tuple[str, ...] = (
     'Cloning https://github.com/malkuth-software/template_harness.git into W/template_harness',
     'the notes: cloning https://github.com/malkuth-software/notes.git',
     'notes branch gui_forms: adding the worktree W/notes-gui_forms',
-    'Restored the Windows toolchain 0123456789ab to W/.toolchain/x/msys64; put msys64/clang64/bin first',
+    'Restored the Windows tools for x64 to W/.toolchain/windows-x64-0123456789abcdef',
     'Restored the cache of ' + CACHE + ' into W',
     'Smoke build skipped (--no-smoke)',
     'Bootstrap finished')
@@ -45,7 +45,7 @@ AGAIN_WINDOWS_LOG: tuple[str, ...] = (
     'W/template_harness is malkuth-software/template_harness at ' + PINNED,
     'the notes: updating W/notes',
     'notes branch gui_forms: updating W/notes-gui_forms',
-    'The Windows toolchain 0123456789ab is already at W/.toolchain/x/msys64',
+    'The Windows tools windows-x64-0123456789abcdef are in place',
     'The cache of ' + CACHE + ' is already restored',
     '-- Fetching ninja for the smoke build, which no rule reads',
     'Fetching ninja at version:2@1.12.1.chromium.4 for platform mac-arm64',
@@ -98,8 +98,8 @@ class LogTests(unittest.TestCase):
         self.assertEqual(moves, ['the cache moved from ' + CACHE + ' to build-62d8 (the product was at aaaa)'])
 
     def test_a_moved_harness_may_fetch_and_restore_the_toolchain(self) -> None:
-        moved: tuple[str, ...] = replaced(AGAIN_WINDOWS_LOG, 'The Windows toolchain ',
-                                          'Restored the Windows toolchain fedcba987654 to W/.toolchain/y/msys64')
+        moved: tuple[str, ...] = replaced(AGAIN_WINDOWS_LOG, 'The Windows tools ',
+                                          'Restored the Windows tools for x64 to W/.toolchain/windows-x64-fedcba9876543210')
         moved = moved + ('Fetching 0123456789ab into W/template_harness',)
         self.assertEqual(len(again('windows-x64', moved)[0]), 3)
         earlier: bootstrap_proof.Before = bootstrap_proof.Before(product='aaaa', harness='f' * 40, cache=CACHE)
@@ -137,11 +137,21 @@ class LogTests(unittest.TestCase):
         unfinished: tuple[str, ...] = AGAIN_WINDOWS_LOG[:-1]
         self.assertEqual(again('windows-x64', unfinished)[0], ["the log has no line starting 'Bootstrap finished'"])
 
+    def test_an_older_pinned_harness_toolchain_lines_count_too(self) -> None:
+        # A product whose harness.lock pins a harness from before windows_toolchain.json's tool pins.
+        older_first: tuple[str, ...] = replaced(
+            FIRST_WINDOWS_LOG, 'Restored the Windows tools ',
+            'Restored the Windows toolchain 0123456789ab to W/.toolchain/x/msys64; put msys64/clang64/bin first')
+        self.assertEqual(bootstrap_proof.first_failures(list(older_first), 'windows-x64', NOTES_BRANCH, True), [])
+        older_again: tuple[str, ...] = replaced(AGAIN_WINDOWS_LOG, 'The Windows tools ',
+                                                'The Windows toolchain 0123456789ab is already at W/.toolchain/x/msys64')
+        self.assertEqual(again('windows-x64', older_again)[0], [])
+
     def test_macos_needs_the_runtime_and_linux_needs_no_toolchain_line(self) -> None:
         unix: list[str] = []
         line: str
         for line in AGAIN_WINDOWS_LOG:
-            if 'Windows toolchain' not in line:
+            if 'Windows tool' not in line:
                 unix.append(line)
         self.assertEqual(again('linux-x64', tuple(unix)), ([], []))
         self.assertEqual(again('macos-arm64', tuple(unix))[0],
@@ -151,7 +161,7 @@ class LogTests(unittest.TestCase):
 
     def test_a_cache_restored_with_its_runtime_is_an_outcome(self) -> None:
         # restore_cache's line when the release carries the platform's runtime too (Linux, Windows).
-        unix: tuple[str, ...] = tuple(line for line in FIRST_WINDOWS_LOG if 'Windows toolchain' not in line)
+        unix: tuple[str, ...] = tuple(line for line in FIRST_WINDOWS_LOG if 'Windows tool' not in line)
         with_runtime: tuple[str, ...] = replaced(unix, 'Restored the cache',
                                                  'Restored the cache of ' + CACHE + ' and its runtime into W')
         self.assertEqual(bootstrap_proof.first_failures(list(with_runtime), 'linux-x64', NOTES_BRANCH, True), [])
@@ -164,7 +174,7 @@ class LogTests(unittest.TestCase):
                          ([], ['the cache moved from ' + CACHE + ' to build-62d8 (the product was at aaaa)']))
 
     def test_a_first_macos_run_names_the_runtime_step(self) -> None:
-        unix: tuple[str, ...] = tuple(line for line in FIRST_WINDOWS_LOG if 'Windows toolchain' not in line)
+        unix: tuple[str, ...] = tuple(line for line in FIRST_WINDOWS_LOG if 'Windows tool' not in line)
         self.assertEqual(bootstrap_proof.first_failures(list(unix), 'macos-arm64', NOTES_BRANCH, True),
                          ['the log names no macOS runtime step (' + repr(bootstrap_proof.RUNTIME_STEP.pattern)
                           + ') and no runtime in place'])

@@ -5,7 +5,7 @@ index. The module imports `clang.cindex` as it is; when that fails it looks
 beside the pinned clang++ found on PATH (the LLVM prefix is the directory
 above its bin/):
 
-  <prefix>/lib/python3*/site-packages     Windows CLANG64; Homebrew llvm@22
+  <prefix>/lib/python3*/site-packages     Homebrew llvm@22
   <prefix>/lib/python3/dist-packages      apt.llvm.org python3-clang-22
   /usr/lib/python3/dist-packages          the same package, Debian's path
 

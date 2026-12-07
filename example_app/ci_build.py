@@ -6,7 +6,7 @@
 
 Run from the workspace root (the directory that holds template_harness/),
 with LLVM 22.1.8, CMake and Ninja on PATH: the harness's native workflow
-provides them (the Windows CLANG64 toolchain GUI.Forms publishes, Homebrew's
+provides them (the tools harness/windows_toolchain.json pins on Windows, Homebrew's
 llvm@22 and the pinned, patched ld64.lld with the harness-built macOS runtimes, apt.llvm.org's clang-22
 and lld-22 with the harness-built Linux runtimes, named by <HARNESS_ENV_PREFIX>_LLVM_RUNTIME).
 

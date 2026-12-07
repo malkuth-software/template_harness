@@ -33,8 +33,7 @@ class {{App}}ProjectTests(unittest.TestCase):
 
     def test_environment_variables(self) -> None:
         name: str
-        for name in ('LLVM_RUNTIME', 'PLATFORM', 'COMPILER_ID', 'RUNNER', 'SANITIZER_DEBUG_INFO',
-                     'PACKAGE_WINDOWS_TOOLCHAIN'):
+        for name in ('LLVM_RUNTIME', 'PLATFORM', 'COMPILER_ID', 'RUNNER', 'SANITIZER_DEBUG_INFO'):
             self.assertEqual(self.product.variable(name), '{{env_prefix}}_' + name)
         self.assertEqual(self.product.configure_variables(), ())
 
@@ -43,13 +42,10 @@ class {{App}}ProjectTests(unittest.TestCase):
         for kind in ('validated-', 'inputs-', 'tree-', 'sanitize-ccache-linux-x64'):
             self.assertEqual(self.product.artifact(kind), '{{artifact_prefix}}' + kind)
 
-    def test_cache_and_toolchain_assets(self) -> None:
+    def test_cache_assets(self) -> None:
         platform: str
         for platform in PLATFORMS:
             self.assertEqual(self.product.cache_asset(platform), '{{cache_asset_prefix}}' + platform + '.tar.gz')
-        # GUI.Forms' published Windows toolchain, shared by name.
-        self.assertEqual(self.product.toolchain_repository, 'malkuth-software/gui_forms')
-        self.assertEqual(self.product.toolchain_asset_prefix, 'gui-forms-toolchain-')
 
     def test_linux_package_profiles(self) -> None:
         self.assertEqual(tuple(self.product.linux_packages), ('consumer',))

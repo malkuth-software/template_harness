@@ -24,7 +24,7 @@ CONTRACT_FILES: tuple[str, ...] = (
     'harness/ci_build_steps.py',
     'harness/windows_toolchain.py',
     'harness/windows_target.py',
-    'harness/windows_llvm_native.json',
+    'harness/windows_toolchain.json',
     'harness/compiler_identity.py',
     'harness/install_linux_ci_packages.sh',
     'harness/macos_runtime_manifest.py',
@@ -49,6 +49,7 @@ CONTRACT_FILES: tuple[str, ...] = (
     'docs/ic_declarations.md',
     '.github/actions/harness-checkout/action.yml',
     '.github/actions/harness-checkout/read_lock.sh',
+    '.github/actions/windows-tools/action.yml',
     'new_app.sh',
     'new_app.ps1',
     'harness/new_app.py',
@@ -133,6 +134,7 @@ class ContractTests(unittest.TestCase):
 
     def test_documented_commands_still_parse(self) -> None:
         self.assertIn('restore', command_output('windows_toolchain.py', '--help'), CHANGE_RULE)
+        self.assertIn('key', command_output('windows_toolchain.py', '--help'), CHANGE_RULE)
         command_output('ci_cache.py', 'evict', '--help')
         command_output('ci_cache.py', 'prune', '--help')
 

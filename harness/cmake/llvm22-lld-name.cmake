@@ -6,14 +6,14 @@
 # lld picks its flavour by the program's name, so the name follows the target
 # triple the driver links for:
 #   *-windows-msvc            lld-link (the COFF linker, MSVC's command line)
-#   *-windows-gnu, *-mingw*   ld.lld (MSYS2 CLANG64's GNU driver: lld's MinGW mode)
+#   *-windows-gnu, *-mingw*   ld.lld (a MinGW-w64 clang's GNU driver: lld's MinGW mode)
 #   any other on a macOS host ld64.lld
 #   any other                 ld.lld (Linux and the other ELF targets)
 #
 # Paths are compared as programs, not as text (harness_lld_program_key): a
 # path clang -### prints has each backslash doubled; any path may use either
 # slash on Windows; a Windows program may be named with or without .exe (the
-# MSYS2 driver plans "…/ld.lld" for --ld-path=…/ld.lld.exe); and Windows
+# MinGW-w64 driver plans "…/ld.lld" for --ld-path=…/ld.lld.exe); and Windows
 # file names ignore case.
 include_guard(GLOBAL)
 
@@ -112,7 +112,7 @@ function(harness_find_lld variable clang host triple preset check_release)
         if(NOT found)
             message(FATAL_ERROR "No ${name} beside ${clang}: the harness links with lld from the compiler's LLVM "
                                 "release (Debian and Ubuntu: lld-22 from apt.llvm.org; Alpine: lld22; Homebrew: "
-                                "lld@22; MSYS2 CLANG64: mingw-w64-clang-x86_64-lld), or set HARNESS_LLD to it")
+                                "lld@22; Windows: LLVM's own release archive), or set HARNESS_LLD to it")
         endif()
         get_filename_component(lld "${found}" ABSOLUTE)
     endif()

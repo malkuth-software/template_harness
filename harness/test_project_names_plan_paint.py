@@ -42,8 +42,7 @@ class PlanPaintProjectTests(unittest.TestCase):
         expected: dict[str, str] = {
             'LLVM_RUNTIME': 'PLAN_PAINT_LLVM_RUNTIME', 'PLATFORM': 'PLAN_PAINT_PLATFORM',
             'COMPILER_ID': 'PLAN_PAINT_COMPILER_ID', 'RUNNER': 'PLAN_PAINT_RUNNER',
-            'SANITIZER_DEBUG_INFO': 'PLAN_PAINT_SANITIZER_DEBUG_INFO',
-            'PACKAGE_WINDOWS_TOOLCHAIN': 'PLAN_PAINT_PACKAGE_WINDOWS_TOOLCHAIN'}
+            'SANITIZER_DEBUG_INFO': 'PLAN_PAINT_SANITIZER_DEBUG_INFO'}
         name: str
         for name in expected:
             self.assertEqual(self.plan_paint.variable(name), expected[name])
@@ -54,14 +53,10 @@ class PlanPaintProjectTests(unittest.TestCase):
         for kind in ('validated-', 'inputs-', 'tree-', 'sanitize-ccache-linux-x64'):
             self.assertEqual(self.plan_paint.artifact(kind), 'plan-paint-' + kind)
 
-    def test_cache_and_toolchain_assets(self) -> None:
+    def test_cache_assets(self) -> None:
         platform: str
         for platform in PLATFORMS:
             self.assertEqual(self.plan_paint.cache_asset(platform), 'plan-paint-cache-' + platform + '.tar.gz')
-        # GUI.Forms' published Windows toolchain, shared by name.
-        self.assertEqual(self.plan_paint.toolchain_repository, 'malkuth-software/gui_forms')
-        self.assertEqual(self.plan_paint.toolchain_asset_prefix + 'windows-x64.tar.zst',
-                         'gui-forms-toolchain-windows-x64.tar.zst')
 
     def test_linux_package_profiles(self) -> None:
         self.assertEqual(tuple(self.plan_paint.linux_packages), ('paint',))

@@ -12,9 +12,8 @@
 # windows_toolchain.py restore writes), else x64. Environment variables, not
 # only cache entries, so that try_compile's projects see the same target.
 #
-# CMAKE_SYSTEM_PROCESSOR is set explicitly: on an arm64 host cmake.exe from
-# the CLANG64 tree is an x64 program under emulation and would report AMD64,
-# and the products branch on it (hardening, import-library machine, Skia's
+# CMAKE_SYSTEM_PROCESSOR is set explicitly: an x64 cmake.exe on an arm64 host
+# runs under emulation and would report AMD64, and the products branch on it (hardening, import-library machine, Skia's
 # trap instruction). CMake keeps a toolchain's processor only when the
 # toolchain also sets CMAKE_SYSTEM_NAME; otherwise it replaces it with the
 # host's (CMakeDetermineSystem.cmake, "Build for the host platform and

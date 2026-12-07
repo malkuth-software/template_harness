@@ -1,17 +1,64 @@
 {
-  "schema": 1,
-  "msystem": "CLANG64",
+  "notes": [
+    "The Windows build tools, per Windows host architecture: each tool's own official release archive, pinned by size and sha256 (owner, 2026-12-06: no MSYS2; LLVM 22.1.8 from LLVM's own archives, cmake, ninja and ccache from their own releases, native arm64 where published).",
+    "windows_toolchain.py restore downloads what is missing, checks bytes and sha256, extracts the kept members under the workspace at .toolchain/windows-<arch>-<digest>/<tool>/ and puts each tool's program directory on PATH. The runner's own Git Bash and Python run the steps.",
+    "cmake 4.4.4, ninja 1.13.2 and ccache 4.14.1 are the versions the CLANG64 package set carried before (gui-forms-toolchain-windows-x64.json of build-5bb7a8ba), so the build sees the same tools.",
+    "sha256 and bytes are the GitHub release assets' digests and sizes (gh api repos/<owner>/<repo>/releases/tags/<tag>, read 2026-12-06)."
+  ],
+  "schema": 2,
   "llvm": "22.1.8",
-  "packages": [
-    "mingw-w64-clang-x86_64-clang",
-    "mingw-w64-clang-x86_64-lld",
-    "mingw-w64-clang-x86_64-llvm-tools",
-    "mingw-w64-clang-x86_64-cmake",
-    "mingw-w64-clang-x86_64-ninja",
-    "mingw-w64-clang-x86_64-ccache",
-    "mingw-w64-clang-x86_64-winpthreads",
-    "mingw-w64-clang-x86_64-python",
-    "mingw-w64-clang-x86_64-nsis",
-    "git"
-  ]
+  "hosts": {
+    "x64": {
+      "llvm": {
+        "name": "clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz",
+        "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/clang%2Bllvm-22.1.8-x86_64-pc-windows-msvc.tar.xz",
+        "sha256": "d96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234",
+        "bytes": 862053924
+      },
+      "cmake": {
+        "name": "cmake-4.4.4-windows-x86_64.zip",
+        "url": "https://github.com/Kitware/CMake/releases/download/v4.4.4/cmake-4.4.4-windows-x86_64.zip",
+        "sha256": "bace36e94b31c68ab6fa295f26dfa11219e0701cf7c94b0284a7d1cb13dac536",
+        "bytes": 54400562
+      },
+      "ninja": {
+        "name": "ninja-win.zip",
+        "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip",
+        "sha256": "07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65",
+        "bytes": 291570
+      },
+      "ccache": {
+        "name": "ccache-4.14.1-windows-x86_64.zip",
+        "url": "https://github.com/ccache/ccache/releases/download/v4.14.1/ccache-4.14.1-windows-x86_64.zip",
+        "sha256": "6219f3865ca59aec41ee4b678df171d5d35855ecb2b6dbbbd20690b3a68af7b4",
+        "bytes": 1845655
+      }
+    },
+    "arm64": {
+      "llvm": {
+        "name": "clang+llvm-22.1.8-aarch64-pc-windows-msvc.tar.xz",
+        "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/clang%2Bllvm-22.1.8-aarch64-pc-windows-msvc.tar.xz",
+        "sha256": "de718c58ebbc5f61d58c17b90457fcf42983bc2c4a4aba3e010d108713bfd7f1",
+        "bytes": 737955068
+      },
+      "cmake": {
+        "name": "cmake-4.4.4-windows-arm64.zip",
+        "url": "https://github.com/Kitware/CMake/releases/download/v4.4.4/cmake-4.4.4-windows-arm64.zip",
+        "sha256": "ed673bbc4eb7c1e59b0407fd52f1680fc0ae3229a46b9b7b3ea9133764f07f67",
+        "bytes": 52553164
+      },
+      "ninja": {
+        "name": "ninja-winarm64.zip",
+        "url": "https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-winarm64.zip",
+        "sha256": "e52f0bdef9dfb1003229dbd6508a508c4073fd017247002adc66e5e806cb0391",
+        "bytes": 270354
+      },
+      "ccache": {
+        "name": "ccache-4.14.1-windows-aarch64.zip",
+        "url": "https://github.com/ccache/ccache/releases/download/v4.14.1/ccache-4.14.1-windows-aarch64.zip",
+        "sha256": "28121851c8c2c8b76214cfc5e119d769fbc39e93d27862e4e3a556905ebd23b2",
+        "bytes": 1308499
+      }
+    }
+  }
 }

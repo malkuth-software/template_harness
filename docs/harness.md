@@ -66,7 +66,7 @@ Every host builds with LLVM 22.1.8 and ccache:
 
 | Host | Compiler | C++ runtime | Linker |
 |---|---|---|---|
-| Windows x64 | The published CLANG64 toolchain (an MSYS2 package set, `harness/windows_toolchain.json`), restored by `harness/windows_toolchain.py restore` | Part of the toolchain | lld (`mingw-w64-clang-x86_64-lld` is in the package set) |
+| Windows x64 and arm64 | LLVM's own `clang+llvm-22.1.8-<arch>-pc-windows-msvc` archive, with CMake's, Ninja's and ccache's own releases (`harness/windows_toolchain.json`, sha256-pinned), restored by `harness/windows_toolchain.py restore` | The product's (GUI.Forms: STXlib's own runtime and libc++) | `lld-link` from the same archive |
 | macOS arm64 | Homebrew `llvm@22` | Static, hermetic libc++, libc++abi and libunwind for a macOS 14 minimum, built by `harness/build_macos_runtimes.py` | The patched `ld64.lld` `harness/toolchain.lock` pins (22.1.8 with LLVM PR #225055; [The patched macOS linker](patched-linker.md)) |
 | Linux x64 and arm64 | apt.llvm.org `clang-22` (only the bootstrap compiler) | Static, position-independent libc++, libc++abi and libunwind for the host's C library (glibc or musl), built by `harness/build_linux_runtimes.py` | `ld.lld` from apt.llvm.org `lld-22` (`lld22` on Alpine) |
 
@@ -100,7 +100,7 @@ to every configure. On macOS and Linux the toolchain file:
   configure. `HARNESS_MACOS_SDK` (cache or environment) names another SDK
   folder for a deliberate change. The minimum OS stays 14.0;
 - names that lld by the target triple (`llvm22-lld-name.cmake`): `ld64.lld`
-  on macOS, `ld.lld` on Linux and for `*-windows-gnu` (MSYS2 CLANG64),
+  on macOS, `ld.lld` on Linux and for `*-windows-gnu` (MinGW-w64),
   `lld-link` for `*-windows-msvc`; a Windows `.exe` suffix is ignored;
 - passes `-fuse-ld=lld --ld-path=<lld>` on every link (and
   `-adhoc_codesign` on macOS) and sets `CMAKE_LINKER`, and

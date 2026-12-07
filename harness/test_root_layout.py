@@ -36,9 +36,6 @@ env_prefix = "ROOTED"
 artifact_prefix = "rooted-"
 native_workflow = ".github/workflows/native-builds.yml"
 native_job = "{platform}"
-[toolchain]
-repository = "malkuth-software/gui_forms"
-asset_prefix = "gui-forms-toolchain-"
 [tests]
 name_prefixes = []
 [linux_packages.toolkit]

@@ -1,9 +1,9 @@
 """The lld rules of llvm22.cmake and llvm22-check-linker.cmake
 (harness/cmake/llvm22-lld-name.cmake), run end to end under cmake -P for each
 host and target shape with stand-in programs: macOS ld64.lld, Linux ld.lld,
-MSYS2 CLANG64 (*-windows-gnu) ld.lld(.exe) with Windows paths, and
+a MinGW-w64 clang's (*-windows-gnu) ld.lld(.exe) with Windows paths, and
 *-windows-msvc lld-link(.exe). No compiler runs: the stand-in clang prints a
-recorded -### plan (the MSYS2 header is the one template_harness#30's
+recorded -### plan (the MinGW-w64 header is the one template_harness#30's
 windows-2022 job printed) and the stand-in lld its --version."""
 from __future__ import annotations
 from pathlib import Path
@@ -22,12 +22,12 @@ CMAKE: str | None = shutil.which('cmake')
 # native Windows host; the rules they exercise take the host as an argument.
 RUNNABLE: bool = CMAKE is not None and os.name != 'nt'
 
-MSYS2: str = ('D:\\a\\template_harness\\template_harness\\ws\\.toolchain\\'
+MINGW: str = ('D:\\a\\template_harness\\template_harness\\ws\\.toolchain\\'
               'a6c66b1008e8b16787e6cf803fb554b0eeffa1d965dceebc47594fab60597aa0\\msys64\\clang64\\bin')
-MSYS2_CMAKE: str = MSYS2.replace('\\', '/')
-MSYS2_HEADER: str = ('clang version 22.1.8 (https://github.com/msys2/MINGW-packages '
+MINGW_CMAKE: str = MINGW.replace('\\', '/')
+MINGW_HEADER: str = ('clang version 22.1.8 (https://github.com/msys2/MINGW-packages '
                      'd34feaaa1d0aff624c870910b6f2589aa40d20de)\r\nTarget: x86_64-w64-windows-gnu\r\n'
-                     f'Thread model: posix\r\nInstalledDir: {MSYS2_CMAKE}\r\n')
+                     f'Thread model: posix\r\nInstalledDir: {MINGW_CMAKE}\r\n')
 
 
 def escaped(path: str) -> str:
@@ -149,20 +149,20 @@ class NameTests(unittest.TestCase):
         self.assertEqual(name_for('Darwin', 'x86_64-pc-windows-msvc'), 'lld-link')
 
     def test_a_windows_program_name_ignores_exe_and_case(self) -> None:
-        self.assertEqual(matches(f'{MSYS2}\\ld.lld.exe', 'ld.lld', 'Windows'), 'TRUE')
-        self.assertEqual(matches(f'{MSYS2_CMAKE}/LD.LLD.EXE', 'ld.lld', 'Windows'), 'TRUE')
+        self.assertEqual(matches(f'{MINGW}\\ld.lld.exe', 'ld.lld', 'Windows'), 'TRUE')
+        self.assertEqual(matches(f'{MINGW_CMAKE}/LD.LLD.EXE', 'ld.lld', 'Windows'), 'TRUE')
         self.assertEqual(matches('C:/llvm/bin/lld-link.exe', 'lld-link', 'Windows'), 'TRUE')
         self.assertEqual(matches('/usr/lib/llvm-22/bin/ld.lld', 'ld.lld', 'Linux'), 'TRUE')
         self.assertEqual(matches('/usr/lib/llvm-22/bin/LD.LLD', 'ld.lld', 'Linux'), 'FALSE')
-        self.assertEqual(matches(f'{MSYS2}\\ld.lld.exe', 'lld-link', 'Windows'), 'FALSE')
+        self.assertEqual(matches(f'{MINGW}\\ld.lld.exe', 'lld-link', 'Windows'), 'FALSE')
         self.assertEqual(matches('/usr/bin/lld', 'ld.lld', 'Linux'), 'FALSE')
 
     def test_one_program_in_every_spelling(self) -> None:
-        lld: str = f'{MSYS2_CMAKE}/ld.lld.exe'
-        self.assertEqual(same(f'{MSYS2_CMAKE}/ld.lld', lld, 'Windows'), 'TRUE')
-        self.assertEqual(same(f'{MSYS2}\\ld.lld', lld, 'Windows'), 'TRUE')
-        self.assertEqual(same(f'{MSYS2}\\ld.lld.exe'.replace('D:', 'd:'), lld, 'Windows'), 'TRUE')
-        self.assertEqual(same(f'{MSYS2_CMAKE}/ld.exe', lld, 'Windows'), 'FALSE')
+        lld: str = f'{MINGW_CMAKE}/ld.lld.exe'
+        self.assertEqual(same(f'{MINGW_CMAKE}/ld.lld', lld, 'Windows'), 'TRUE')
+        self.assertEqual(same(f'{MINGW}\\ld.lld', lld, 'Windows'), 'TRUE')
+        self.assertEqual(same(f'{MINGW}\\ld.lld.exe'.replace('D:', 'd:'), lld, 'Windows'), 'TRUE')
+        self.assertEqual(same(f'{MINGW_CMAKE}/ld.exe', lld, 'Windows'), 'FALSE')
         self.assertEqual(same('/usr/lib/llvm-22/bin/ld.lld', '/usr/lib/llvm-22/bin/ld.lld', 'Linux'), 'TRUE')
         self.assertEqual(same('/usr/bin/ld.lld', '/usr/lib/llvm-22/bin/ld.lld', 'Linux'), 'FALSE')
 
@@ -194,9 +194,9 @@ class FindLldTests(unittest.TestCase):
         self.assertEqual(box.find_lld(clang, 'Linux', 'x86_64-unknown-linux-gnu'), lld.as_posix())
 
     @sandbox_test
-    def test_msys2_finds_ld_lld_exe_and_takes_a_backslash_preset(self, box: Sandbox) -> None:
-        clang: Path = box.program('msys64/clang64/bin/clang.exe', version=MSYS2_HEADER)
-        lld: Path = box.program('msys64/clang64/bin/ld.lld.exe', version='LLD 22.1.8 (compatible with GNU linkers)\n')
+    def test_mingw_finds_ld_lld_exe_and_takes_a_backslash_preset(self, box: Sandbox) -> None:
+        clang: Path = box.program('mingw64/bin/clang.exe', version=MINGW_HEADER)
+        lld: Path = box.program('mingw64/bin/ld.lld.exe', version='LLD 22.1.8 (compatible with GNU linkers)\n')
         self.assertEqual(box.find_lld(clang, 'Windows', 'x86_64-w64-windows-gnu'), lld.as_posix())
         preset: str = lld.as_posix().replace('/', '\\')
         self.assertEqual(box.find_lld(clang, 'Windows', 'x86_64-w64-windows-gnu', preset), lld.as_posix())
@@ -209,8 +209,8 @@ class FindLldTests(unittest.TestCase):
 
     @sandbox_test
     def test_wrong_or_missing_linkers_are_refused(self, box: Sandbox) -> None:
-        clang: Path = box.program('msys64/clang64/bin/clang.exe', version=MSYS2_HEADER)
-        link: Path = box.program('msys64/clang64/bin/lld-link.exe', version='LLD 22.1.8\n')
+        clang: Path = box.program('mingw64/bin/clang.exe', version=MINGW_HEADER)
+        link: Path = box.program('mingw64/bin/lld-link.exe', version='LLD 22.1.8\n')
         self.assertIn('No ld.lld beside', box.find_lld_refusal(clang, 'Windows', 'x86_64-w64-windows-gnu'))
         self.assertIn("the linker is lld's ld.lld",
                       box.find_lld_refusal(clang, 'Windows', 'x86_64-w64-windows-gnu', link.as_posix()))
@@ -242,13 +242,13 @@ class PlannedLinkerTests(unittest.TestCase):
         self.assertEqual(box.result(box.check_body(driver, lld, 'Linux')), 'checked')
 
     @sandbox_test
-    def test_msys2_plan_runs_ld_lld_without_exe(self, box: Sandbox) -> None:
-        lld: str = f'{MSYS2_CMAKE}/ld.lld.exe'
-        for compiler, linker in ((escaped(f'{MSYS2}\\clang++.exe'), f'{MSYS2_CMAKE}/ld.lld'),
-                                 (escaped(f'{MSYS2}\\clang++.exe'), escaped(f'{MSYS2}\\ld.lld')),
-                                 (f'{MSYS2_CMAKE}/clang++.exe', escaped(f'{MSYS2}\\ld.lld.exe').replace('D:', 'd:'))):
+    def test_mingw_plan_runs_ld_lld_without_exe(self, box: Sandbox) -> None:
+        lld: str = f'{MINGW_CMAKE}/ld.lld.exe'
+        for compiler, linker in ((escaped(f'{MINGW}\\clang++.exe'), f'{MINGW_CMAKE}/ld.lld'),
+                                 (escaped(f'{MINGW}\\clang++.exe'), escaped(f'{MINGW}\\ld.lld')),
+                                 (f'{MINGW_CMAKE}/clang++.exe', escaped(f'{MINGW}\\ld.lld.exe').replace('D:', 'd:'))):
             with self.subTest(linker=linker):
-                driver: Path = box.program('clang++.exe', jobs=plan(MSYS2_HEADER, compiler, linker, newline='\r\n'))
+                driver: Path = box.program('clang++.exe', jobs=plan(MINGW_HEADER, compiler, linker, newline='\r\n'))
                 self.assertEqual(box.result(box.check_body(driver, lld, 'Windows', f'-fuse-ld=lld --ld-path={lld}')),
                                  'checked')
 
@@ -263,9 +263,9 @@ class PlannedLinkerTests(unittest.TestCase):
 
     @sandbox_test
     def test_another_linker_is_refused(self, box: Sandbox) -> None:
-        lld: str = f'{MSYS2_CMAKE}/ld.lld.exe'
-        driver: Path = box.program('clang++.exe', jobs=plan(MSYS2_HEADER, f'{MSYS2_CMAKE}/clang++.exe',
-                                                             escaped(f'{MSYS2}\\ld.exe'), newline='\r\n'))
+        lld: str = f'{MINGW_CMAKE}/ld.lld.exe'
+        driver: Path = box.program('clang++.exe', jobs=plan(MINGW_HEADER, f'{MINGW_CMAKE}/clang++.exe',
+                                                             escaped(f'{MINGW}\\ld.exe'), newline='\r\n'))
         self.assertIn("this configure's links run", box.refusal(box.check_body(driver, lld, 'Windows')))
         driver = box.program('clang++', jobs=plan('clang version 22.1.8\n', '/usr/bin/clang', '/usr/bin/ld'))
         self.assertIn("this configure's links run /usr/bin/ld.",
@@ -273,8 +273,8 @@ class PlannedLinkerTests(unittest.TestCase):
 
     @sandbox_test
     def test_a_failed_plan_is_reported_with_its_output(self, box: Sandbox) -> None:
-        driver: Path = box.program('clang++.exe', fail=MSYS2_HEADER + "clang++: error: no such file or directory\r\n")
-        refusal: str = box.refusal(box.check_body(driver, f'{MSYS2_CMAKE}/ld.lld.exe', 'Windows'))
+        driver: Path = box.program('clang++.exe', fail=MINGW_HEADER + "clang++: error: no such file or directory\r\n")
+        refusal: str = box.refusal(box.check_body(driver, f'{MINGW_CMAKE}/ld.lld.exe', 'Windows'))
         self.assertIn('could not ask', refusal)
         self.assertIn('Target: x86_64-w64-windows-gnu', refusal)
 

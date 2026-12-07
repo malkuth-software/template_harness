@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Publish one tested platform without waiting for other matrix jobs.
 
-Into the build-<sha> pre-release: the Windows toolchain, the runtime archive
+Into the build-<sha> pre-release: the runtime archive
 (ci.runtime_asset_prefix), the compiler cache and the installed SDK
 (ci.sdk_asset_prefix), the optional ones when the job made them.
 """
@@ -16,7 +16,6 @@ from typing import Any
 
 from ci_reuse import api, file_digest
 import project
-import windows_toolchain
 
 
 def ensure_release(repository: str, revision: str) -> str:
@@ -67,10 +66,6 @@ def main() -> None:
     if identity['platform'] != args.platform or identity['revision'] != os.environ['GITHUB_SHA']:
         raise ValueError('Publication identity mismatch')
     archives: list[Path] = []
-    if args.platform == windows_toolchain.PLATFORM:
-        # Publish the toolchain first: a consumer never sees a Windows cache
-        # without the exact compiler tree that filled it.
-        archives.extend(windows_toolchain.publication_files(Path('.')))
     product: project.Project = project.current()
     # The runtime the cache's objects were compiled against comes before the cache, and the
     # installed SDK after it; each only when the product names it and this job made it

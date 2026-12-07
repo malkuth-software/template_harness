@@ -32,11 +32,6 @@ native_workflow = ".github/workflows/native-builds.yml"
 # Matches "native (<runner>, <platform>, <shell>)".
 native_job = "native"
 
-[toolchain]
-# The Windows CLANG64 toolchain GUI.Forms publishes and builds with.
-repository = "malkuth-software/gui_forms"
-asset_prefix = "gui-forms-toolchain-"
-
 [tests]
 name_prefixes = []
 

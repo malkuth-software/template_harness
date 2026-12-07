@@ -6,6 +6,37 @@ and new form. Provisional rows there may change without an entry.
 
 ## Unreleased
 
+### Breaking changes
+- Windows builds no longer use MSYS2 (owner, 2026-12-06).
+  `harness/windows_toolchain.json` (schema 2) pins, for each Windows host
+  architecture (`x64`, `arm64`), the official release archives of LLVM
+  22.1.8 (`clang+llvm-22.1.8-<arch>-pc-windows-msvc.tar.xz`), CMake 4.4.4,
+  Ninja 1.13.2 and ccache 4.14.1 by size and sha256, all native programs of
+  the host. `windows_toolchain.py restore` extracts them under
+  `<workspace>/.toolchain/windows-<arch>-<digest>/` and puts each tool on
+  `PATH`; `windows_toolchain.py key` names the Actions cache of that
+  extraction, and the new composite action `.github/actions/windows-tools`
+  runs both. Old form: `restore` downloaded the CLANG64 tree GUI.Forms
+  published (`gui-forms-toolchain-windows-x64.tar.zst`, named by
+  `windows_toolchain_release.json`), wrote `msys2.cmd` and `MSYSTEM`, and on
+  arm64 added `windows_llvm_native.json`'s LLVM. Removed: the `pack`,
+  `fetch-recorded` and `ready` commands, `windows_toolchain_release.json`,
+  `windows_llvm_native.json`, the `<env_prefix>_PACKAGE_WINDOWS_TOOLCHAIN`
+  switch, and `publish_cache.py`'s toolchain upload beside a Windows cache.
+  A cache manifest's `toolchain` record now holds `spec_sha256`, `arch`,
+  `llvm`, `compiler_sha256`, `root` and the tool archive names.
+- A Windows job runs its steps with `shell: bash` (the runner's Git Bash);
+  `harness-native.yml`'s `shell` input is `bash` on every host, and the
+  example's job is `native (windows-2022, windows-x64, bash)`. Old form:
+  `'msys2 {0}'`.
+- `project.py` drops `toolchain_repository` and `toolchain_asset_prefix`; a
+  project file's `[toolchain]` table is ignored, and `projects/*.toml` no
+  longer carry one.
+- `compiler_identity.py` hashes `windows_toolchain.json` into the Windows
+  `environment` output in place of `pacman -Q`, and
+  `build_environment.py`'s shell script spells Windows `PATH` entries as Git
+  Bash does itself (no `cygpath`).
+
 ### Changed
 - macOS builds use the macOS 15 SDK, not the newest (owner ruling,
   2026-12-04; the 26 SDK gives apps the macOS 26 window design):

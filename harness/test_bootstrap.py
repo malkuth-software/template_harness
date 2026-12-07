@@ -238,14 +238,14 @@ class BootstrapTests(unittest.TestCase):
     def test_the_restored_toolchain_comes_first_on_the_steps_path(self) -> None:
         record: Path = self.workspace / restore_local.TOOLCHAIN_PATH_RECORD
         record.parent.mkdir(parents=True)
-        record.write_text('/toolchain/clang64/bin\n/toolchain/usr/bin\n', encoding='utf-8')
+        record.write_text('/toolchain/llvm/bin\n/toolchain/cmake/bin\n', encoding='utf-8')
         self.assertEqual(bootstrap.TOOLCHAIN_PATH_RECORD, restore_local.TOOLCHAIN_PATH_RECORD)
         plan: bootstrap.Plan = bootstrap.Plan(
             workspace=self.workspace, product=bootstrap.project.load(self.project_file), github=str(self.github),
             platform='windows-x64', in_house=False, restore=False, smoke=False, dry_run=False)
         harness: bootstrap.PinnedHarness = bootstrap.PinnedHarness(bootstrap.REPOSITORY, plan.product)
         environment: dict[str, str] = bootstrap.step_environment(plan, harness)
-        self.assertEqual(environment['PATH'].split(os.pathsep)[:2], ['/toolchain/clang64/bin', '/toolchain/usr/bin'])
+        self.assertEqual(environment['PATH'].split(os.pathsep)[:2], ['/toolchain/llvm/bin', '/toolchain/cmake/bin'])
         self.assertEqual(environment['HARNESS_WORKSPACE'], str(self.workspace))
 
     def test_a_root_layout_product_must_ignore_what_the_restore_creates(self) -> None:

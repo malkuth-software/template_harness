@@ -89,16 +89,12 @@ def main() -> None:
         manifest['runtime'] = json.loads((linux_runtime / 'runtime-manifest.json').read_text(encoding='utf-8'))
         manifest['runtime_layout'] = '.build/toolchain/' + linux_runtime.name
     if windows_target.is_windows_platform(sys.argv[1]):
-        # The packaged MSYS2 tree must contain the compiler that filled this cache, or, on an arm64
-        # host, the pinned native LLVM restored beside it (windows_toolchain.restore_native).
+        # The pinned Windows tools whose clang filled this cache (windows_toolchain.py restore).
         toolchain: dict[str, Any] = json.loads(
-            (workspace / '.ci/windows-toolchain.json').read_text(encoding='utf-8'))
-        native_path: Path = workspace / '.ci' / windows_toolchain.LOCAL_NATIVE_MANIFEST.name
-        native: dict[str, Any] | None = (json.loads(native_path.read_text(encoding='utf-8'))
-                                         if native_path.is_file() else None)
-        if windows_toolchain.compiler_sha256(toolchain, native) != manifest['compiler_sha256']:
-            raise RuntimeError('Cache compiler differs from the packaged Windows toolchain')
-        manifest['toolchain'] = windows_toolchain.cache_record(toolchain, native)
+            (workspace / '.ci' / windows_toolchain.LOCAL_MANIFEST.name).read_text(encoding='utf-8'))
+        if windows_toolchain.compiler_sha256(toolchain) != manifest['compiler_sha256']:
+            raise RuntimeError('Cache compiler differs from the restored Windows tools\' clang')
+        manifest['toolchain'] = windows_toolchain.cache_record(toolchain)
     destination: Path = workspace / 'cache-manifest.json'
     reused: Path = workspace / '.ci/reused.json'
     inputs: Path = workspace / '.ci/inputs.json'
