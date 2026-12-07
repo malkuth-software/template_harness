@@ -51,8 +51,10 @@ class SanitizerOptionTests(unittest.TestCase):
         self.assertIn('-DCMAKE_OBJCXX_FLAGS_RELWITHDEBINFO=-O2 -gline-tables-only -DNDEBUG', options)
         name: str
         for name in ('CFLAGS', 'CXXFLAGS', 'OBJCXXFLAGS'):
-            self.assertEqual(environment[name], ci_build.SANITIZER_FLAGS, name)
-        self.assertEqual(environment['LDFLAGS'], ci_build.SANITIZER_LINK_FLAGS)
+            self.assertEqual(environment[name], ci_build.MACOS_SANITIZER_FLAGS, name)
+            # UBSan's function check would make every exception uncatchable under ld64.lld.
+            self.assertIn('-fno-sanitize=function', environment[name], name)
+        self.assertEqual(environment['LDFLAGS'], ci_build.MACOS_SANITIZER_LINK_FLAGS)
 
     def test_linux_and_windows_keep_command_line_flags(self) -> None:
         options: list[str]

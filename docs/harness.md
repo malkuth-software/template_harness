@@ -92,6 +92,13 @@ to every configure. On macOS and Linux the toolchain file:
   and cached by `harness/pinned_lld.py`, with no fallback
   (`HARNESS_LLD_OVERRIDE` names a local build; see
   [The patched macOS linker](patched-linker.md));
+- on macOS, builds against the macOS 15 SDK (owner, 2026-12-04): the
+  newest `MacOSX15.x.sdk` in the Command Line Tools' or the selected Xcode's
+  SDKs folder (`llvm22-macos-sdk.cmake`, and `macos_sdk.py` for the runtime
+  build, the cache manifest and the compiler identity), never the newest SDK,
+  which gives apps the macOS 26 window design. None found stops the
+  configure. `HARNESS_MACOS_SDK` (cache or environment) names another SDK
+  folder for a deliberate change. The minimum OS stays 14.0;
 - names that lld by the target triple (`llvm22-lld-name.cmake`): `ld64.lld`
   on macOS, `ld.lld` on Linux and for `*-windows-gnu` (MSYS2 CLANG64),
   `lld-link` for `*-windows-msvc`; a Windows `.exe` suffix is ignored;

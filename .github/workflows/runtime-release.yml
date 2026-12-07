@@ -37,6 +37,10 @@ jobs:
           - runner: ubuntu-24.04-arm
             directory: llvm-22.1.8-linux-aarch64-glibc
     runs-on: ${{ matrix.runner }}
+    env:
+      # macOS builds use the macOS 15 SDK (owner ruling, 2026-12-04); the image's
+      # default Xcode may move to 26, so name Xcode 16.4 (SDK 15.5) explicitly.
+      DEVELOPER_DIR: ${{ startsWith(matrix.runner, 'macos') && '/Applications/Xcode_16.4.app/Contents/Developer' || '' }}
     # The CI budget's limit (docs/ci.md): a cold macOS build ran past 20 minutes in a runtime job.
     timeout-minutes: 45
     defaults:

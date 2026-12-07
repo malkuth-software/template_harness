@@ -70,11 +70,23 @@ LLVM_PREFIX: Path = Path('/opt/homebrew/opt/llvm@22')
 # libc++'s version macro for the pinned release (include/c++/v1/__config).
 LIBCXX_VERSION: str = '220108'
 TARGET: str = 'x86_64-pc-windows-msvc'
+# --arch: the triple and CMAKE_SYSTEM_PROCESSOR of each Windows target (template_harness
+# windows_target.py; windows-arm64, owner 2026-12-05).
+ARCHES: dict[str, tuple[str, str]] = {'x64': (TARGET, 'AMD64'), 'arm64': ('aarch64-pc-windows-msvc', 'ARM64')}
 CONFIG_SITE: str = 'tools/windows_libcxx/__config_site'
 GUI_FORMS_TOOLCHAIN: str = 'cmake/llvm22-windows-msvc.cmake'
 # The artifact each repository's Windows CI uploads (its workflow names it).
 ARTIFACTS: dict[str, str] = {'gui_forms': 'gui-forms-compile-commands-windows-x64',
                              'gui_forms_tests': 'gui-forms-tests-compile-commands-windows-x64'}
+
+
+def artifact_name(repository: str, arch: str) -> str | None:
+    """The compile_commands artifact of a repository's Windows CI for an architecture, or None."""
+    base: str | None = ARTIFACTS.get(repository)
+    if base is None:
+        return None
+    result: str = base.removesuffix('-x64') + '-' + arch
+    return result
 SOURCE_SUFFIXES: frozenset[str] = frozenset({'.c', '.cc', '.cpp', '.cxx', '.c++'})
 HEADER_SUFFIXES: frozenset[str] = frozenset({'.h', '.hh', '.hpp', '.hxx', '.inc', '.inl', '.ipp'})
 LAUNCHERS: frozenset[str] = frozenset({'ccache', 'sccache'})
@@ -1270,7 +1282,7 @@ def find_lld_link(llvm: Path, lld: Path | None) -> Path | None:
     return Path(on_path) if on_path else None
 
 
-def cross_wrapper(path: Path, toolchain: Path, llvm: Path, lld_link: Path) -> Path:
+def cross_wrapper(path: Path, toolchain: Path, llvm: Path, lld_link: Path, arch: str = 'x64') -> Path:
     """A toolchain file naming the Windows system and this host's llvm@22 and
     lld-link, then reading GUI.Forms' toolchain. The tools are cache entries
     set here, as tools/own_runtime.py's cross wrappers set them, not on the
@@ -1279,7 +1291,8 @@ def cross_wrapper(path: Path, toolchain: Path, llvm: Path, lld_link: Path) -> Pa
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('# Written by template_harness harness/win_syntax_check.py.\n'
                     'set(CMAKE_SYSTEM_NAME Windows)\n'
-                    'set(CMAKE_SYSTEM_PROCESSOR AMD64)\n'
+                    f'set(CMAKE_SYSTEM_PROCESSOR {ARCHES[arch][1]})\n'
+                    f'set(GUI_FORMS_WINDOWS_ARCH {arch} CACHE STRING "Windows target architecture")\n'
                     f'set(_gf_clang "{(llvm / "bin/clang").as_posix()}" CACHE FILEPATH "LLVM C driver")\n'
                     f'set(_gf_clangxx "{(llvm / "bin/clang++").as_posix()}" CACHE FILEPATH "LLVM C++ driver")\n'
                     f'set(_gf_lld_link "{lld_link.as_posix()}" CACHE FILEPATH "LLVM COFF linker")\n'
@@ -1300,11 +1313,11 @@ def stxlib_configure_command(stxlib: Path, build: Path, wrapper: Path, overlay: 
 
 
 def configure_stxlib(stxlib: Path, gui_forms: Path, work: Path, overlay: Path, llvm: Path, lld_link: Path,
-                     definitions: list[str]) -> Path:
+                     definitions: list[str], arch: str = 'x64') -> Path:
     toolchain: Path = gui_forms / GUI_FORMS_TOOLCHAIN
     if not toolchain.is_file():
         raise SetupError(f'no {GUI_FORMS_TOOLCHAIN} in {gui_forms} (--gui-forms)')
-    wrapper: Path = cross_wrapper(work / 'windows-cross.cmake', toolchain, llvm, lld_link)
+    wrapper: Path = cross_wrapper(work / 'windows-cross.cmake', toolchain, llvm, lld_link, arch)
     build: Path = work / 'stxlib-build'
     command: list[str] = stxlib_configure_command(stxlib, build, wrapper, overlay, definitions)
     log: Path = work / 'configure.log'
@@ -1373,8 +1386,8 @@ def fetch_compile_commands(slug: str, artifact: str, branch: str | None, destina
     return found[0]
 
 
-def resource_include(clang: Path) -> str:
-    completed: subprocess.CompletedProcess[str] = subprocess.run([str(clang), f'--target={TARGET}', '-print-resource-dir'],
+def resource_include(clang: Path, target: str = TARGET) -> str:
+    completed: subprocess.CompletedProcess[str] = subprocess.run([str(clang), f'--target={target}', '-print-resource-dir'],
                                                                  capture_output=True, text=True, check=False)
     directory: str = completed.stdout.strip()
     if completed.returncode != 0 or not (Path(directory) / 'include/stddef.h').is_file():
@@ -1448,6 +1461,8 @@ def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument('--timeout', type=int, default=600, help='seconds per file')
     parser.add_argument('--work', type=Path, help='scratch folder (default <source>/.build/win-syntax)')
     parser.add_argument('--llvm', type=Path, default=LLVM_PREFIX)
+    parser.add_argument('--arch', choices=sorted(ARCHES), default='x64',
+                        help='the Windows target: x64 (x86_64-pc-windows-msvc) or arm64 (aarch64-pc-windows-msvc)')
     parser.add_argument('--lld', type=Path, help='lld-link, or a prefix with bin/lld-link (default: beside clang, '
                         'GUI_FORMS_LLD_LINK, Homebrew\'s lld@22 beside --llvm, then PATH)')
     parser.add_argument('-D', dest='definitions', action='append', default=[], metavar='NAME=VALUE',
@@ -1519,7 +1534,7 @@ def check(arguments: argparse.Namespace) -> int:
         if not any(definition.startswith('STXLIB_TESTS=') for definition in definitions):
             definitions.append('STXLIB_TESTS=OFF')
         commands: Path = configure_stxlib(stxlib, gui_forms, work, overlay, arguments.llvm, lld_link,
-                                          definitions)
+                                          definitions, arguments.arch)
         entries = [entry for entry in json.loads(commands.read_text(encoding='utf-8'))
                    if not stxlib_excluded(stxlib, str(entry.get('file', '')))]
         windows = False
@@ -1531,7 +1546,7 @@ def check(arguments: argparse.Namespace) -> int:
             locations['repo:' + github_repository(source).split('/')[1]] = [source.as_posix()]
         except SetupError:
             locations['repo:' + source.name] = [source.as_posix()]
-        locations['resource'] = [resource_include(clang)]
+        locations['resource'] = [resource_include(clang, ARCHES[arguments.arch][0])]
         if arguments.generated is not None:
             generated: Path = arguments.generated.resolve()
             locations['generated'] = [generated.as_posix()]
@@ -1565,7 +1580,7 @@ def check(arguments: argparse.Namespace) -> int:
             entries = json.loads(arguments.compile_commands.read_text(encoding='utf-8'))
         elif arguments.fetch:
             slug: str = github_repository(source)
-            artifact: str | None = ARTIFACTS.get(slug.split('/')[1])
+            artifact: str | None = artifact_name(slug.split('/')[1], arguments.arch)
             if artifact is None:
                 raise SetupError(f'no compile_commands artifact is known for {slug}')
             entries = json.loads(fetch_compile_commands(slug, artifact, arguments.branch, work / 'artifact')
@@ -1636,7 +1651,7 @@ def check(arguments: argparse.Namespace) -> int:
         prefix: str
         for prefix in sorted(paths.unmapped)[:12]:
             print(f'  {prefix}')
-    print(f'win_syntax_check: {len(jobs)} of {considered} files for {TARGET} '
+    print(f'win_syntax_check: {len(jobs)} of {considered} files for {ARCHES[arguments.arch][0]} '
           f'({arguments.mode}, {"all" if arguments.all else "changed since " + arguments.base + " or Windows"}), '
           f'{arguments.jobs} jobs')
     tracked: set[str] = tracked_names([path for path in (source, gui_forms, stxlib) if path is not None])

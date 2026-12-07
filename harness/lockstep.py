@@ -68,7 +68,7 @@ for product build drivers to read:
 
     schema              1
     commit              the GUI.Forms commit the install was built from
-    target              windows-x64, macos-arm64, linux-x64 or linux-arm64
+    target              windows-x64, windows-arm64, macos-arm64, linux-x64 or linux-arm64
     toolchain_identity  HARNESS_TOOLCHAIN_IDENTITY, else a digest of the clang
                         binary, its version and the host
     features            the build_sdk.py --features set: all
@@ -102,6 +102,8 @@ import time
 from typing import Any, BinaryIO
 
 import lock as harness_lock
+import macos_sdk
+import windows_target
 
 DEFAULT_REPOSITORY: str = 'https://github.com/malkuth-software/gui_forms.git'
 ROOT_VARIABLE: str = 'HARNESS_LOCKSTEP_ROOT'
@@ -115,7 +117,7 @@ MARKER_NAME: str = '.lockstep-tree'
 RECORD_NAME: str = '.lockstep-build.json'
 LOCK_NAME: str = '.lockstep.lock'
 RECORD_SCHEMA: int = 1
-TARGETS: tuple[str, ...] = ('windows-x64', 'macos-arm64', 'linux-x64', 'linux-arm64')
+TARGETS: tuple[str, ...] = ('windows-x64', 'windows-arm64', 'macos-arm64', 'linux-x64', 'linux-arm64')
 # The untracked sources a build reads, which init can copy from a seed.
 SEEDED_SOURCES: tuple[str, ...] = ('harfbuzz', 'freetype', 'libunibreak', 'miniaudio')
 # The fields that decide whether an install is the one wanted.
@@ -170,6 +172,9 @@ def host_target() -> str:
     """The target of this machine, as tools/build_sdk.py names it."""
     systems: dict[str, str] = {'Darwin': 'macos', 'Linux': 'linux', 'Windows': 'windows'}
     system: str = systems.get(host_platform.system(), host_platform.system().lower())
+    if system == 'windows':
+        # The target, or the native machine, never an emulated Python's AMD64 (windows_target.py).
+        return windows_target.host_platform_name()
     architecture: str = 'arm64' if host_platform.machine().lower() in ('arm64', 'aarch64') else 'x64'
     result: str = system + '-' + architecture
     return result
@@ -393,7 +398,8 @@ def toolchain_identity(compiler: Path) -> str:
     values: list[str] = [file_sha256(compiler), host_platform.machine(),
                          subprocess.check_output([str(compiler), '--version'], text=True)]
     if host_platform.system() == 'Darwin':
-        values.append(subprocess.check_output(['xcrun', '--show-sdk-version'], text=True))
+        # The SDK builds use (macos_sdk.py: macOS 15), as xcrun printed it, line end included.
+        values.append(macos_sdk.pinned_sdk_version() + '\n')
     result: str = hashlib.sha256('\n'.join(values).encode('utf-8')).hexdigest()
     return result
 

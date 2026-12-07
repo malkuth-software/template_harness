@@ -16,6 +16,8 @@ import sys
 import shutil
 from typing import Any
 
+import macos_sdk
+
 VERSION: str = '22.1.8'
 # The static archives the payload must carry beside the dylibs, for programs
 # that link their C++ runtime statically (build_macos_runtimes.py).
@@ -64,7 +66,8 @@ def description(prefix: Path) -> dict[str, object]:
         'llvm_version': VERSION, 'source_sha256': SOURCE_SHA256,
         'architecture': 'arm64', 'deployment_target': '14.0',
         'payload_sha256': payload_hashes(prefix),
-        'sdk': subprocess.check_output(['xcrun', '--show-sdk-version'], text=True).strip(),
+        # The SDK the runtime builds against (macos_sdk.py: macOS 15), not xcrun's newest.
+        'sdk': macos_sdk.pinned_sdk_version(),
         'compiler_sha256': hashlib.sha256(Path(compiler).read_bytes()).hexdigest(),
         'compiler': subprocess.check_output(['clang++', '--version'], text=True)}
     return result

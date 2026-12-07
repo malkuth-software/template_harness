@@ -70,11 +70,12 @@ import sys
 import build_environment
 import lock
 import project
+import windows_target
 
 HARNESS: Path = Path(__file__).resolve().parent
 REPOSITORY: Path = HARNESS.parent
 GITHUB: str = 'https://github.com'
-PLATFORMS: tuple[str, ...] = ('windows-x64', 'linux-x64', 'linux-arm64', 'macos-arm64')
+PLATFORMS: tuple[str, ...] = ('windows-x64', 'windows-arm64', 'linux-x64', 'linux-arm64', 'macos-arm64')
 PYTHON_ARGUMENT: str = '{python}'
 # The pinned harness's directory in the workspace, beside the product (owner decision 2).
 HARNESS_DIRECTORY: str = 'template_harness'
@@ -108,14 +109,11 @@ class Plan:
 
 
 def host_platform_name() -> str:
-    """This host as a CI platform name (windows-x64, linux-x64, linux-arm64, macos-arm64)."""
-    machine: str = host_platform.machine().lower()
-    arm: bool = machine in ('arm64', 'aarch64')
-    if sys.platform == 'win32':
-        return 'windows-x64'
-    if sys.platform == 'darwin':
-        return 'macos-arm64'
-    return 'linux-arm64' if arm else 'linux-x64'
+    """This host as a CI platform name (windows-x64, windows-arm64, linux-x64, linux-arm64, macos-arm64).
+    On Windows the native machine as Windows reports it, or the target <env_prefix>_WINDOWS_ARCH names
+    (windows_target.py): an emulated Python's platform.machine() says AMD64 on an arm64 host."""
+    result: str = windows_target.host_platform_name()
+    return result
 
 
 def repository_url(github: str, repository: str) -> str:

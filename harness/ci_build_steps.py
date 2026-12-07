@@ -192,6 +192,14 @@ SANITIZER_FLAGS: str = ('-fsanitize=address,undefined -fno-sanitize-recover=unde
 SANITIZER_LINK_FLAGS: str = '-fsanitize=address,undefined'
 
 
+# On macOS UBSan's function check is left out: with AddressSanitizer and
+# the pinned ld64.lld 22.1.8 it makes every C++ exception uncatchable
+# (__cxa_throw reaches failed_throw and terminate), so each test that
+# catches one dies in the sanitized suite. The rest of UBSan stays.
+MACOS_SANITIZER_FLAGS: str = SANITIZER_FLAGS + ' -fno-sanitize=function'
+MACOS_SANITIZER_LINK_FLAGS: str = SANITIZER_LINK_FLAGS + ' -fno-sanitize=function'
+
+
 # Debug information of the sanitized build type (owner, 2026-10-21). Line
 # tables are the default: every report frame keeps file, line and column,
 # objects are about 58% smaller and programs about 70% smaller than with -g,
@@ -247,10 +255,10 @@ def sanitizer_options(host: str, lsan_suppressions: Path,
         'UBSAN_OPTIONS': 'print_stacktrace=1:halt_on_error=1:print_summary=1',
     }
     if host == 'macos':
-        environment['CFLAGS'] = SANITIZER_FLAGS
-        environment['CXXFLAGS'] = SANITIZER_FLAGS
-        environment['OBJCXXFLAGS'] = SANITIZER_FLAGS
-        environment['LDFLAGS'] = SANITIZER_LINK_FLAGS
+        environment['CFLAGS'] = MACOS_SANITIZER_FLAGS
+        environment['CXXFLAGS'] = MACOS_SANITIZER_FLAGS
+        environment['OBJCXXFLAGS'] = MACOS_SANITIZER_FLAGS
+        environment['LDFLAGS'] = MACOS_SANITIZER_LINK_FLAGS
     else:
         options.extend([
             '-DCMAKE_C_FLAGS=' + SANITIZER_FLAGS,

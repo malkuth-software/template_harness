@@ -161,6 +161,9 @@ jobs:
       run:
         shell: bash
     env:
+      # macOS builds use the macOS 15 SDK (owner ruling, 2026-12-04); the image's
+      # default Xcode may move to 26, so name Xcode 16.4 (SDK 15.5) explicitly.
+      DEVELOPER_DIR: ${{ startsWith(matrix.runner, 'macos') && '/Applications/Xcode_16.4.app/Contents/Developer' || '' }}
       CC: clang
       CXX: clang++
       OBJCXX: clang++
@@ -269,6 +272,9 @@ jobs:
       run:
         shell: bash
     env:
+      # macOS builds use the macOS 15 SDK (owner ruling, 2026-12-04); the image's
+      # default Xcode may move to 26, so name Xcode 16.4 (SDK 15.5) explicitly.
+      DEVELOPER_DIR: ${{ startsWith(matrix.runner, 'macos') && '/Applications/Xcode_16.4.app/Contents/Developer' || '' }}
       # restore_local.py reads the products' releases through gh.
       GH_TOKEN: ${{ github.token }}
       PROOF_PROJECT: ${{ matrix.project }}

@@ -503,6 +503,123 @@ class RestoreTests(unittest.TestCase):
                 self.assertEqual(windows_toolchain.release_repository(), 'owner/consumer')
 
 
+def write_native_archive(archive: Path, members: dict[str, bytes]) -> None:
+    """An LLVM release archive: every member under one top directory, xz-compressed."""
+    with tarfile.open(archive, 'w:xz') as output:
+        name: str
+        data: bytes
+        for name, data in members.items():
+            info: tarfile.TarInfo = tarfile.TarInfo('clang+llvm-22.1.8-aarch64-pc-windows-msvc/' + name)
+            info.size = len(data)
+            output.addfile(info, io.BytesIO(data))
+
+
+NATIVE_MEMBERS: dict[str, bytes] = {
+    'bin/clang.exe': b'native clang 22.1.8', 'bin/lld.exe': b'native lld', 'bin/llvm-ar.exe': b'native ar',
+    'bin/llvm-rc.exe': b'native rc', 'bin/LTO.dll': b'lto', 'lib/clang/22/include/stddef.h': b'/* stddef */',
+    'lib/LLVMSupport.lib': b'static library', 'include/llvm/Config/llvm-config.h': b'/* config */',
+    'share/doc/README': b'docs'}
+
+
+class NativeCompilerTests(unittest.TestCase):
+    """windows-arm64 (owner, 2026-12-05): an arm64 host compiles with the pinned native LLVM."""
+
+    def setUp(self) -> None:
+        self.directory: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
+        self.root: Path = Path(self.directory.name)
+        self.archive: Path = self.root / 'fixture.tar.xz'
+        write_native_archive(self.archive, NATIVE_MEMBERS)
+        self.entry: dict[str, Any] = {'name': 'clang+llvm-22.1.8-aarch64-pc-windows-msvc.tar.xz',
+                                      'url': 'https://example.invalid/llvm.tar.xz',
+                                      'sha256': hashlib.sha256(self.archive.read_bytes()).hexdigest(),
+                                      'bytes': self.archive.stat().st_size}
+
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def test_the_checked_in_pin_names_the_official_arm64_archive(self) -> None:
+        spec: dict[str, Any] = windows_toolchain.load_native_spec()
+        self.assertEqual(spec['llvm'], windows_toolchain.load_spec()['llvm'])
+        entry: dict[str, Any] | None = windows_toolchain.native_archive(spec, 'arm64')
+        assert entry is not None
+        self.assertEqual(entry['name'], 'clang+llvm-' + spec['llvm'] + '-aarch64-pc-windows-msvc.tar.xz')
+        self.assertTrue(entry['url'].startswith('https://github.com/llvm/llvm-project/releases/download/llvmorg-'
+                                                + spec['llvm'] + '/'))
+        self.assertRegex(entry['sha256'], '^[0-9a-f]{64}$')
+        self.assertIsNone(windows_toolchain.native_archive(spec, 'x64'))
+
+    def test_only_programs_and_resource_headers_are_kept(self) -> None:
+        destination: Path = self.root / '.toolchain' / 'llvm-arm64'
+        record: dict[str, Any] = windows_toolchain.extract_native(self.archive, self.entry, destination)
+        kept: list[str] = sorted(path.relative_to(destination).as_posix() for path in destination.rglob('*')
+                                 if path.is_file())
+        self.assertEqual(kept, ['bin/LTO.dll', 'bin/clang++.exe', 'bin/clang-cl.exe', 'bin/clang.exe',
+                                'bin/ld.lld.exe', 'bin/lld-link.exe', 'bin/lld.exe', 'bin/llvm-ar.exe',
+                                'bin/llvm-dlltool.exe', 'bin/llvm-lib.exe', 'bin/llvm-ranlib.exe',
+                                'bin/llvm-rc.exe', 'lib/clang/22/include/stddef.h', windows_toolchain.NATIVE_STAMP])
+        self.assertEqual((destination / 'bin/lld-link.exe').read_bytes(), b'native lld')
+        self.assertFalse(os.path.samefile(destination / 'bin/clang.exe', destination / 'bin/clang++.exe'))
+        self.assertEqual(record['compiler_sha256'], hashlib.sha256(b'native clang 22.1.8').hexdigest())
+        self.assertEqual(windows_toolchain.native_record(destination, self.entry), record)
+
+    def test_a_release_missing_a_program_is_refused(self) -> None:
+        members: dict[str, bytes] = dict(NATIVE_MEMBERS)
+        del members['bin/llvm-rc.exe']
+        write_native_archive(self.archive, members)
+        with self.assertRaisesRegex(ValueError, 'no llvm-rc.exe'):
+            windows_toolchain.extract_native(self.archive, self.entry, self.root / 'llvm')
+
+    def test_members_outside_the_layout_are_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            windows_toolchain.native_member('../bin/clang.exe')
+        with self.assertRaises(ValueError):
+            windows_toolchain.native_member('/bin/clang.exe')
+        self.assertIsNone(windows_toolchain.native_member('top/bin/sub/clang.exe'))
+        self.assertEqual(windows_toolchain.native_member('top/bin/clang.exe'), 'bin/clang.exe')
+
+    def test_restore_extracts_once_and_reuses_a_complete_extraction(self) -> None:
+        spec: dict[str, Any] = {'schema': 1, 'llvm': '22.1.8', 'archives': {'arm64': self.entry}}
+
+        def fetch(entry: dict[str, Any], destination: Path) -> Path:
+            copy: Path = destination / entry['name']
+            destination.mkdir(parents=True, exist_ok=True)
+            copy.write_bytes(self.archive.read_bytes())
+            return copy
+
+        workspace: Path = self.root / 'workspace'
+        with patch.object(windows_toolchain, 'load_native_spec', return_value=spec),              patch.object(windows_toolchain, 'download_native', side_effect=fetch) as download:
+            self.assertIsNone(windows_toolchain.restore_native(workspace, 'x64', self.root / 'download'))
+            self.assertIsNone(windows_toolchain.restore_native(workspace, None, self.root / 'download'))
+            first: dict[str, Any] | None = windows_toolchain.restore_native(workspace, 'arm64', self.root / 'download')
+            second: dict[str, Any] | None = windows_toolchain.restore_native(workspace, 'arm64', self.root / 'download')
+        self.assertEqual(download.call_count, 1)
+        self.assertEqual(first, second)
+        assert first is not None
+        self.assertEqual(Path(first['bin']).parent, windows_toolchain.native_destination(workspace, 'arm64', self.entry))
+        self.assertFalse((self.root / 'download' / self.entry['name']).exists())
+
+    def test_the_login_shell_puts_the_native_compiler_first(self) -> None:
+        msys_root: Path = self.root / 'msys64'
+        record: dict[str, Any] = {'llvm': '22.1.8', 'archive': self.entry['name'], 'bin': 'D:\\a\\w\\llvm\\bin'}
+        script: Path = windows_toolchain.write_native_profile(msys_root, record)
+        self.assertEqual(script, msys_root / 'etc/profile.d/harness-native-llvm.sh')
+        self.assertIn('export PATH="/d/a/w/llvm/bin:$PATH"', script.read_text(encoding='utf-8'))
+        windows_toolchain.write_native_profile(msys_root, None)
+        self.assertFalse(script.exists())
+
+    def test_the_cache_records_the_compiler_that_filled_it(self) -> None:
+        manifest: dict[str, Any] = {'archive': 'a', 'archive_sha256': 'x', 'spec_sha256': 's',
+                                    'compiler_sha256': 'clang64', 'producer': PRODUCER}
+        native: dict[str, Any] = {'archive': 'n', 'sha256': 'ns', 'compiler_sha256': 'native'}
+        self.assertEqual(windows_toolchain.cache_record(manifest)['compiler_sha256'], 'clang64')
+        self.assertNotIn('native_llvm', windows_toolchain.cache_record(manifest))
+        record: dict[str, Any] = windows_toolchain.cache_record(manifest, native)
+        self.assertEqual(record['compiler_sha256'], 'native')
+        self.assertEqual(record['native_llvm']['archive'], 'n')
+        self.assertEqual(windows_toolchain.compiler_sha256(manifest, native), 'native')
+        self.assertEqual(windows_toolchain.compiler_sha256(manifest, None), 'clang64')
+
+
 class ExclusionTests(unittest.TestCase):
     def test_only_named_paths_are_excluded(self) -> None:
         kept: list[str] = ['clang64/bin/clang.exe', 'usr/bin/pacman.exe', 'var/lib/pacman/local/x/desc',
