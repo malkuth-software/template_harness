@@ -20,7 +20,7 @@ set(CMAKE_OBJCXX_COMPILER "${_harness_clangxx}" CACHE FILEPATH "LLVM Objective-C
 # precedence over any -fuse-ld a later flag adds. The program keeps its own
 # name (ld64.lld, ld.lld), never its link target, since lld picks its flavour
 # by that name. It is looked for beside clang, also through clang's symbolic
-# link (apt.llvm.org's lld-23 in /usr/lib/llvm-23/bin, Alpine's lld23 in
+# link (the pinned release archive's ld.lld in /usr/lib/llvm-23/bin, Alpine's lld23 in
 # /usr/lib/llvm23/bin), and on macOS in Homebrew's lld@23 keg, which Homebrew
 # keeps beside llvm@23 since it split lld out (the same 23.1.7 source).
 # HARNESS_LLD (cache or environment) names another; its release must be

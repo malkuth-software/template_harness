@@ -65,7 +65,7 @@ class FileManagerProjectNameTests(unittest.TestCase):
         self.assertEqual(self.product.toolchain_asset_prefix, 'gui-forms-toolchain-')
 
     def test_linux_package_profile(self) -> None:
-        native: str = ('cmake ninja-build ccache clang-23 clang-tidy-23 lld-23 llvm-23-dev libclang-23-dev libclang-cpp23-dev '
+        native: str = ('cmake ninja-build ccache '
                        'generate-ninja pkg-config '
                        'libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev '
                        'libatk1.0-dev libatk-bridge2.0-dev '

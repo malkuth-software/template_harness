@@ -68,7 +68,7 @@ Every host builds with LLVM 23.1.7 and ccache:
 |---|---|---|---|
 | Windows x64 | The published CLANG64 toolchain (an MSYS2 package set, `harness/windows_toolchain.json`), restored by `harness/windows_toolchain.py restore` | Part of the toolchain | lld (`mingw-w64-clang-x86_64-lld` is in the package set) |
 | macOS arm64 | Homebrew `llvm@23` | Static, hermetic libc++, libc++abi and libunwind for a macOS 14 minimum, built by `harness/build_macos_runtimes.py` | The patched `ld64.lld` `harness/toolchain.lock` pins (23.1.7 with LLVM PR #225055; [The patched macOS linker](patched-linker.md)) |
-| Linux x64 and arm64 | apt.llvm.org `clang-23` (only the bootstrap compiler) | Static, position-independent libc++, libc++abi and libunwind for the host's C library (glibc or musl), built by `harness/build_linux_runtimes.py` | `ld.lld` from apt.llvm.org `lld-23` (`lld23` on Alpine) |
+| Linux x64 and arm64 | LLVM's own release archive of the pinned release, sha256-pinned in `harness/toolchain.lock` and installed by `harness/linux_llvm.py` (only the bootstrap compiler) | Static, position-independent libc++, libc++abi and libunwind for the host's C library (glibc or musl), built by `harness/build_linux_runtimes.py` | `ld.lld` from the same archive (`lld23` on Alpine) |
 
 `harness/compiler_identity.py` checks the compiler and writes the identity
 that cache keys use. On Linux it also looks for lld of the same release and

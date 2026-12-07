@@ -30,14 +30,15 @@ The harness provides:
   `build_macos_runtimes.py` builds the macOS 14 runtimes (`pinned_runtime.py`
   fetches the published ones, [The published LLVM runtimes](runtime-release.md)),
   `install_linux_ci_packages.sh` installs the Ubuntu packages and
-  apt.llvm.org's clang-23 (the bootstrap compiler) and lld-23, and
+  LLVM's own release archive of the pinned release (`linux_llvm.py`, the
+  bootstrap compiler and lld), and
   `build_linux_runtimes.py` builds the static position-independent C++
   runtime every Linux build links. `compiler_identity.py` verifies the compiler,
   and `cmake/llvm.cmake` is the CMake toolchain file. It links with lld of
   clang's release on macOS and Linux, by path, and refuses any other linker
   (`cmake/llvm-check-linker.cmake`), so a product's CI installs lld beside
-  clang: `lld-23` from apt.llvm.org (the project file's package lists carry
-  it), `lld23` on Alpine. On macOS the linker is the pinned, patched
+  clang: the release archive `linux_llvm.py` installs holds it, `lld23` on
+  Alpine. On macOS the linker is the pinned, patched
   ld64.lld, fetched from its public release ([The patched macOS linker](patched-linker.md)).
 - **Caches and reuse:** `ci_cache.py`, `ci_reuse.py`, `ci_promote.py`,
   `ci_sanitizer_seed.py`, `ci_tree_receipt.py`, `ci_main_coverage.py` (a
@@ -58,7 +59,8 @@ The harness provides:
   compile command into one tree model, for the checkers and codemods that
   need more than tokens. It reads through the pinned LLVM's libclang
   (`clang_ast_libclang.py`: CLANG64's bindings on Windows, Homebrew
-  `llvm@23`'s on macOS, apt.llvm.org's `python3-clang-23` on Linux) and falls
+  `llvm@23`'s on macOS, on Linux the bindings `linux_llvm.py bindings` adds beside the release
+  archive's libclang) and falls
   back to `clang++ -Xclang -ast-dump=json` (`clang_ast_json.py`) when the
   bindings are missing. `HARNESS_AST_READER=libclang` or `json` chooses one;
   `test_clang_ast.py` checks that both give the same model and lists what
@@ -296,8 +298,8 @@ There are two ways to run the harness in CI.
 - `harness-state-machines.yml`: inputs `product_path`, `project`,
   `configure_command` (a Ninja tree with compile commands) and
   `build_dir`. It checks what a change can affect, and the whole tree on a
-  full-tree trigger. It is the one job that installs `python3-clang-23`
-  (with `libclang-23-dev`), for the AST reader. Like the native build it
+  full-tree trigger. It is the one job that installs Clang's Python
+  bindings (`linux_llvm.py bindings`), for the AST reader. Like the native build it
   builds or restores the static Linux runtime the toolchain file requires
   (`linux_runtimes`, on by default) and shares that cache and the
   `install_cache_paths` cache with the native job of `platform`

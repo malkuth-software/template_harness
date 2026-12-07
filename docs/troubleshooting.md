@@ -40,8 +40,9 @@ again; it updates and never resets.
 
 **"No ld.lld beside .../clang: the harness links with lld from the ..."**
 (Linux; macOS uses the pinned linker, below). `harness/cmake/llvm.cmake`
-requires lld of clang's own release. Install it beside clang: `lld-23` from
-apt.llvm.org with `clang-23`. To use another lld of the same release, set
+requires lld of clang's own release. Install it beside clang: on Ubuntu,
+`harness/linux_llvm.py install` installs the pinned release archive, which
+holds both. To use another lld of the same release, set
 `HARNESS_LLD` to it.
 
 **"The harness links macOS programs with the patched ld64.lld that

@@ -21,9 +21,17 @@ and new form. Provisional rows there may change without an entry.
   `windows_toolchain.json` and `windows_llvm_native.json` name 23.1.7 (the
   arm64 archive's digest and size from the GitHub release);
   `windows_toolchain_release.json` keeps the published 22.1.8 toolchain
-  until the 23.1.7 one is packaged. Linux CI uses apt.llvm.org's
-  `llvm-toolchain-noble-23`, and every 22 package, path and Homebrew keg is
-  23 (`llvm@23`, `lld@23`). `win_syntax_check.py` expects libc++ 230107.
+  until the 23.1.7 one is packaged. Linux builds compile with LLVM's
+  own release archive (`LLVM-23.1.7-Linux-X64.tar.zst`,
+  `LLVM-23.1.7-Linux-ARM64.tar.zst`), sha256-pinned in `[linux_llvm.*]` of
+  `toolchain.lock` and installed by the new `harness/linux_llvm.py`
+  (coordinator ruling, 2026-12-06), since apt.llvm.org serves only branch
+  snapshots: `install_linux_ci_packages.sh` no longer adds apt.llvm.org and
+  ends by running `linux_llvm.py install`, which names the prefix
+  `/usr/lib/llvm-23` and its programs `<program>-23`; the project files'
+  package tables name no LLVM package, and the AST reader's bindings come
+  from `linux_llvm.py bindings`. Every 22 path and Homebrew keg is 23
+  (`llvm@23`, `lld@23`). `win_syntax_check.py` expects libc++ 230107.
 
 ### Changed
 - macOS builds use the macOS 15 SDK, not the newest (owner ruling,

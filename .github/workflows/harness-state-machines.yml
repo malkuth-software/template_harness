@@ -311,19 +311,13 @@ jobs:
           PROFILE: ${{ inputs.linux_profile }}
         run: sh "$HARNESS_ROOT/harness/install_linux_ci_packages.sh" "$PROFILE" "$RUNNER_TEMP/apt-archives"
       # The shared AST reader (harness/clang_ast.py) reads through the pinned
-      # LLVM's libclang: python3-clang-23, with its libclang-23-dev, from the
-      # apt.llvm.org source the step above added. This is the one job that
-      # installs it (owner, 2026-10-27). It goes through the same archive
-      # directory, and like every apt.llvm.org package ("~++" versions) it is
-      # downloaded each run rather than kept.
+      # LLVM's libclang: the release archive's lib/libclang.so with Clang's
+      # Python bindings at the release tag's commit, which linux_llvm.py adds
+      # beside it (/usr/lib/llvm-23/lib/python3/dist-packages). This is the
+      # one job that installs them (owner, 2026-10-27).
       - name: Install the AST reader's libclang bindings
         if: (steps.scope.outputs.scope != 'none' || steps.reader.outputs.changed == 'true')
-        run: |
-          archives="$RUNNER_TEMP/apt-archives"
-          sudo apt-get install -y -o Dir::Cache::Archives="$archives" python3-clang-23
-          sudo find "$archives" -maxdepth 1 -name '*~++*.deb' -delete
-          sudo rm -f "$archives/lock"
-          sudo chown -R "$(id -u):$(id -g)" "$archives"
+        run: python3 "$HARNESS_ROOT/harness/linux_llvm.py" bindings
       # Both backends; HARNESS_AST_READER=libclang makes a missing libclang a
       # failure, not a skip.
       - name: Test the AST reader

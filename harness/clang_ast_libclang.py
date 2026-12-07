@@ -6,11 +6,11 @@ beside the pinned clang++ found on PATH (the LLVM prefix is the directory
 above its bin/):
 
   <prefix>/lib/python3*/site-packages     Windows CLANG64; Homebrew llvm@23
-  <prefix>/lib/python3/dist-packages      apt.llvm.org python3-clang-23
-  /usr/lib/python3/dist-packages          the same package, Debian's path
+  <prefix>/lib/python3/dist-packages      Linux: linux_llvm.py bindings
+  /usr/lib/python3/dist-packages          a distribution's python3-clang
 
 and loads libclang from the same prefix (bin/libclang.dll, lib/libclang.dylib,
-lib/libclang.so.1). The clang driver inside libclang does not know where it
+lib/libclang.so.1, lib/libclang.so). The clang driver inside libclang does not know where it
 is installed, so every parse passes `-ccc-install-dir <the unit compiler's
 bin>` and that compiler's `-resource-dir`: the standard library and builtin
 headers resolve exactly as the build's own compiler resolves them.

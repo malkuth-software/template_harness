@@ -5,8 +5,8 @@ The identity covers the compiler and, on macOS and Linux, the linker: lld
 from the compiler's own LLVM release (ld64.lld on macOS, ld.lld on Linux),
 which a product's toolchain file names by path (GUI.Forms' cmake/llvm.cmake;
 owner, 2026-11-29: lld on every platform). It is looked for where that file
-looks: beside clang, also through clang's symbolic link (apt.llvm.org's
-lld-23 in /usr/lib/llvm-23/bin, Alpine's lld23 in /usr/lib/llvm23/bin), and
+looks: beside clang, also through clang's symbolic link (the pinned release
+archive's ld.lld in /usr/lib/llvm-23/bin, Alpine's lld23 in /usr/lib/llvm23/bin), and
 on macOS in Homebrew's lld@23 keg, which Homebrew keeps beside llvm@23 since
 it split lld out (built from the same 23.1.7 source). A linker found must be
 LLD 23.1.7; none found is recorded as such (linker=none), for products whose

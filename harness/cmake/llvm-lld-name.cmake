@@ -111,7 +111,7 @@ function(harness_find_lld variable clang host triple preset check_release)
         find_program(found NAMES ${names} HINTS ${hints} NO_DEFAULT_PATH NO_CACHE)
         if(NOT found)
             message(FATAL_ERROR "No ${name} beside ${clang}: the harness links with lld from the compiler's LLVM "
-                                "release (Debian and Ubuntu: lld-23 from apt.llvm.org; Alpine: lld23; Homebrew: "
+                                "release (Linux: ld.lld in the release archive harness/linux_llvm.py installs; Alpine: lld23; Homebrew: "
                                 "lld@23; MSYS2 CLANG64: mingw-w64-clang-x86_64-lld), or set HARNESS_LLD to it")
         endif()
         get_filename_component(lld "${found}" ABSOLUTE)

@@ -107,7 +107,7 @@ class ReferenceProjectTests(unittest.TestCase):
                          'native Release plus separately tested development text/host profiles')
 
     def test_linux_package_profiles(self) -> None:
-        toolkit: str = ('cmake ninja-build ccache clang-23 clang-tidy-23 lld-23 llvm-23-dev libclang-23-dev libclang-cpp23-dev '
+        toolkit: str = ('cmake ninja-build ccache '
                         'generate-ninja pkg-config '
                         'libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev '
                         'libatk1.0-dev libatk-bridge2.0-dev '

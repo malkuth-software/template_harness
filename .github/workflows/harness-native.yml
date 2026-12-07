@@ -44,7 +44,7 @@ name: Harness native build
 #   any linked Mach-O whose __unwind_info lists a function offset twice
 #   (macos_unwind_paths; the product's checkout by default).
 # - Linux: the project file's [linux_packages.<linux_profile>] packages and
-#   apt.llvm.org's clang-23 (harness/install_linux_ci_packages.sh), with the
+#   the pinned LLVM release archive (harness/install_linux_ci_packages.sh), with the
 #   downloaded packages kept in an Actions cache; linux_display runs the build
 #   command under Xvfb. Those packages are only the bootstrap compiler: the
 #   C++ runtime is the static PIC archives of harness/build_linux_runtimes.py
