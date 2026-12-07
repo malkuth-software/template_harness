@@ -10,6 +10,12 @@ LLVM-<release>-Linux-ARM64.tar.zst), pinned by SHA-256 and size in
 [linux_llvm."<arch>"] of harness/toolchain.lock, as windows_llvm_native.json
 pins the arm64 Windows archive.
 
+When harness/toolchain.lock pins our own package for this Linux host
+([toolchain."linux-<arch>-<gnu|musl>"], pinned_toolchain.py), every command
+takes it instead (cache-key then keys on its SHA-256, and bindings does
+nothing, the package having no libclang); the official archive below is the
+documented fallback while those tables hold PLACEHOLDER.
+
 Commands:
   path      print the unpacked prefix, fetching and unpacking it first when it
             is not there (or its stamp does not match the pin)
@@ -364,6 +370,17 @@ def main(argv: list[str]) -> int:
     parser.add_argument('--download')
     arguments = parser.parse_args(argv)
     try:
+        # Our own package for this host, once published, replaces the official archive
+        # (pinned_toolchain.py); the official archive stays the fallback until then.
+        import pinned_toolchain
+        package: object = pinned_toolchain.load(arguments.lock, pinned_toolchain.linux_host(arguments.arch),
+                                                required=False)
+        if package is not None:
+            if arguments.command == 'bindings':
+                print('linux_llvm: the pinned toolchain package has no libclang, so no bindings are added '
+                      '(the AST reader uses its JSON backend)', file=sys.stderr)
+                return 0
+            return pinned_toolchain.run(arguments.command, package, arguments.cache, arguments.download)
         pin: Pin = load_pin(arguments.lock, arguments.arch or host_arch())
         if arguments.command == 'cache-key':
             print('key=' + cache_key(pin))

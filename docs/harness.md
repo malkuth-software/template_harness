@@ -70,6 +70,17 @@ Every host builds with LLVM 23.1.7 and ccache:
 | macOS arm64 | Homebrew `llvm@23` | Static, hermetic libc++, libc++abi and libunwind for a macOS 14 minimum, built by `harness/build_macos_runtimes.py` | The patched `ld64.lld` `harness/toolchain.lock` pins (23.1.7 with LLVM PR #225055; [The patched macOS linker](patched-linker.md)) |
 | Linux x64 and arm64 | LLVM's own release archive of the pinned release, sha256-pinned in `harness/toolchain.lock` and installed by `harness/linux_llvm.py` (only the bootstrap compiler) | Static, position-independent libc++, libc++abi and libunwind for the host's C library (glibc or musl), built by `harness/build_linux_runtimes.py` | `ld.lld` from the same archive (`lld23` on Alpine) |
 
+Each host also has a `[toolchain."<host>"]` table in `harness/toolchain.lock`
+(`macos-arm64`, `linux-{x64,arm64}-{gnu,musl}`, `windows-{x64,arm64}`): our own
+LLVM package, `llvm-23.1.7-gf1-<host>.tar.zst` from
+malkuth-software/toolchain-cache, at most 350 MB unpacked, pinned by SHA-256,
+size and patch-set digest. `harness/pinned_toolchain.py` fetches, verifies,
+unpacks and stamps it (`path`, `install`, `cache-key`, `published`). While a
+table holds `PLACEHOLDER` the host uses the route in the table above; on Linux
+`linux_llvm.py` takes the package as soon as its table is filled, and its
+actions/cache key becomes `toolchain-v1-<host>-<sha>`. The package has no
+libclang, so the AST reader runs its JSON backend with it.
+
 `harness/compiler_identity.py` checks the compiler and writes the identity
 that cache keys use. On Linux it also looks for lld of the same release and
 records it (`linker=23.1.7`, or `linker=none` when absent); on macOS it

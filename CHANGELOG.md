@@ -53,6 +53,14 @@ and new form. Provisional rows there may change without an entry.
   `macos-15` image, whose default Xcode may move to 26.
 
 ### Added
+- `harness/pinned_toolchain.py` and `[toolchain."<host>"]` tables in
+  `toolchain.lock` for seven hosts (owner, 2026-12-06: CI imports built
+  packages from the toolchain repository, 350 MB at most): our own
+  `llvm-23.1.7-gf1-<host>.tar.zst` from malkuth-software/toolchain-cache,
+  pinned by SHA-256, size and patch-set digest, with `published`, `path`,
+  `install` and `cache-key`. `linux_llvm.py` uses the package for its host
+  once its table is filled; LLVM's official archive is the fallback while
+  the tables hold `PLACEHOLDER`. Tests: `test_pinned_toolchain.py`.
 - windows-arm64 (`aarch64-pc-windows-msvc`, owner 2026-12-05): the platform
   `windows-arm64` in every platform list (`bootstrap.py`, `project.py`'s
   `[bootstrap.<platform>]`, `restore_local.py`, `lockstep.py`,
