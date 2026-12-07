@@ -29,7 +29,7 @@ name: Harness native build
 #   it puts msys2.cmd on PATH, so shell 'msys2 {0}' works after it. On
 #   windows-11-arm (platform windows-arm64) restore adds the pinned native
 #   arm64 LLVM (harness/windows_llvm_native.json) ahead of CLANG64's clang.
-# - macOS: Homebrew's llvm@23, the patched ld64.lld harness/toolchain.lock
+# - macOS: our llvm-23.1.7-gf1-macos-arm64 package (harness/pinned_toolchain.py), the patched ld64.lld harness/toolchain.lock
 #   pins (LLVM 23.1.7 with llvm/llvm-project PR #225055, docs/patched-linker.md;
 #   fetched from its public release and checked by harness/pinned_lld.py,
 #   and kept in an Actions cache
@@ -338,14 +338,33 @@ jobs:
               output.write('name=' + product.name + '\n')
           EOF
       # build's toolchain, so the compiler that builds the runtime is build's.
+      # Our own LLVM package (harness/pinned_toolchain.py: llvm-23.1.7-gf1-macos-arm64 from
+      # malkuth-software/toolchain-cache, pinned by SHA-256 in harness/toolchain.lock),
+      # from actions/cache keyed on its SHA-256: fetched only on a miss.
+      - name: Key the pinned toolchain cache
+        id: pinned-toolchain-key
+        if: runner.os == 'macOS'
+        run: python3 "$HARNESS_ROOT/harness/pinned_toolchain.py" cache-key --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: pinned-toolchain
+        if: steps.pinned-toolchain-key.outputs.key != ''
+        with:
+          path: ${{ steps.pinned-toolchain-key.outputs.path }}
+          key: ${{ steps.pinned-toolchain-key.outputs.key }}
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
         env:
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          brew install cmake ninja ccache llvm@23
-          echo "$(brew --prefix llvm@23)/bin" >> "$GITHUB_PATH"
+          brew install cmake ninja ccache zstd
+          prefix=$(python3 "$HARNESS_ROOT/harness/pinned_toolchain.py" path --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain")
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache/save@v4
+        if: steps.pinned-toolchain-key.outputs.key != '' && steps.pinned-toolchain.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        with:
+          path: ${{ steps.pinned-toolchain-key.outputs.path }}
+          key: ${{ steps.pinned-toolchain-key.outputs.key }}
       - name: Name the Linux package cache
         id: linux-image
         if: runner.os == 'Linux'
@@ -524,6 +543,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TOOLCHAIN_PYTHON: ${{ steps.toolchain-python.outputs.python-path }}
         run: '"$TOOLCHAIN_PYTHON" "$HARNESS_ROOT/harness/windows_toolchain.py" restore'
+      # Our own LLVM package (harness/pinned_toolchain.py: llvm-23.1.7-gf1-macos-arm64 from
+      # malkuth-software/toolchain-cache, pinned by SHA-256 in harness/toolchain.lock),
+      # from actions/cache keyed on its SHA-256: fetched only on a miss.
+      - name: Key the pinned toolchain cache
+        id: pinned-toolchain-key
+        if: runner.os == 'macOS'
+        run: python3 "$HARNESS_ROOT/harness/pinned_toolchain.py" cache-key --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: pinned-toolchain
+        if: steps.pinned-toolchain-key.outputs.key != ''
+        with:
+          path: ${{ steps.pinned-toolchain-key.outputs.path }}
+          key: ${{ steps.pinned-toolchain-key.outputs.key }}
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
         shell: bash
@@ -531,8 +563,14 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          brew install cmake ninja ccache llvm@23
-          echo "$(brew --prefix llvm@23)/bin" >> "$GITHUB_PATH"
+          brew install cmake ninja ccache zstd
+          prefix=$(python3 "$HARNESS_ROOT/harness/pinned_toolchain.py" path --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain")
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache/save@v4
+        if: steps.pinned-toolchain-key.outputs.key != '' && steps.pinned-toolchain.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        with:
+          path: ${{ steps.pinned-toolchain-key.outputs.path }}
+          key: ${{ steps.pinned-toolchain-key.outputs.key }}
       # The patched ld64.lld (harness/toolchain.lock): an Actions cache keyed
       # by the asset's SHA-256, then pinned_lld.py, which downloads it on a
       # miss (gh with the workflow token, else plain HTTPS: the release is

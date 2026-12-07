@@ -105,15 +105,16 @@ commit = "6532c21545b74e8dbc62183785d397da73e2442e"
 # toolchain repository, 350 MB at most; harness/pinned_toolchain.py). sha256,
 # bytes and patchset are filled in when each package is published; until
 # then each host keeps its old route (Linux: [linux_llvm.*] above).
+# Published: macos-arm64 (238 MB unpacked).
 [toolchain."macos-arm64"]
 repository = "malkuth-software/toolchain-cache"
 tag = "llvm-23.1.7-gf1"
 asset = "llvm-23.1.7-gf1-macos-arm64.tar.zst"
-sha256 = "PLACEHOLDER"
-bytes = 0
+sha256 = "1f451cec03ff7e8fddb080fad117e8353af38856959a22a47ef0c595fd09dcb8"
+bytes = 45705769
 release = "23.1.7"
 vendor = "gf1"
-patchset = "PLACEHOLDER"
+patchset = "23ab740c054d8ee4d8b872302ff6f07f9307d9e3603a9ff1ef8493dddd300fa3"
 
 [toolchain."linux-x64-gnu"]
 repository = "malkuth-software/toolchain-cache"

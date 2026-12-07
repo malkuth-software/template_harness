@@ -3,7 +3,8 @@
 Properties (packages come from file:// addresses; nothing touches the network):
   T1  the shipped lock has a [toolchain."<host>"] table for every host, all from
       malkuth-software/toolchain-cache, named llvm-<release>-<vendor>-<host>.tar.zst, for the
-      release compiler_identity.VERSION names; while unpublished each holds PLACEHOLDER and loads as None;
+      release compiler_identity.VERSION names; macos-arm64 is published (it loads, its patch-set digest
+      well formed), every other host still holds PLACEHOLDER and loads as None;
   T2  a table that is missing (when required), mistyped, has a malformed sha256 or patch-set digest, a
       misnamed asset or no size is refused, naming it; an absent table not required is None;
   T3  a published package is fetched, verified, unpacked and stamped; a second call reuses it without
@@ -11,7 +12,10 @@ Properties (packages come from file:// addresses; nothing touches the network):
       bytes is refused or fetched again;
   T4  host_of maps every platform.system()/machine()/C-library combination we build on, and refuses others;
   T5  linux_llvm.py takes the published package for its host for every command (cache-key keys on its
-      SHA-256), and keeps the official archive while the table is a placeholder.
+      SHA-256), and keeps the official archive while the table is a placeholder;
+  T6  every workflow job of this checkout that installs a pinned package (`pinned_toolchain.py ... path`)
+      restores the pinned-toolchain cache before it and saves it after, and no workflow installs
+      Homebrew's llvm@23 or lld@23 any more.
 """
 from __future__ import annotations
 
@@ -19,6 +23,7 @@ import contextlib
 import hashlib
 import io
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -34,6 +39,7 @@ import linux_llvm  # noqa: E402
 import pinned_toolchain  # noqa: E402
 
 PATCHSET: str = 'ab' * 32
+PUBLISHED: frozenset[str] = frozenset({'macos-arm64'})
 
 
 def table(host: str, sha256: str, size: int, **overrides: object) -> str:
@@ -102,7 +108,11 @@ class ShippedLock(unittest.TestCase):
             self.assertEqual(entry['release'], compiler_identity.VERSION)
             self.assertEqual(entry['asset'], f'llvm-{entry["release"]}-{entry["vendor"]}-{host}.tar.zst')
             self.assertEqual(entry['tag'], f'llvm-{entry["release"]}-{entry["vendor"]}')
-            self.assertIsNone(pinned_toolchain.load(linux_llvm.LOCK, host), host)
+            loaded: pinned_toolchain.Package | None = pinned_toolchain.load(linux_llvm.LOCK, host)
+            if host in PUBLISHED:
+                self.assertIsNotNone(loaded, host)
+            else:
+                self.assertIsNone(loaded, host)
 
 
 class Refusals(unittest.TestCase):
@@ -229,6 +239,51 @@ class Delegation(PackageCase):
         status, output = self.run_linux_llvm(lock, 'path')
         self.assertEqual(status, 0)
         self.assertTrue((Path(output.strip()) / 'bin' / 'clang').is_file())
+
+
+class Workflows(unittest.TestCase):
+    def test_t6_installing_jobs_restore_and_save_the_cache(self) -> None:
+        root: Path = linux_llvm.HARNESS.parent
+        # The harness's own workflows, or (a copy inside a product, as in the devkit) the product's
+        # workflows and composite actions.
+        github: Path = root / '.github' if (root / '.github' / 'workflows').is_dir() else root.parent / '.github'
+        files: list[Path] = sorted((github / 'workflows').glob('*.yml')) + sorted(github.glob('actions/*/action.yml'))
+        if not files:
+            self.skipTest('no workflows in this checkout')
+        installs: re.Pattern[str] = re.compile(r'pinned_toolchain\.py"? path ')
+        jobs: re.Pattern[str] = re.compile(r'^  [A-Za-z0-9_-]+:\n', re.MULTILINE)
+        found: int = 0
+        path: Path
+        for path in files:
+            text: str = path.read_text(encoding='utf-8')
+            self.assertIsNone(re.search(r'brew install[^\n]*\b(llvm|lld)@23\b', text),
+                              f'{path.name} installs Homebrew\'s LLVM; CI uses the pinned package')
+            groups: list[list[str]]
+            if path.name == 'action.yml':
+                groups = [re.split(r'\n    - ', text.split('\n  steps:\n', 1)[-1])]
+            elif '\njobs:\n' in text:
+                groups = [re.split(r'\n      - ', job) for job in jobs.split(text.split('\njobs:\n', 1)[1])]
+            else:
+                continue
+            steps: list[str]
+            for steps in groups:
+                index: int
+                step: str
+                for index, step in enumerate(steps):
+                    run: str = step.split('run:', 1)[1] if 'run:' in step else ''
+                    if not installs.search(run):
+                        continue
+                    found += 1
+                    first: str = step.strip().splitlines()[0]
+                    self.assertTrue(any('actions/cache/restore' in earlier and re.search(r'id: pinned-toolchain\n', earlier)
+                                        for earlier in steps[:index]),
+                                    f'{path.name}: a job installs the pinned toolchain without restoring its cache '
+                                    f'first: {first}')
+                    self.assertTrue(any('actions/cache/save' in later and 'steps.pinned-toolchain-key.outputs.key' in later
+                                        for later in steps[index + 1:]),
+                                    f'{path.name}: a job installs the pinned toolchain without saving its cache on a '
+                                    f'miss: {first}')
+        self.assertGreater(found, 0)
 
 
 if __name__ == '__main__':

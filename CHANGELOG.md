@@ -66,6 +66,13 @@ and new form. Provisional rows there may change without an entry.
   `install` and `cache-key`. `linux_llvm.py` uses the package for its host
   once its table is filled; LLVM's official archive is the fallback while
   the tables hold `PLACEHOLDER`. Tests: `test_pinned_toolchain.py`.
+- macOS CI compiles with our published `llvm-23.1.7-gf1-macos-arm64` package
+  (238 MB unpacked, `[toolchain."macos-arm64"]` filled): `harness-native.yml`,
+  `bootstrap.yml` and `runtime-release.yml` key an actions/cache on its
+  SHA-256 (`pinned_toolchain.py cache-key`), restore it, put
+  `pinned_toolchain.py path`'s `bin` first on `PATH`, and save on a miss
+  outside pull requests, instead of Homebrew's `llvm@23` and `lld@23`.
+  `test_pinned_toolchain.py` T6 holds every installing job to that order.
 
 - windows-arm64 (`aarch64-pc-windows-msvc`, owner 2026-12-05): the platform
   `windows-arm64` in every platform list (`bootstrap.py`, `project.py`'s
