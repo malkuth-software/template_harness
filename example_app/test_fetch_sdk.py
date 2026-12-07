@@ -412,3 +412,33 @@ class PinTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class HarnessBesideTests(unittest.TestCase):
+    def test_the_harness_is_linked_beside_the_sdk_source_and_relinked_when_stale(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            base: Path = Path(directory)
+            root: Path = base / 'source' / 'gui-forms-sdk-1.0.1764'
+            root.mkdir(parents=True)
+            harness: Path = base / 'harness-checkout'
+            (harness / 'harness').mkdir(parents=True)
+            (harness / 'harness' / 'pinned_lld.py').write_text('', encoding='utf-8')
+            other: Path = base / 'other'
+            other.mkdir()
+            link: Path = root.parent / 'template_harness'
+            os.symlink(other, link, target_is_directory=True)
+            self.assertEqual(fetch_sdk.place_harness_beside(root, harness), link)
+            self.assertTrue((link / 'harness' / 'pinned_lld.py').is_file())
+            self.assertEqual(link.resolve(), harness.resolve())
+            self.assertEqual(fetch_sdk.place_harness_beside(root, harness), link)
+            # The link holds no SDK manifest, so the source still has one top directory.
+            (root / fetch_sdk.MANIFEST_NAME).write_text('{}', encoding='utf-8')
+            self.assertEqual(fetch_sdk.source_root(root.parent).name, 'gui-forms-sdk-1.0.1764')
+
+    def test_a_directory_in_the_way_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root: Path = Path(directory) / 'source' / 'gui-forms-sdk-1'
+            root.mkdir(parents=True)
+            (root.parent / 'template_harness').mkdir()
+            with self.assertRaises(fetch_sdk.FetchError):
+                fetch_sdk.place_harness_beside(root, Path(directory))

@@ -597,6 +597,30 @@ def unpacked_source(lock: Lock, source: Source, cache: Path) -> Path:
     return result
 
 
+def place_harness_beside(root: Path, harness: Path = REPOSITORY_ROOT) -> Path:
+    """Link this template_harness beside the unpacked SDK source, where its build looks for it.
+
+    GUI.Forms' cmake/llvm22.cmake links macOS programs with the patched ld64.lld
+    harness/pinned_lld.py provides, and finds that tool in <workspace>/template_harness
+    beside the source checkout (an installed SDK carries its own copy; a source release
+    does not). The link is <source>/../template_harness, outside the SDK tree; an older
+    link is replaced. Where the host cannot make a symbolic link (Windows without the
+    privilege), nothing is linked: only macOS links need the tool."""
+    link: Path = root.parent / 'template_harness'
+    if link.is_symlink():
+        if link.resolve() == harness.resolve():
+            return link
+        link.unlink()
+    elif link.exists():
+        raise FetchError(str(link) + ' exists and is not a link to a template_harness checkout')
+    try:
+        os.symlink(harness, link, target_is_directory=True)
+    except OSError as error:
+        if sys.platform == 'darwin':
+            raise FetchError('cannot link ' + str(harness) + ' at ' + str(link) + ': ' + str(error)) from error
+    return link
+
+
 def fetch_command(lock: Lock, target: str, cache: Path, jobs: int, allow_network_inputs: bool) -> list[str]:
     source: Source = pinned_source(lock)
     checked_target(target)
@@ -607,6 +631,7 @@ def fetch_command(lock: Lock, target: str, cache: Path, jobs: int, allow_network
         reused: list[str] = report(install)
         return reused
     root: Path = unpacked_source(lock, source, cache)
+    place_harness_beside(root)
     manifest: dict[str, Any] = read_manifest(root)
     entry: Path = build_entry(root, manifest)
     downloads: list[str] = network_inputs(manifest, target)
