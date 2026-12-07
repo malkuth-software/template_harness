@@ -19,6 +19,10 @@ Commands:
             keeps working) and /usr/local/bin/<program>-<major> names each
             program (clang-23, clang++-23, lld-23, clang-tidy-23, ...), with
             sudo when not run as root
+  cache-key print `key=<key>` and `path=<prefix>` (GitHub output lines) for
+            actions/cache, fetching nothing: the key names the machine, the
+            archive's SHA-256 and the trim recipe (RECIPE), so a new pin or a
+            new trim is a new cache entry
   bindings  path, then add Clang's Python bindings (clang.cindex, for
             harness/clang_ast_libclang.py) at <prefix>/lib/python3/
             dist-packages/clang: the archive holds none, so they come from
@@ -38,11 +42,22 @@ libclang-cpp alone (it carries the LLVM it uses). LLVM's and Clang's CMake
 packages check that every program and library they export exists, so each
 exported file left out is an empty placeholder (mode 0644; never run or
 linked by a GUI.Forms build). The prefix is
-<cache>/llvm-<release>-linux-<arch>-<first 16 digits of sha256>; the cache is
+<cache>/llvm-<release>-linux-<arch>-<first 16 digits of sha256>-<first 12 of
+RECIPE>; the cache is
 --cache, else HARNESS_TOOLCHAIN_CACHE, else <workspace>/.toolchain (the
 workspace is HARNESS_WORKSPACE, else the directory holding the harness
 checkout). The download goes to --download (default: a temporary directory)
 and is deleted once unpacked.
+
+CI keeps the trimmed prefix in actions/cache under the cache-key key, in
+$RUNNER_TEMP/linux-llvm (HARNESS_TOOLCHAIN_CACHE): every job that installs
+the pinned LLVM restores it in a step before the install (id linux-llvm) and
+saves it after on a miss outside pull requests (test_linux_llvm.py L11), so
+a job downloads only on a cache miss. A prefix
+is reused, by any command, only when its stamp names the pinned SHA-256 and
+RECIPE and the tree digest it records (every kept file's path, size and
+SHA-256 and every link's target; the Python bindings and the stamp left out)
+matches the tree on disk; anything else is removed and fetched again.
 
 Options: --lock FILE (harness/toolchain.lock), --arch x64|arm64 (default: this
 machine's), --cache DIR, --download DIR.
@@ -95,6 +110,10 @@ KEPT: tuple[str, ...] = tuple('bin/' + program for program in PROGRAMS) + (
     'lib/libclang-cpp.so*', 'lib/libLTO.so*', 'lib/libRemarks.so*')
 DECOMPRESS: str = 'zstd -d --long=31'
 EXPORTED: re.Pattern[str] = re.compile(r'_cmake_import_check_files_for_\S+ "\$\{_IMPORT_PREFIX\}/([^"]+)"')
+# What the trim keeps and how: a change to any of it is a new prefix and cache key.
+RECIPE: str = hashlib.sha256(json.dumps({'schema': 1, 'programs': PROGRAMS, 'kept': KEPT, 'decompress': DECOMPRESS,
+                                         'exported': EXPORTED.pattern}).encode('utf-8')).hexdigest()
+TREE_CHUNK: int = 1 << 22
 BINDINGS_REPOSITORY: str = 'https://github.com/llvm/llvm-project.git'
 BINDINGS_PATH: str = 'clang/bindings/python/clang'
 MACHINES: dict[str, str] = {'x86_64': 'x64', 'amd64': 'x64', 'aarch64': 'arm64', 'arm64': 'arm64'}
@@ -159,8 +178,33 @@ def cache_root(given: str | None) -> Path:
 
 
 def prefix_of(pin: Pin, root: Path) -> Path:
-    prefix: Path = root / ('llvm-' + pin.release + '-linux-' + pin.arch + '-' + pin.sha256[:16])
+    prefix: Path = root / ('llvm-' + pin.release + '-linux-' + pin.arch + '-' + pin.sha256[:16] + '-' + RECIPE[:12])
     return prefix
+
+
+def cache_key(pin: Pin) -> str:
+    key: str = 'linux-llvm-v1-' + pin.arch + '-' + pin.sha256[:16] + '-' + RECIPE[:12]
+    return key
+
+
+def tree_digest(prefix: Path) -> str:
+    """SHA-256 over every kept file's path, size and content digest and every link's target, in path order."""
+    digest = hashlib.sha256()
+    skipped: Path = prefix / 'lib' / 'python3'
+    path: Path
+    for path in sorted(prefix.rglob('*')):
+        if path == prefix / STAMP or path == skipped or skipped in path.parents:
+            continue
+        name: str = path.relative_to(prefix).as_posix()
+        if path.is_symlink():
+            digest.update(b'L ' + name.encode('utf-8') + b' ' + os.readlink(path).encode('utf-8') + b'\n')
+        elif path.is_file():
+            content = hashlib.sha256()
+            with path.open('rb') as handle:
+                while chunk := handle.read(TREE_CHUNK):
+                    content.update(chunk)
+            digest.update(f'F {name} {path.stat().st_size} {content.hexdigest()}\n'.encode('utf-8'))
+    return digest.hexdigest()
 
 
 def stamped(prefix: Path, pin: Pin) -> bool:
@@ -169,7 +213,9 @@ def stamped(prefix: Path, pin: Pin) -> bool:
         record: object = json.loads((prefix / STAMP).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return False
-    return isinstance(record, dict) and record.get('sha256') == pin.sha256 and (prefix / 'bin' / 'clang').is_file()
+    if not isinstance(record, dict) or record.get('sha256') != pin.sha256 or record.get('recipe') != RECIPE:
+        return False
+    return (prefix / 'bin' / 'clang').is_file() and record.get('tree') == tree_digest(prefix)
 
 
 def download(pin: Pin, destination: Path) -> Path:
@@ -211,7 +257,8 @@ def unpack(pin: Pin, archive: Path, prefix: Path) -> None:
         raise PinError(f'cannot unpack {archive.name} ({" ".join(command[:3])}): '
                        f'{(completed.stderr or completed.stdout).strip()}')
     record: dict[str, object] = {'schema': 1, 'release': pin.release, 'asset': pin.asset, 'sha256': pin.sha256,
-                                 'arch': pin.arch, 'placeholders': placeholders(prefix)}
+                                 'arch': pin.arch, 'recipe': RECIPE, 'placeholders': placeholders(prefix)}
+    record['tree'] = tree_digest(prefix)
     (prefix / STAMP).write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
 
 
@@ -276,7 +323,7 @@ def add_bindings(prefix: Path, commit: str) -> Path:
 
 
 def ensure(pin: Pin, root: Path, download_directory: str | None) -> Path:
-    """The unpacked prefix of pin under root, fetched and unpacked when it is not complete."""
+    """The unpacked prefix of pin under root, fetched and unpacked when it is not complete and verified."""
     prefix: Path = prefix_of(pin, root)
     if stamped(prefix, pin):
         return prefix
@@ -310,7 +357,7 @@ def install(prefix: Path, release: str) -> None:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('command', choices=('path', 'install', 'bindings'))
+    parser.add_argument('command', choices=('path', 'install', 'cache-key', 'bindings'))
     parser.add_argument('--lock', type=Path, default=LOCK)
     parser.add_argument('--arch', choices=sorted(set(MACHINES.values())))
     parser.add_argument('--cache')
@@ -318,6 +365,10 @@ def main(argv: list[str]) -> int:
     arguments = parser.parse_args(argv)
     try:
         pin: Pin = load_pin(arguments.lock, arguments.arch or host_arch())
+        if arguments.command == 'cache-key':
+            print('key=' + cache_key(pin))
+            print('path=' + str(prefix_of(pin, cache_root(arguments.cache))))
+            return 0
         prefix: Path = ensure(pin, cache_root(arguments.cache), arguments.download)
         if arguments.command == 'install':
             install(prefix, pin.release)

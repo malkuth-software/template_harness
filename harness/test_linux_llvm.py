@@ -6,8 +6,9 @@ Properties (archives come from file:// addresses; nothing touches the network):
   L2  a table that is missing, holds a placeholder, a malformed checksum or a url that does not end in
       its .tar.zst asset is refused, naming it;
   L3  a download whose size or digest differs from the pin is refused and leaves nothing behind;
-  L4  a complete earlier unpacking (stamp of the same sha256, bin/clang present) is reused without a
-      download; a stamp of another sha256 is not;
+  L4  a complete earlier unpacking (stamp of the same sha256 and recipe whose tree digest matches the
+      tree, bin/clang present; as actions/cache restores it) is reused without a download; a stamp of
+      another sha256 or recipe, or a tree changed in any kept file or link, is not;
   L5  install names the prefix /usr/lib/llvm-<major> and every program <program>-<major> in
       /usr/local/bin, so apt.llvm.org's paths and program names keep working;
   L6  no project file's [linux_packages.*] table names an LLVM package: a distribution's LLVM
@@ -16,11 +17,18 @@ Properties (archives come from file:// addresses; nothing touches the network):
       placeholder, and install links no placeholder;
   L8  every LLVM program the harness names (/usr/lib/llvm-23/bin/<program>, <program>-23) is
       among the programs kept, so trimming the archive removes nothing a build runs;
-  L9  the bindings commit is 40 lower-case hexadecimal digits, and a malformed one is refused.
+  L9  the bindings commit is 40 lower-case hexadecimal digits, and a malformed one is refused;
+  L10 the cache key and the prefix name the machine, the archive's sha256 and the trim recipe, and
+      cache-key prints them without fetching;
+  L11 every workflow job of this checkout that installs the pinned LLVM (install_linux_ci_packages.sh
+      or linux_llvm.py install) restores the linux-llvm cache before it and saves it after, so no job
+      downloads on a hit.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import re
 from pathlib import Path
@@ -103,12 +111,30 @@ class ReuseTests(unittest.TestCase):
             pin: linux_llvm.Pin = linux_llvm.Pin('x64', '23.1.7', 'LLVM-23.1.7-Linux-X64.tar.zst',
                                                  (root / 'missing.tar.zst').as_uri(), DIGEST, 10)
             prefix: Path = linux_llvm.prefix_of(pin, root)
-            self.assertEqual(prefix.name, 'llvm-23.1.7-linux-x64-' + DIGEST[:16])
             (prefix / 'bin').mkdir(parents=True)
-            (prefix / 'bin' / 'clang').write_text('')
-            (prefix / linux_llvm.STAMP).write_text(json.dumps({'sha256': DIGEST}), encoding='utf-8')
+            (prefix / 'bin' / 'clang').write_text('compiler')
+            (prefix / 'bin' / 'clang++').symlink_to('clang')
+            (prefix / 'lib' / 'python3' / 'dist-packages' / 'clang').mkdir(parents=True)
+
+            def stamp(**fields: object) -> None:
+                record: dict[str, object] = {'sha256': DIGEST, 'recipe': linux_llvm.RECIPE,
+                                             'tree': linux_llvm.tree_digest(prefix)}
+                record.update(fields)
+                (prefix / linux_llvm.STAMP).write_text(json.dumps(record), encoding='utf-8')
+            stamp()
             self.assertEqual(linux_llvm.ensure(pin, root, None), prefix)
-            (prefix / linux_llvm.STAMP).write_text(json.dumps({'sha256': 'cd' * 32}), encoding='utf-8')
+            (prefix / 'lib' / 'python3' / 'dist-packages' / 'clang' / 'cindex.py').write_text('bindings')
+            self.assertEqual(linux_llvm.ensure(pin, root, None), prefix)
+            for fields in ({'sha256': 'cd' * 32}, {'recipe': 'ef' * 32}):
+                stamp(**fields)
+                self.assertFalse(linux_llvm.stamped(prefix, pin))
+            stamp()
+            (prefix / 'bin' / 'clang').write_text('Compiler')
+            self.assertFalse(linux_llvm.stamped(prefix, pin))
+            stamp()
+            (prefix / 'bin' / 'clang++').unlink()
+            (prefix / 'bin' / 'clang++').symlink_to('clang-23')
+            self.assertFalse(linux_llvm.stamped(prefix, pin))
             with self.assertRaises(linux_llvm.PinError):
                 linux_llvm.ensure(pin, root, None)
 
@@ -193,6 +219,62 @@ class BindingsTests(unittest.TestCase):
             lock.write_text('[linux_llvm.bindings]\ncommit = "6532c215"\n', encoding='utf-8')
             with self.assertRaises(linux_llvm.PinError):
                 linux_llvm.load_bindings_commit(lock)
+
+
+class CacheKeyTests(unittest.TestCase):
+    def test_l10_the_key_and_prefix_name_machine_digest_and_recipe(self) -> None:
+        pin: linux_llvm.Pin = linux_llvm.Pin('arm64', '23.1.7', 'LLVM-23.1.7-Linux-ARM64.tar.zst',
+                                             'https://example.invalid/LLVM-23.1.7-Linux-ARM64.tar.zst', DIGEST, 10)
+        suffix: str = DIGEST[:16] + '-' + linux_llvm.RECIPE[:12]
+        self.assertEqual(linux_llvm.cache_key(pin), 'linux-llvm-v1-arm64-' + suffix)
+        self.assertEqual(linux_llvm.prefix_of(pin, Path('/c')).name, 'llvm-23.1.7-linux-arm64-' + suffix)
+        with tempfile.TemporaryDirectory() as directory:
+            lock: Path = Path(directory) / 'toolchain.lock'
+            lock.write_text(lock_text('arm64'), encoding='utf-8')
+            output: io.StringIO = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                status: int = linux_llvm.main(['cache-key', '--lock', str(lock), '--arch', 'arm64', '--cache', directory])
+            self.assertEqual(status, 0)
+            lines: list[str] = output.getvalue().splitlines()
+            self.assertEqual(lines[0], 'key=linux-llvm-v1-arm64-' + suffix)
+            self.assertEqual(lines[1], 'path=' + str(Path(directory).resolve() / ('llvm-23.1.7-linux-arm64-' + suffix)))
+            self.assertEqual(sorted(path.name for path in Path(directory).iterdir()), ['toolchain.lock'])
+
+
+class WorkflowCacheTests(unittest.TestCase):
+    def test_l11_every_installing_job_restores_the_cache_first(self) -> None:
+        root: Path = linux_llvm.HARNESS.parent
+        # The harness's own workflows, or (a copy inside a product, as in the devkit) the product's.
+        workflows: list[Path] = sorted((root / '.github' / 'workflows').glob('*.yml')) \
+            or sorted((root.parent / '.github' / 'workflows').glob('*.yml'))
+        if not workflows:
+            self.skipTest('no workflows in this checkout')
+        installs: re.Pattern[str] = re.compile(r'install_linux_ci_packages\.sh"? |linux_llvm\.py"? install')
+        jobs: re.Pattern[str] = re.compile(r'^  [A-Za-z0-9_-]+:\n', re.MULTILINE)
+        found: int = 0
+        for path in workflows:
+            text: str = path.read_text(encoding='utf-8')
+            if '\njobs:\n' not in text:
+                continue
+            for job in jobs.split(text.split('\njobs:\n', 1)[1]):
+                steps: list[str] = re.split(r'\n      - ', job)
+                index: int
+                step: str
+                for index, step in enumerate(steps):
+                    run: str = step.split('run:', 1)[1] if 'run:' in step else ''
+                    if not installs.search(run):
+                        continue
+                    found += 1
+                    first: str = step.strip().splitlines()[0]
+                    self.assertTrue(any('actions/cache/restore' in earlier and re.search(r'id: linux-llvm\n', earlier)
+                                        for earlier in steps[:index]),
+                                    f'{path.name}: a job installs the pinned LLVM without restoring the linux-llvm '
+                                    f'cache first: {first}')
+                    self.assertTrue(any('actions/cache/save' in later and 'steps.linux-llvm-key.outputs.key' in later
+                                        for later in steps[index + 1:]),
+                                    f'{path.name}: a job installs the pinned LLVM without saving the linux-llvm '
+                                    f'cache on a miss: {first}')
+        self.assertGreater(found, 0)
 
 
 if __name__ == '__main__':

@@ -30,7 +30,12 @@ and new form. Provisional rows there may change without an entry.
   ends by running `linux_llvm.py install`, which names the prefix
   `/usr/lib/llvm-23` and its programs `<program>-23`; the project files'
   package tables name no LLVM package, and the AST reader's bindings come
-  from `linux_llvm.py bindings`. Every 22 path and Homebrew keg is 23
+  from `linux_llvm.py bindings`. Each Linux job keeps the trimmed install
+  (about 3 GB of the archive's 12) in actions/cache under
+  `linux_llvm.py cache-key` (machine, archive sha256, trim recipe), restored
+  before the install and saved after a miss outside pull requests; a restored
+  tree is used only when its recorded tree digest checks, so a job downloads
+  the 1.2 GB archive only on a miss. Every 22 path and Homebrew keg is 23
   (`llvm@23`, `lld@23`). `win_syntax_check.py` expects libc++ 230107.
 
 ### Changed

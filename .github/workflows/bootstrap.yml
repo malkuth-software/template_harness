@@ -206,6 +206,22 @@ jobs:
         run: |
           brew install cmake ninja llvm@23 lld@23
           echo "$(brew --prefix llvm@23)/bin" >> "$GITHUB_PATH"
+      # The pinned LLVM (harness/linux_llvm.py), trimmed to what builds read, from
+      # actions/cache keyed on the archive's sha256 and the trim recipe: a job
+      # downloads the 1.2 GB archive only on a miss, and install reuses a hit
+      # only when its tree digest checks.
+      - name: Key the pinned LLVM cache
+        id: linux-llvm-key
+        if: runner.os == 'Linux' && steps.key.outputs.key != '' && steps.runtime.outputs.cache-hit != 'true'
+        run: |
+          echo "HARNESS_TOOLCHAIN_CACHE=$RUNNER_TEMP/linux-llvm" >> "$GITHUB_ENV"
+          python3 harness/harness/linux_llvm.py cache-key --cache "$RUNNER_TEMP/linux-llvm" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: linux-llvm
+        if: runner.os == 'Linux' && steps.key.outputs.key != '' && steps.runtime.outputs.cache-hit != 'true'
+        with:
+          path: ${{ steps.linux-llvm-key.outputs.path }}
+          key: ${{ steps.linux-llvm-key.outputs.key }}
       # The pinned LLVM release archive with cmake and ninja: the example's small
       # consumer profile, through this harness's package script.
       - name: Install the Linux build tools
@@ -213,6 +229,11 @@ jobs:
         run: >-
           HARNESS_PROJECT="$GITHUB_WORKSPACE/harness/projects/example_app.toml"
           sh harness/harness/install_linux_ci_packages.sh consumer "$RUNNER_TEMP/apt-archives"
+      - uses: actions/cache/save@v4
+        if: (runner.os == 'Linux' && steps.key.outputs.key != '' && steps.runtime.outputs.cache-hit != 'true') && steps.linux-llvm-key.outputs.key != '' && steps.linux-llvm.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        with:
+          path: ${{ steps.linux-llvm-key.outputs.path }}
+          key: ${{ steps.linux-llvm-key.outputs.key }}
       # The release harness/toolchain.lock pins, fetched and checked
       # (harness/pinned_runtime.py); else the command the bootstrap prints
       # (restore_local.py's runtime step), with the prefix where the proof
