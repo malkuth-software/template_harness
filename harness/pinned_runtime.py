@@ -9,7 +9,7 @@ with SHA256SUMS, pinned in the lock, fetched and checked everywhere.
 
 The lock pins a runtime per directory name (runtime_recipe.py directory):
 
-  [runtime."llvm-22.1.8-macos14"]
+  [runtime."llvm-23.1.7-macos14"]
   repository         the GitHub repository whose release holds the asset
   tag                the release tag
   asset              the .tar.xz holding <directory>/ (the prefix, with its runtime-manifest.json)

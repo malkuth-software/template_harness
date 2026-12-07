@@ -66,7 +66,7 @@ class PlanPaintProjectTests(unittest.TestCase):
     def test_linux_package_profiles(self) -> None:
         self.assertEqual(tuple(self.plan_paint.linux_packages), ('paint',))
         packages: tuple[str, ...] = self.plan_paint.linux_packages['paint']
-        self.assertIn('clang-22', packages)
+        self.assertIn('clang-23', packages)
         self.assertIn('xvfb', packages)
         self.assertEqual(len(packages), len(set(packages)))
 

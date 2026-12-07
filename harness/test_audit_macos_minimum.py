@@ -44,7 +44,7 @@ class CxxRuntimeRuleTests(unittest.TestCase):
         self.directory: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
         self.root: Path = Path(self.directory.name) / 'sdk'
         (self.root / 'lib/gui_forms').mkdir(parents=True)
-        self.compiler: Path = Path(self.directory.name) / 'clang-22'
+        self.compiler: Path = Path(self.directory.name) / 'clang-23'
         self.compiler.write_bytes(MACH_O_ARM64)
 
     def tearDown(self) -> None:
@@ -87,7 +87,7 @@ class CxxRuntimeRuleTests(unittest.TestCase):
         self.image('lib/gui_forms/gui_forms_localizable.so')
         tools: FakeTools = FakeTools({'libgui_forms_core.dylib': [BUNDLED_LIBCXX],
                                       'gui_forms_localizable.so': [SYSTEM_LIBCXX],
-                                      'clang-22': [SYSTEM_LIBCXX]})
+                                      'clang-23': [SYSTEM_LIBCXX]})
         output: str = self.run_audit(tools, ['--compiler', str(self.compiler), '--compiler-plugin',
                                              'gui_forms_localizable.so', str(self.root)])
         self.assertIn('gui_forms_localizable.so: arm64, minimum 14.0 (compiler plugin)', output)
@@ -98,7 +98,7 @@ class CxxRuntimeRuleTests(unittest.TestCase):
         # library rule would accept it.
         self.image('lib/gui_forms/gui_forms_localizable.so')
         tools: FakeTools = FakeTools({'gui_forms_localizable.so': [BUNDLED_LIBCXX],
-                                      'clang-22': [SYSTEM_LIBCXX]})
+                                      'clang-23': [SYSTEM_LIBCXX]})
         with self.assertRaisesRegex(RuntimeError, "differs from the loading compiler's"):
             self.run_audit(tools, ['--compiler', str(self.compiler), '--compiler-plugin',
                                    'gui_forms_localizable.so', str(self.root)])
@@ -106,7 +106,7 @@ class CxxRuntimeRuleTests(unittest.TestCase):
     def test_a_plugin_is_still_held_to_the_minimum(self) -> None:
         self.image('lib/gui_forms/gui_forms_localizable.so')
         tools: FakeTools = FakeTools({'gui_forms_localizable.so': [SYSTEM_LIBCXX],
-                                      'clang-22': [SYSTEM_LIBCXX]}, minimum='15.0')
+                                      'clang-23': [SYSTEM_LIBCXX]}, minimum='15.0')
         with self.assertRaisesRegex(RuntimeError, 'minimum exceeds macOS 14.0: 15.0'):
             self.run_audit(tools, ['--compiler', str(self.compiler), '--compiler-plugin',
                                    'gui_forms_localizable.so', str(self.root)])
@@ -114,7 +114,7 @@ class CxxRuntimeRuleTests(unittest.TestCase):
     def test_a_named_plugin_may_be_absent(self) -> None:
         # The plugin is built only where the compiler's Clang package works.
         self.image('lib/libgui_forms_core.dylib')
-        tools: FakeTools = FakeTools({'libgui_forms_core.dylib': [BUNDLED_LIBCXX], 'clang-22': [SYSTEM_LIBCXX]})
+        tools: FakeTools = FakeTools({'libgui_forms_core.dylib': [BUNDLED_LIBCXX], 'clang-23': [SYSTEM_LIBCXX]})
         output: str = self.run_audit(tools, ['--compiler', str(self.compiler), '--compiler-plugin',
                                              'gui_forms_localizable.so', str(self.root)])
         self.assertIn('Audited 1 Mach-O images', output)

@@ -6,7 +6,7 @@ GUI.Forms builds two Windows targets on STXlib's own runtime (owner,
 and aarch64-pc-windows-msvc (windows-arm64). The target is not the host:
 
 - an x64 host cross-compiles windows-arm64 with the x64 CLANG64 toolchain
-  (stage (a) of the study; any LLVM 22 clang emits every target);
+  (stage (a) of the study; any LLVM 23 clang emits every target);
 - on an arm64 host the MSYS2 tools (bash, cmake, ninja, python, ccache) are
   x64 programs running under Windows' x64 emulation, and an emulated
   process's platform.machine() reports AMD64.

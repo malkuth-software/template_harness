@@ -20,7 +20,7 @@ toolchain
     extraction is kept, its programs made files of their own first when an
     older harness extracted it (windows_toolchain.ready_extraction).
     linux-*: prints the package installation (it needs sudo; not run).
-    macos-arm64: verifies .build/toolchain/llvm-22.1.8-macos14 when present,
+    macos-arm64: verifies .build/toolchain/llvm-23.1.7-macos14 when present,
     else prints the command that builds it (not run).
 cache
     The newest build-<sha> pre-release of the project's repository (among
@@ -93,7 +93,7 @@ RELEASE_PAGES: int = 3
 CACHE_RECORD: str = '.ci/local-cache.json'
 # Written by toolchain, read by env (build_environment.TOOLCHAIN_PATH_RECORD).
 TOOLCHAIN_PATH_RECORD: str = build_environment.TOOLCHAIN_PATH_RECORD
-MACOS_RUNTIME: str = '.build/toolchain/llvm-22.1.8-macos14'
+MACOS_RUNTIME: str = '.build/toolchain/llvm-23.1.7-macos14'
 # Under the workspace root: the extracted Windows toolchains (one per specification
 # digest) and the downloaded archives.
 TOOLCHAIN_DIRECTORY: str = windows_toolchain.TOOLCHAIN_DIRECTORY
@@ -388,12 +388,12 @@ def runtime_target(workspace: Path, platform: str) -> Path:
     return workspace / build_environment.RUNTIME_DIRECTORY / name
 
 
-def has_clang_22() -> bool:
-    """Whether the clang on PATH is LLVM 22.1 (the runtimes' bootstrap compiler)."""
+def has_clang_23() -> bool:
+    """Whether the clang on PATH is LLVM 23.1 (the runtimes' bootstrap compiler)."""
     if shutil.which('clang') is None:
         return False
     version: str = subprocess.run(['clang', '--version'], capture_output=True, text=True, check=False).stdout
-    return 'clang version 22.1.' in version
+    return 'clang version 23.1.' in version
 
 
 def restore_runtime(product: project.Project, platform: str, dry_run: bool) -> Path | None:
@@ -441,7 +441,7 @@ def restore_runtime(product: project.Project, platform: str, dry_run: bool) -> P
             print('The C++ runtime is not restored: ' + str(error), flush=True)
             return None
         print('Fetched the pinned C++ runtime ' + pin.asset + ' into ' + str(target), flush=True)
-        if has_clang_22():
+        if has_clang_23():
             verifier.verify(target)
         return target
     builder: str = 'build_macos_runtimes.py' if platform == 'macos-arm64' else 'build_linux_runtimes.py'
@@ -451,7 +451,7 @@ def restore_runtime(product: project.Project, platform: str, dry_run: bool) -> P
     if dry_run:
         print('would run: ' + shlex.join(command), flush=True)
         return None
-    if not has_clang_22():
+    if not has_clang_23():
         print('The C++ runtime is not built: no clang 22.1 on PATH (install the packages above first); then '
               'run: ' + shlex.join(command), flush=True)
         return None

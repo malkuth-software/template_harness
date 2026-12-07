@@ -53,9 +53,9 @@ def main() -> None:
     if compiler_path is None:
         raise RuntimeError('clang is missing')
     compiler_text: str = subprocess.check_output(['clang', '--version'], text=True)
-    match: re.Match[str] | None = re.search(r'clang version (22\.1\.[0-9]+)', compiler_text)
+    match: re.Match[str] | None = re.search(r'clang version (23\.1\.[0-9]+)', compiler_text)
     if match is None:
-        raise RuntimeError('The cache requires LLVM 22.1.x')
+        raise RuntimeError('The cache requires LLVM 23.1.x')
     manifest: dict[str, object] = {
         'schema': 2, 'repository': product.repository,
         'revision': revision, 'platform': sys.argv[1], 'compiler': sys.argv[2],
@@ -83,7 +83,7 @@ def main() -> None:
         manifest['sdk_version'] = macos_sdk.pinned_sdk_version()
         runtime: Path = Path(os.environ[product.variable('LLVM_RUNTIME')])
         manifest['runtime'] = json.loads((runtime / 'runtime-manifest.json').read_text(encoding='utf-8'))
-        manifest['runtime_layout'] = '.build/toolchain/llvm-22.1.8-macos14'
+        manifest['runtime_layout'] = '.build/toolchain/llvm-23.1.7-macos14'
     elif sys.argv[1].startswith('linux-') and product.variable('LLVM_RUNTIME') in os.environ:
         linux_runtime: Path = Path(os.environ[product.variable('LLVM_RUNTIME')])
         manifest['runtime'] = json.loads((linux_runtime / 'runtime-manifest.json').read_text(encoding='utf-8'))

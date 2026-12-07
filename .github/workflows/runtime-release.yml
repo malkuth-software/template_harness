@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: The release tag the assets will be published under (llvm-runtimes-22.1.8-rt1, rt2, ...)
+        description: The release tag the assets will be published under (llvm-runtimes-23.1.7-rt1, rt2, ...)
         type: string
         required: true
 
@@ -31,11 +31,11 @@ jobs:
       matrix:
         include:
           - runner: macos-15
-            directory: llvm-22.1.8-macos14
+            directory: llvm-23.1.7-macos14
           - runner: ubuntu-24.04
-            directory: llvm-22.1.8-linux-x86_64-glibc
+            directory: llvm-23.1.7-linux-x86_64-glibc
           - runner: ubuntu-24.04-arm
-            directory: llvm-22.1.8-linux-aarch64-glibc
+            directory: llvm-23.1.7-linux-aarch64-glibc
     runs-on: ${{ matrix.runner }}
     env:
       # macOS builds use the macOS 15 SDK (owner ruling, 2026-12-04); the image's
@@ -57,8 +57,8 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          brew install cmake ninja llvm@22
-          echo "$(brew --prefix llvm@22)/bin" >> "$GITHUB_PATH"
+          brew install cmake ninja llvm@23
+          echo "$(brew --prefix llvm@23)/bin" >> "$GITHUB_PATH"
       - name: Install the Linux build tools
         if: runner.os == 'Linux'
         run: >-

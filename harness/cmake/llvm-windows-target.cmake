@@ -1,5 +1,5 @@
-# The Windows target architecture of a harness build, read before llvm22.cmake
-# (llvm22-windows-arm64.cmake includes both). GUI.Forms builds two Windows
+# The Windows target architecture of a harness build, read before llvm.cmake
+# (llvm-windows-arm64.cmake includes both). GUI.Forms builds two Windows
 # targets on STXlib's own runtime (owner, 2026-12-05):
 #   x64   -> x86_64-pc-windows-msvc,  CMAKE_SYSTEM_PROCESSOR AMD64
 #   arm64 -> aarch64-pc-windows-msvc, CMAKE_SYSTEM_PROCESSOR ARM64

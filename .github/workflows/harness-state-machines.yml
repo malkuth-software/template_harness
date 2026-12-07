@@ -24,7 +24,7 @@ name: Harness state-machine gate
 # compile commands (and any generated headers the checker builds), from the
 # workspace root, with the project's [linux_packages.<linux_profile>]
 # installed and, with linux_runtimes (the default), the static LLVM runtime
-# harness/cmake/llvm22.cmake requires on Linux: built by
+# harness/cmake/llvm.cmake requires on Linux: built by
 # harness/build_linux_runtimes.py into .build/toolchain/, named by
 # <env_prefix>_LLVM_RUNTIME, as harness-native.yml does: by the runtime job,
 # only when its cache key has none; the gate only restores it. The runtime and the
@@ -311,7 +311,7 @@ jobs:
           PROFILE: ${{ inputs.linux_profile }}
         run: sh "$HARNESS_ROOT/harness/install_linux_ci_packages.sh" "$PROFILE" "$RUNNER_TEMP/apt-archives"
       # The shared AST reader (harness/clang_ast.py) reads through the pinned
-      # LLVM's libclang: python3-clang-22, with its libclang-22-dev, from the
+      # LLVM's libclang: python3-clang-23, with its libclang-23-dev, from the
       # apt.llvm.org source the step above added. This is the one job that
       # installs it (owner, 2026-10-27). It goes through the same archive
       # directory, and like every apt.llvm.org package ("~++" versions) it is
@@ -320,7 +320,7 @@ jobs:
         if: (steps.scope.outputs.scope != 'none' || steps.reader.outputs.changed == 'true')
         run: |
           archives="$RUNNER_TEMP/apt-archives"
-          sudo apt-get install -y -o Dir::Cache::Archives="$archives" python3-clang-22
+          sudo apt-get install -y -o Dir::Cache::Archives="$archives" python3-clang-23
           sudo find "$archives" -maxdepth 1 -name '*~++*.deb' -delete
           sudo rm -f "$archives/lock"
           sudo chown -R "$(id -u):$(id -g)" "$archives"

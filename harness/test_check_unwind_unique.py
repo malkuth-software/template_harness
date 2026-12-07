@@ -10,7 +10,7 @@ Properties:
   U4  the tool exits 1 on a duplicate, 0 without, 2 when llvm-objdump fails or is missing,
       and prints a DUPLICATE line per finding and a SUMMARY.
 The fixtures (testdata/unwind_info_*.txt) are excerpts of the real dump of the plan-paint link
-in the desk report (llvm-objdump 22.1.8 --unwind-info of paint-icon-palette-tests, compressed
+in the desk report (llvm-objdump 23.1.7 --unwind-info of paint-icon-palette-tests, compressed
 pages, three of its six pairs), plus one regular page in llvm-objdump's format (MachODump.cpp).
 The parser finds exactly the six pairs in the whole 2.5 MB dump (checked 2026-12-02).
 """

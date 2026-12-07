@@ -36,7 +36,7 @@ import linux_runtime_manifest
 import pinned_runtime
 import runtime_recipe
 
-LINUX: str = 'llvm-22.1.8-linux-x86_64-glibc'
+LINUX: str = 'llvm-23.1.7-linux-x86_64-glibc'
 
 
 def make_runtime(root: Path, directory: str = LINUX) -> Path:
@@ -50,10 +50,10 @@ def make_runtime(root: Path, directory: str = LINUX) -> Path:
     headers.mkdir(parents=True)
     (headers / '__config_site').write_text('#define _LIBCPP_ABI_VERSION 1\n', encoding='utf-8')
     (headers / 'vector').write_text('// vector\n', encoding='utf-8')
-    manifest: dict[str, object] = {'llvm_version': '22.1.8', 'source_sha256': runtime_recipe.SOURCE_SHA256,
+    manifest: dict[str, object] = {'llvm_version': '23.1.7', 'source_sha256': runtime_recipe.SOURCE_SHA256,
                                    'architecture': 'x86_64', 'c_library': 'glibc', 'position_independent': True,
                                    'hermetic': True, 'payload_sha256': linux_runtime_manifest.payload_hashes(prefix),
-                                   'compiler': 'clang version 22.1.8 (the publisher\'s)'}
+                                   'compiler': 'clang version 23.1.7 (the publisher\'s)'}
     (prefix / 'runtime-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     return prefix
 
@@ -101,8 +101,8 @@ class RecipeTests(unittest.TestCase):
         base: str = runtime_recipe.digest(LINUX)
         self.assertRegex(base, r'^[0-9a-f]{16}$')
         self.assertEqual(base, runtime_recipe.digest(LINUX), 'stable')
-        self.assertNotEqual(base, runtime_recipe.digest('llvm-22.1.8-linux-aarch64-glibc'))
-        self.assertNotEqual(base, runtime_recipe.digest('llvm-22.1.8-linux-x86_64-musl'))
+        self.assertNotEqual(base, runtime_recipe.digest('llvm-23.1.7-linux-aarch64-glibc'))
+        self.assertNotEqual(base, runtime_recipe.digest('llvm-23.1.7-linux-x86_64-musl'))
         self.assertNotEqual(runtime_recipe.digest(runtime_recipe.MACOS_DIRECTORY), base)
         with mock.patch.object(runtime_recipe, 'RECIPE_REVISION', runtime_recipe.RECIPE_REVISION + 1):
             self.assertNotEqual(base, runtime_recipe.digest(LINUX))
@@ -117,8 +117,8 @@ class RecipeTests(unittest.TestCase):
             runtime_recipe.recipe('llvm-21.0.0-linux-x86_64-glibc')
 
     def test_r1_the_compiler_release_is_read_from_any_vendor(self) -> None:
-        self.assertEqual(runtime_recipe.compiler_release('Homebrew clang version 22.1.8\nTarget: arm64'), '22.1.8')
-        self.assertEqual(runtime_recipe.compiler_release('Ubuntu clang version 22.1.8 (++20261201)'), '22.1.8')
+        self.assertEqual(runtime_recipe.compiler_release('Homebrew clang version 23.1.7\nTarget: arm64'), '23.1.7')
+        self.assertEqual(runtime_recipe.compiler_release('Ubuntu clang version 23.1.7 (++20261201)'), '23.1.7')
         self.assertIsNone(runtime_recipe.compiler_release('gcc (GCC) 14.2.0'))
         self.assertLess(runtime_recipe.version_tuple('2.35'), runtime_recipe.version_tuple('2.39'))
         self.assertLess(runtime_recipe.version_tuple('2.9'), runtime_recipe.version_tuple('2.39'))
@@ -177,11 +177,11 @@ class LockTests(unittest.TestCase):
                                                                           runtime_recipe.MACOS_DIRECTORY)
         self.assertIsNotNone(macos)
         self.assertEqual((macos.repository, macos.tag, macos.asset),
-                         ('malkuth-software/toolchain-cache', 'llvm-runtimes-22.1.8-rt1',
-                          'llvm-22.1.8-macos14-arm64.tar.xz'))
+                         ('malkuth-software/toolchain-cache', 'llvm-runtimes-23.1.7-rt1',
+                          'llvm-23.1.7-macos14-arm64.tar.xz'))
         self.assertEqual(macos.recipe, runtime_recipe.digest(runtime_recipe.MACOS_DIRECTORY))
         directory: str
-        for directory in (LINUX, 'llvm-22.1.8-linux-aarch64-glibc'):
+        for directory in (LINUX, 'llvm-23.1.7-linux-aarch64-glibc'):
             self.assertIsNone(pinned_runtime.load_pin(pinned_runtime.LOCK, directory))
 
 
@@ -204,7 +204,7 @@ class InstallTests(unittest.TestCase):
         record: dict[str, str] = json.loads((release.prefix / 'runtime-release.json').read_text(encoding='utf-8'))
         self.assertEqual(record['sha256'], sha256)
         self.assertTrue((release.cache / 'runtime' / sha256 / asset.name).is_file())
-        with mock.patch.object(linux_runtime_manifest, 'clang_release', return_value='22.1.8'), \
+        with mock.patch.object(linux_runtime_manifest, 'clang_release', return_value='23.1.7'), \
                 mock.patch.object(linux_runtime_manifest.platform, 'machine', return_value='x86_64'):
             linux_runtime_manifest.verify(release.prefix)
         with mock.patch.object(linux_runtime_manifest, 'clang_release', return_value='22.1.9'), \
@@ -308,7 +308,7 @@ class RuntimeKeyScriptTests(unittest.TestCase):
             digest: str = hashlib.sha256((old / 'build_macos_runtimes.py').read_bytes()
                                          + (old / 'macos_runtime_manifest.py').read_bytes()).hexdigest()[:16]
         self.assertEqual(values['key'], 'bootstrap-macos-runtime-v2-' + digest)
-        self.assertEqual(values['path'], 'ws/.build/toolchain/llvm-22.1.8-macos14')
+        self.assertEqual(values['path'], 'ws/.build/toolchain/llvm-23.1.7-macos14')
 
 
 if __name__ == '__main__':

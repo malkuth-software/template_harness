@@ -4,7 +4,7 @@ project({{App}} LANGUAGES CXX)
 # GUI.Forms comes from an installed SDK: fetch_sdk.py unpacks the release
 # pinned in gui_forms.lock and prints its prefix, which goes in
 # CMAKE_PREFIX_PATH. Configure with the toolchain file the SDK was built with
-# (the harness's harness/cmake/llvm22.cmake).
+# (the harness's harness/cmake/llvm.cmake).
 #
 # Controls is the renderer-free toolkit the form's test links. Application is
 # the native host, present when the SDK was built with one; it already holds

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch, verify and cache the patched ld64.lld that harness/toolchain.lock pins.
 
-Every macOS link runs LLVM 22.1.8's ld64.lld with llvm/llvm-project PR
+Every macOS link runs LLVM 23.1.7's ld64.lld with llvm/llvm-project PR
 #225055 applied (docs/patched-linker.md), published as a release asset of a
 public repository. This tool:
 

@@ -312,9 +312,9 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(fetch_sdk.describe(install), ['prefix=' + install.as_posix()])
             self.assertTrue(fetch_sdk.settings_present(install))
             fetch_sdk.keep_windows_toolchain(root, install, settings)
-            self.assertTrue((package / 'llvm22-windows-msvc-own.cmake').is_file())
+            self.assertTrue((package / 'llvm-windows-msvc-own.cmake').is_file())
             expected: list[str] = ['prefix=' + install.as_posix(),
-                                   'windows_toolchain=' + (package / 'llvm22-windows-msvc.cmake').as_posix()]
+                                   'windows_toolchain=' + (package / 'llvm-windows-msvc.cmake').as_posix()]
             expected.extend(name + '=' + settings[name] for name in fetch_sdk.OWN_RUNTIME_SETTINGS)
             self.assertEqual(fetch_sdk.describe(install), expected)
             self.assertTrue(fetch_sdk.settings_present(install))
@@ -327,18 +327,18 @@ class ToolchainTests(unittest.TestCase):
     """ci_build.py configures with the harness toolchain, or on Windows the SDK's own runtime toolchain."""
 
     def test_macos_and_linux_use_the_harness_toolchain(self) -> None:
-        harness: str = '-DCMAKE_TOOLCHAIN_FILE=' + (ci_build.HARNESS_ROOT / 'harness/cmake/llvm22.cmake').as_posix()
+        harness: str = '-DCMAKE_TOOLCHAIN_FILE=' + (ci_build.HARNESS_ROOT / 'harness/cmake/llvm.cmake').as_posix()
         self.assertEqual(ci_build.toolchain_options('linux-x64', ['prefix=/p']), [harness])
         self.assertEqual(ci_build.toolchain_options('macos-arm64', ['prefix=/p', 'windows_toolchain=/w.cmake']),
                          [harness])
         self.assertEqual(ci_build.toolchain_options('windows-x64', ['prefix=/p']), [harness])
 
     def test_windows_configures_with_the_sdks_toolchain_and_own_runtime(self) -> None:
-        lines: list[str] = ['prefix=/p', 'windows_toolchain=/p/lib/cmake/GUIForms/llvm22-windows-msvc.cmake',
+        lines: list[str] = ['prefix=/p', 'windows_toolchain=/p/lib/cmake/GUIForms/llvm-windows-msvc.cmake',
                             'GUI_FORMS_OWN_RUNTIME_SOURCE=/o/stxlib', 'GUI_FORMS_OWN_RUNTIME_PREFIX=/o/own-runtime']
         with mock.patch.dict('os.environ', {'GUI_FORMS_LIBCXX_PREFIX': '/env/libcxx'}):
             options: list[str] = ci_build.toolchain_options('windows-x64', lines)
-        self.assertEqual(options, ['-DCMAKE_TOOLCHAIN_FILE=/p/lib/cmake/GUIForms/llvm22-windows-msvc.cmake',
+        self.assertEqual(options, ['-DCMAKE_TOOLCHAIN_FILE=/p/lib/cmake/GUIForms/llvm-windows-msvc.cmake',
                                    '-DGUI_FORMS_MSVC_RUNTIME=OWN', '-DGUI_FORMS_OWN_RUNTIME_SOURCE=/o/stxlib',
                                    '-DGUI_FORMS_OWN_RUNTIME_PREFIX=/o/own-runtime',
                                    '-DGUI_FORMS_LIBCXX_PREFIX=/env/libcxx'])

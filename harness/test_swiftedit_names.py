@@ -71,7 +71,7 @@ class SwiftEditProjectTests(unittest.TestCase):
                          'gui-forms-toolchain-windows-x64.json')
 
     def test_linux_package_profiles(self) -> None:
-        app: str = ('cmake ninja-build ccache clang-22 lld-22 generate-ninja pkg-config '
+        app: str = ('cmake ninja-build ccache clang-23 lld-23 generate-ninja pkg-config '
                     'libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev '
                     'libatk1.0-dev libatk-bridge2.0-dev xvfb xauth patchelf dpkg-dev')
         self.assertEqual(sorted(self.swiftedit.linux_packages), ['app'])

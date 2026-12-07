@@ -1,12 +1,12 @@
 """The libclang backend of clang_ast.py: the pinned LLVM's clang.cindex, in process.
 
-Where the bindings come from: the host's pinned LLVM 22, never a package
+Where the bindings come from: the host's pinned LLVM 23, never a package
 index. The module imports `clang.cindex` as it is; when that fails it looks
 beside the pinned clang++ found on PATH (the LLVM prefix is the directory
 above its bin/):
 
-  <prefix>/lib/python3*/site-packages     Windows CLANG64; Homebrew llvm@22
-  <prefix>/lib/python3/dist-packages      apt.llvm.org python3-clang-22
+  <prefix>/lib/python3*/site-packages     Windows CLANG64; Homebrew llvm@23
+  <prefix>/lib/python3/dist-packages      apt.llvm.org python3-clang-23
   /usr/lib/python3/dist-packages          the same package, Debian's path
 
 and loads libclang from the same prefix (bin/libclang.dll, lib/libclang.dylib,

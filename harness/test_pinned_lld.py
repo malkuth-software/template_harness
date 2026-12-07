@@ -16,7 +16,7 @@ Properties (a stand-in gh serves a release from a directory; only the opt-in P9 
   P7  ci-outputs prints the cache key (the asset's sha256) and the directory relative to
       the workspace;
   P9  (opt-in, HARNESS_NETWORK_TESTS=1) the shipped lock fetches the published
-      lld-22.1.8-gf1 over plain HTTPS and both checksums verify.
+      lld-23.1.7-gf1 over plain HTTPS and both checksums verify.
 """
 from __future__ import annotations
 
@@ -34,12 +34,12 @@ from unittest import mock
 
 import pinned_lld
 
-PROGRAM_BYTES: bytes = b'#!/bin/sh\necho "LLD 22.1.8 (patched: llvm/llvm-project#225055)"\n'
+PROGRAM_BYTES: bytes = b'#!/bin/sh\necho "LLD 23.1.7 (patched: llvm/llvm-project#225055)"\n'
 PROGRAM_SHA: str = hashlib.sha256(PROGRAM_BYTES).hexdigest()
 
 
 def lock_text(asset: str, sha256: str, member: str = '', program_sha256: str = PROGRAM_SHA,
-              tag: str = 'lld-22.1.8-gf1') -> str:
+              tag: str = 'lld-23.1.7-gf1') -> str:
     return textwrap.dedent(f'''\
         schema = 1
 
@@ -50,7 +50,7 @@ def lock_text(asset: str, sha256: str, member: str = '', program_sha256: str = P
         sha256 = "{sha256}"
         member = "{member}"
         program_sha256 = "{program_sha256}"
-        release = "22.1.8"
+        release = "23.1.7"
         patches = ["llvm/llvm-project#225055"]
         ''')
 
@@ -136,11 +136,11 @@ class LockTests(unittest.TestCase):
     def test_p1_the_shipped_lock_names_the_published_gf1_release(self) -> None:
         pin: pinned_lld.Pin = pinned_lld.load_pin(pinned_lld.LOCK)
         self.assertEqual(pin, pinned_lld.Pin(
-            repository='malkuth-software/toolchain-cache', tag='lld-22.1.8-gf1',
-            asset='lld-22.1.8-gf1-macos-arm64.tar.xz',
-            sha256='4929db7dec010f7175bd5748630fa62e644edb7bf012f63bbdfb75781153673b',
-            member='lld-22.1.8-gf1/bin/ld64.lld',
-            program_sha256='575bd0aa3563e6394e2bd6c3da248318026820cd91274227eaf82b0ccc466d25', release='22.1.8'))
+            repository='malkuth-software/toolchain-cache', tag='lld-23.1.7-gf1',
+            asset='lld-23.1.7-gf1-macos-arm64.tar.xz',
+            sha256='PLACEHOLDER',  # the integrator writes the published asset's SHA-256 here and in the lock
+            member='lld-23.1.7-gf1/bin/ld64.lld',
+            program_sha256='PLACEHOLDER', release='23.1.7'))
 
 
 @unittest.skipUnless(os.environ.get('HARNESS_NETWORK_TESTS') == '1',
@@ -168,7 +168,7 @@ class FetchTests(unittest.TestCase):
         self.assertEqual(program.read_bytes(), PROGRAM_BYTES)
         self.assertTrue(os.access(program, os.X_OK))
         self.assertEqual(release.calls_made(), 1)
-        self.assertIn('release download lld-22.1.8-gf1 --repo malkuth-software/toolchain-cache',
+        self.assertIn('release download lld-23.1.7-gf1 --repo malkuth-software/toolchain-cache',
                       release.calls.read_text(encoding='utf-8'))
         status, output, _ = release.run('path', gh=str(release.root / 'no-such-gh'))
         self.assertEqual((status, Path(output)), (0, program), 'the cache is used without gh')
@@ -180,15 +180,15 @@ class FetchTests(unittest.TestCase):
         member: Path = release.root / 'ld64.lld'
         member.write_bytes(PROGRAM_BYTES)
         with tarfile.open(archive, 'w:gz') as tar:
-            tar.add(member, arcname='lld-22.1.8-gf1/bin/ld64.lld')
-        digest: str = release.publish('lld-22.1.8-gf1-macos-arm64.tar.gz', archive.read_bytes())
-        release.lock.write_text(lock_text('lld-22.1.8-gf1-macos-arm64.tar.gz', digest,
-                                          member='lld-22.1.8-gf1/bin/ld64.lld'), encoding='utf-8')
+            tar.add(member, arcname='lld-23.1.7-gf1/bin/ld64.lld')
+        digest: str = release.publish('lld-23.1.7-gf1-macos-arm64.tar.gz', archive.read_bytes())
+        release.lock.write_text(lock_text('lld-23.1.7-gf1-macos-arm64.tar.gz', digest,
+                                          member='lld-23.1.7-gf1/bin/ld64.lld'), encoding='utf-8')
         status, output, error = release.run('path')
         self.assertEqual(status, 0, error)
         self.assertEqual(Path(output).read_bytes(), PROGRAM_BYTES)
         self.assertEqual(sorted(path.name for path in Path(output).parent.iterdir()), ['ld64.lld'])
-        release.lock.write_text(lock_text('lld-22.1.8-gf1-macos-arm64.tar.gz', digest, member='bin/ld64.lld'),
+        release.lock.write_text(lock_text('lld-23.1.7-gf1-macos-arm64.tar.gz', digest, member='bin/ld64.lld'),
                                 encoding='utf-8')
         (release.cache / 'lld' / digest / 'ld64.lld').unlink()
         self.assertIn('holds no bin/ld64.lld', release.run('path')[2])
@@ -258,8 +258,8 @@ class HttpsTests(unittest.TestCase):
 
     def test_p8_the_default_address_is_githubs(self) -> None:
         self.assertEqual(pinned_lld.RELEASE_URL.format(repository='malkuth-software/toolchain-cache',
-                                                       tag='lld-22.1.8-gf1', name='SHA256SUMS'),
-                         'https://github.com/malkuth-software/toolchain-cache/releases/download/lld-22.1.8-gf1/'
+                                                       tag='lld-23.1.7-gf1', name='SHA256SUMS'),
+                         'https://github.com/malkuth-software/toolchain-cache/releases/download/lld-23.1.7-gf1/'
                          'SHA256SUMS')
 
 

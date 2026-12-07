@@ -6,6 +6,25 @@ and new form. Provisional rows there may change without an entry.
 
 ## Unreleased
 
+### Breaking changes
+- LLVM 23.1.7 replaces 22.1.8 (owner, 2026-12-06). The toolchain files lose
+  their version: `harness/cmake/llvm22.cmake` is now `llvm.cmake`, and
+  `llvm22-check-linker.cmake`, `llvm22-lld-name.cmake`,
+  `llvm22-macos-sdk.cmake`, `llvm22-windows-arm64.cmake` and
+  `llvm22-windows-target.cmake` are `llvm-check-linker.cmake`,
+  `llvm-lld-name.cmake`, `llvm-macos-sdk.cmake`, `llvm-windows-arm64.cmake`
+  and `llvm-windows-target.cmake`. `macos_runtime_manifest.VERSION` and the
+  source checksum name 23.1.7, so the runtime recipe digest changes and no
+  runtime is pinned until `llvm-runtimes-23.1.7-rt1` is published.
+  `toolchain.lock` pins `lld-23.1.7-gf1` (five patches; 87e5d3898c2d is in
+  23.1.7) with `PLACEHOLDER` checksums until the integrator publishes it.
+  `windows_toolchain.json` and `windows_llvm_native.json` name 23.1.7 (the
+  arm64 archive's digest and size from the GitHub release);
+  `windows_toolchain_release.json` keeps the published 22.1.8 toolchain
+  until the 23.1.7 one is packaged. Linux CI uses apt.llvm.org's
+  `llvm-toolchain-noble-23`, and every 22 package, path and Homebrew keg is
+  23 (`llvm@23`, `lld@23`). `win_syntax_check.py` expects libc++ 230107.
+
 ### Changed
 - macOS builds use the macOS 15 SDK, not the newest (owner ruling,
   2026-12-04; the 26 SDK gives apps the macOS 26 window design):

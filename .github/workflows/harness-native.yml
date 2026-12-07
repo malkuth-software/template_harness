@@ -1,6 +1,6 @@
 name: Harness native build
 # One host's native build for a product that uses the harness: the host's
-# LLVM 22.1.8 toolchain, the compiler cache, then the product's own build
+# LLVM 23.1.7 toolchain, the compiler cache, then the product's own build
 # command. A product calls it once per host, for example:
 #
 #   jobs:
@@ -29,22 +29,22 @@ name: Harness native build
 #   it puts msys2.cmd on PATH, so shell 'msys2 {0}' works after it. On
 #   windows-11-arm (platform windows-arm64) restore adds the pinned native
 #   arm64 LLVM (harness/windows_llvm_native.json) ahead of CLANG64's clang.
-# - macOS: Homebrew's llvm@22, the patched ld64.lld harness/toolchain.lock
-#   pins (LLVM 22.1.8 with llvm/llvm-project PR #225055, docs/patched-linker.md;
+# - macOS: Homebrew's llvm@23, the patched ld64.lld harness/toolchain.lock
+#   pins (LLVM 23.1.7 with llvm/llvm-project PR #225055, docs/patched-linker.md;
 #   fetched from its public release and checked by harness/pinned_lld.py,
 #   and kept in an Actions cache
-#   keyed by its SHA-256; Homebrew's lld@22 is not installed, so nothing can
+#   keyed by its SHA-256; Homebrew's lld@23 is not installed, so nothing can
 #   fall back to it), and the macOS 14 minimum runtimes of
 #   harness/build_macos_runtimes.py in .build/toolchain/ (cached; the
 #   runtime job fetches the release harness/toolchain.lock pins, through
 #   harness/pinned_runtime.py, or builds them while none is pinned; build
 #   only restores them), whose
-#   prefix is <env_prefix>_LLVM_RUNTIME, the variable harness/cmake/llvm22.cmake
+#   prefix is <env_prefix>_LLVM_RUNTIME, the variable harness/cmake/llvm.cmake
 #   reads. After the build, harness/check_unwind_unique.py fails the job on
 #   any linked Mach-O whose __unwind_info lists a function offset twice
 #   (macos_unwind_paths; the product's checkout by default).
 # - Linux: the project file's [linux_packages.<linux_profile>] packages and
-#   apt.llvm.org's clang-22 (harness/install_linux_ci_packages.sh), with the
+#   apt.llvm.org's clang-23 (harness/install_linux_ci_packages.sh), with the
 #   downloaded packages kept in an Actions cache; linux_display runs the build
 #   command under Xvfb. Those packages are only the bootstrap compiler: the
 #   C++ runtime is the static PIC archives of harness/build_linux_runtimes.py
@@ -53,7 +53,7 @@ name: Harness native build
 #   <env_prefix>_LLVM_RUNTIME, as on macOS.
 #
 # Every host then checks the compiler (harness/compiler_identity.py: clang
-# 22.1.8, ccache, and on macOS and Linux lld 22.1.8 when installed), restores the installs named by install_cache_paths
+# 23.1.7, ccache, and on macOS and Linux lld 23.1.7 when installed), restores the installs named by install_cache_paths
 # (keyed by the compiler identity and install_cache_key_files) and the ccache
 # directory, runs build_command from the workspace root with HARNESS_CACHE
 # and HARNESS_TOOLCHAIN_IDENTITY set, and saves the ccache directory on a
@@ -344,8 +344,8 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          brew install cmake ninja ccache llvm@22
-          echo "$(brew --prefix llvm@22)/bin" >> "$GITHUB_PATH"
+          brew install cmake ninja ccache llvm@23
+          echo "$(brew --prefix llvm@23)/bin" >> "$GITHUB_PATH"
       - name: Name the Linux package cache
         id: linux-image
         if: runner.os == 'Linux'
@@ -429,7 +429,7 @@ jobs:
       HARNESS_ROOT: ${{ github.workspace }}/${{ inputs.harness_path }}
       # Outside every checkout, so nothing built there shows up as a source change.
       HARNESS_CACHE: ${{ github.workspace }}/.harness-cache
-      # The Windows target (harness/windows_target.py, cmake/llvm22-windows-target.cmake): named,
+      # The Windows target (harness/windows_target.py, cmake/llvm-windows-target.cmake): named,
       # never read from the host, whose x64 tools run emulated on windows-11-arm.
       HARNESS_WINDOWS_ARCH: ${{ inputs.platform == 'windows-arm64' && 'arm64' || (inputs.platform == 'windows-x64' && 'x64' || '') }}
       OBJCXX: clang++
@@ -510,12 +510,12 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          brew install cmake ninja ccache llvm@22
-          echo "$(brew --prefix llvm@22)/bin" >> "$GITHUB_PATH"
+          brew install cmake ninja ccache llvm@23
+          echo "$(brew --prefix llvm@23)/bin" >> "$GITHUB_PATH"
       # The patched ld64.lld (harness/toolchain.lock): an Actions cache keyed
       # by the asset's SHA-256, then pinned_lld.py, which downloads it on a
       # miss (gh with the workflow token, else plain HTTPS: the release is
-      # public) and checks the checksum either way. llvm22.cmake finds it in the
+      # public) and checks the checksum either way. llvm.cmake finds it in the
       # same cache directory (<workspace>/.toolchain/lld/<sha256>) and checks
       # it again; a lock still holding placeholders stops the job here.
       - name: Name the pinned macOS linker
@@ -534,7 +534,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 "$HARNESS_ROOT/harness/pinned_lld.py" path
-      # llvm22.cmake reads $HARNESS_ENV_PREFIX_LLVM_RUNTIME.
+      # llvm.cmake reads $HARNESS_ENV_PREFIX_LLVM_RUNTIME.
       - name: Select the macOS 14 runtime prefix
         if: runner.os == 'macOS' && inputs.macos_runtimes
         shell: bash
@@ -542,7 +542,7 @@ jobs:
           ENV_PREFIX: ${{ steps.project.outputs.env-prefix }}
         run: |
           echo "HARNESS_ENV_PREFIX=$ENV_PREFIX" >> "$GITHUB_ENV"
-          echo "${ENV_PREFIX}_LLVM_RUNTIME=$PWD/.build/toolchain/llvm-22.1.8-macos14" >> "$GITHUB_ENV"
+          echo "${ENV_PREFIX}_LLVM_RUNTIME=$PWD/.build/toolchain/llvm-23.1.7-macos14" >> "$GITHUB_ENV"
       # The Ubuntu mirror is sometimes slow, so the downloaded packages are
       # kept, one cache per runner image; the key hashes the install script
       # and the project file, whose profile names the packages.
@@ -572,7 +572,7 @@ jobs:
       - name: Identify and verify the LLVM release compiler
         id: compiler
         run: python "$HARNESS_ROOT/harness/compiler_identity.py"
-      # llvm22.cmake reads $HARNESS_ENV_PREFIX_LLVM_RUNTIME on Linux too; the
+      # llvm.cmake reads $HARNESS_ENV_PREFIX_LLVM_RUNTIME on Linux too; the
       # directory names the architecture and the C library (glibc or musl).
       - name: Select the Linux runtime prefix
         id: linux-runtime

@@ -30,11 +30,11 @@ archives=$2
 packages=$(python3 "$(dirname "$0")/project.py" linux-packages "$profile")
 
 # Ubuntu 24.04's default Clang 18 rejects the existing in-class friend
-# exception specifications. Use the LLVM 22 release series.
+# exception specifications. Use the LLVM 23 release series.
 curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "${RUNNER_TEMP:-/tmp}/llvm-key.asc"
 sudo install -m 0644 "${RUNNER_TEMP:-/tmp}/llvm-key.asc" /usr/share/keyrings/apt-llvm.asc
-echo 'deb [signed-by=/usr/share/keyrings/apt-llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main' \
-  | sudo tee /etc/apt/sources.list.d/llvm-22.list
+echo 'deb [signed-by=/usr/share/keyrings/apt-llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main' \
+  | sudo tee /etc/apt/sources.list.d/llvm-23.list
 sudo apt-get update
 
 mkdir -p "$archives/partial"
@@ -53,4 +53,4 @@ sudo rm -f "$archives/lock"
 sudo chown -R "$(id -u):$(id -g)" "$archives"
 echo "$(find "$archives" -maxdepth 1 -name '*.deb' | wc -l) packages kept for the next run"
 
-echo /usr/lib/llvm-22/bin >> "$GITHUB_PATH"
+echo /usr/lib/llvm-23/bin >> "$GITHUB_PATH"

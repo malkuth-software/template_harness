@@ -818,7 +818,7 @@ def restore_command(repository: str) -> None:
     wrapper: Path = write_wrapper(msys_root, temporary / 'setup-msys2', manifest['msystem'])
     append_line('GITHUB_PATH', str(wrapper.parent))
     append_line('GITHUB_ENV', 'MSYSTEM=' + manifest['msystem'])
-    # The host's own machine for the toolchain files (cmake/llvm22-windows-target.cmake): cmake.exe
+    # The host's own machine for the toolchain files (cmake/llvm-windows-target.cmake): cmake.exe
     # runs emulated on an arm64 host and cannot tell.
     append_line('GITHUB_ENV', 'HARNESS_WINDOWS_NATIVE_ARCH=' + windows_target.native_arch())
     if native is not None:

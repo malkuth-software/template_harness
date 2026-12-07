@@ -53,7 +53,7 @@ class {{App}}ProjectTests(unittest.TestCase):
 
     def test_linux_package_profiles(self) -> None:
         self.assertEqual(tuple(self.product.linux_packages), ('consumer',))
-        self.assertIn('clang-22', self.product.linux_packages['consumer'])
+        self.assertIn('clang-23', self.product.linux_packages['consumer'])
 
     def test_bootstrap_and_checkpoint(self) -> None:
         bootstrap: project.BootstrapTable | None = self.product.bootstrap

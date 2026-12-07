@@ -25,7 +25,7 @@ gh repo clone {{harness_repository}} && sh template_harness/bootstrap.sh --works
 
 ## Build and test
 
-From the workspace root, on a build host with LLVM 22.1.8, CMake and Ninja
+From the workspace root, on a build host with LLVM 23.1.7, CMake and Ninja
 (never on a machine that must not compile):
 
 ```sh

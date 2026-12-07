@@ -277,7 +277,7 @@ class RuntimeTests(unittest.TestCase):
         self.product: project.Project = project.load(harness_testing.REFERENCE_PROJECT)
 
     def test_a_restored_runtime_is_verified_and_kept(self) -> None:
-        prefix: Path = self.workspace / '.build/toolchain/llvm-22.1.8-linux'
+        prefix: Path = self.workspace / '.build/toolchain/llvm-23.1.7-linux'
         prefix.mkdir(parents=True)
         (prefix / 'runtime-manifest.json').write_text('{}', encoding='utf-8')
         with mock.patch.object(restore_local.linux_runtime_manifest, 'verify') as verify, \
@@ -286,15 +286,15 @@ class RuntimeTests(unittest.TestCase):
         verify.assert_called_once_with(prefix)
 
     def test_a_runtime_that_does_not_verify_is_set_aside_and_rebuilt(self) -> None:
-        prefix: Path = self.workspace / '.build/toolchain/llvm-22.1.8-linux'
+        prefix: Path = self.workspace / '.build/toolchain/llvm-23.1.7-linux'
         prefix.mkdir(parents=True)
         (prefix / 'runtime-manifest.json').write_text('{}', encoding='utf-8')
         with mock.patch.object(restore_local.linux_runtime_manifest, 'verify', side_effect=RuntimeError('mismatch')), \
-             mock.patch.object(restore_local, 'has_clang_22', return_value=False), \
+             mock.patch.object(restore_local, 'has_clang_23', return_value=False), \
              contextlib.redirect_stdout(io.StringIO()):
             self.assertIsNone(restore_local.restore_runtime(self.product, 'linux-x64', False))
         self.assertFalse(prefix.exists())
-        self.assertTrue((prefix.parent / 'llvm-22.1.8-linux.unverified' / 'runtime-manifest.json').is_file())
+        self.assertTrue((prefix.parent / 'llvm-23.1.7-linux.unverified' / 'runtime-manifest.json').is_file())
 
     def test_a_pinned_runtime_is_fetched_not_built(self) -> None:
         pin = restore_local.pinned_runtime.RuntimePin(directory='d', repository='r', tag='t', asset='a.tar.xz',
@@ -302,7 +302,7 @@ class RuntimeTests(unittest.TestCase):
         target: Path = restore_local.runtime_target(self.workspace, 'linux-x64')
         with mock.patch.object(restore_local.pinned_runtime, 'load_pin', return_value=pin), \
              mock.patch.object(restore_local.pinned_runtime, 'install', return_value=target) as install, \
-             mock.patch.object(restore_local, 'has_clang_22', return_value=True), \
+             mock.patch.object(restore_local, 'has_clang_23', return_value=True), \
              mock.patch.object(restore_local.linux_runtime_manifest, 'verify') as verify, \
              mock.patch.object(restore_local.subprocess, 'run') as run, contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(restore_local.restore_runtime(self.product, 'linux-x64', False), target)
@@ -319,7 +319,7 @@ class RuntimeTests(unittest.TestCase):
 
     def test_without_clang_22_nothing_is_built(self) -> None:
         output: io.StringIO = io.StringIO()
-        with mock.patch.object(restore_local, 'has_clang_22', return_value=False), \
+        with mock.patch.object(restore_local, 'has_clang_23', return_value=False), \
              mock.patch.object(restore_local.subprocess, 'run') as run, contextlib.redirect_stdout(output):
             self.assertIsNone(restore_local.restore_runtime(self.product, 'linux-x64', False))
         run.assert_not_called()

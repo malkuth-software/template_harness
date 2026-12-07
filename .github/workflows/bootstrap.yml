@@ -204,9 +204,9 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          brew install cmake ninja llvm@22 lld@22
-          echo "$(brew --prefix llvm@22)/bin" >> "$GITHUB_PATH"
-      # apt.llvm.org's clang-22 with cmake and ninja: the example's small
+          brew install cmake ninja llvm@23 lld@23
+          echo "$(brew --prefix llvm@23)/bin" >> "$GITHUB_PATH"
+      # apt.llvm.org's clang-23 with cmake and ninja: the example's small
       # consumer profile, through this harness's package script.
       - name: Install the Linux build tools
         if: runner.os == 'Linux' && steps.key.outputs.key != '' && steps.runtime.outputs.cache-hit != 'true'
@@ -432,7 +432,7 @@ jobs:
           echo "command=$command" >> "$GITHUB_OUTPUT"
           echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
           # The product's own name for it, and the toolchain's default
-          # (llvm22.cmake reads HARNESS_LLVM_RUNTIME without
+          # (llvm.cmake reads HARNESS_LLVM_RUNTIME without
           # HARNESS_ENV_PREFIX; Plan Paint's smoke build reads that name).
           echo "$variable=$prefix" >> "$GITHUB_ENV"
           echo "HARNESS_LLVM_RUNTIME=$prefix" >> "$GITHUB_ENV"
@@ -467,8 +467,8 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          sh harness/.github/scripts/proof_step.sh macos-brew brew install cmake ninja ccache llvm@22 lld@22
-          echo "$(brew --prefix llvm@22)/bin" >> "$GITHUB_PATH"
+          sh harness/.github/scripts/proof_step.sh macos-brew brew install cmake ninja ccache llvm@23 lld@23
+          echo "$(brew --prefix llvm@23)/bin" >> "$GITHUB_PATH"
       - name: Read the macOS runtime step the first bootstrap named
         id: runtime-step
         if: runner.os == 'macOS'

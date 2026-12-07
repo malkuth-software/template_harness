@@ -40,13 +40,13 @@ asset_prefix = "gui-forms-toolchain-"
 # selection.
 name_prefixes = []
 
-# paint: the native job. LLVM 22 and the build tools; the X11 and
+# paint: the native job. LLVM 23 and the build tools; the X11 and
 # accessibility libraries GUI.Forms' Linux host links; the TIFF, WebP and
 # AV1 codecs Plan Paint imports; patchelf for packaging; Xvfb for the window
 # tests; Ghostscript for the print test.
 [linux_packages.paint]
 packages = [
-    "cmake", "ninja-build", "ccache", "clang-22", "lld-22", "generate-ninja", "pkg-config",
+    "cmake", "ninja-build", "ccache", "clang-23", "lld-23", "generate-ninja", "pkg-config",
     "libx11-dev", "libxext-dev", "libxrandr-dev", "libxcursor-dev", "libxfixes-dev", "libxi-dev",
     "libatk1.0-dev", "libatk-bridge2.0-dev",
     "libtiff-dev", "libwebp-dev", "libdav1d-dev",

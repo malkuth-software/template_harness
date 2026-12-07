@@ -1,6 +1,6 @@
 # The published LLVM runtimes
 
-The harness's C++ runtime (libc++, libc++abi and libunwind of LLVM 22.1.8:
+The harness's C++ runtime (libc++, libc++abi and libunwind of LLVM 23.1.7:
 static and hermetic, for a macOS 14 minimum on macOS, static and position
 independent on Linux) takes ten to twenty minutes to build cold. A cold
 build in CI ran past the runtime job's 20 minutes on macOS (2026-12-02), and
@@ -45,12 +45,12 @@ version too; a published Linux runtime records the version it was built on
 ## The lock fields
 
 ```toml
-[runtime."llvm-22.1.8-macos14"]
+[runtime."llvm-23.1.7-macos14"]
 repository = "malkuth-software/toolchain-cache"
 tag = "<the release tag>"
-asset = "llvm-22.1.8-macos14-arm64.tar.xz"
+asset = "llvm-23.1.7-macos14-arm64.tar.xz"
 sha256 = "<SHA-256 of the asset>"
-recipe = "<runtime_recipe.py digest --directory llvm-22.1.8-macos14>"
+recipe = "<runtime_recipe.py digest --directory llvm-23.1.7-macos14>"
 ```
 
 A Linux table adds `c_library_version`. `pinned_runtime.py pack` prints the
@@ -58,28 +58,28 @@ table for an asset it packs.
 
 ## Publishing a release
 
-The runtimes CI uses: `llvm-22.1.8-macos14` (macOS arm64),
-`llvm-22.1.8-linux-x86_64-glibc` and `llvm-22.1.8-linux-aarch64-glibc`
+The runtimes CI uses: `llvm-23.1.7-macos14` (macOS arm64),
+`llvm-23.1.7-linux-x86_64-glibc` and `llvm-23.1.7-linux-aarch64-glibc`
 (Ubuntu 24.04, glibc 2.39). Each must be built on a host of its own kind,
-with clang 22.1.8:
+with clang 23.1.7:
 
 1. Run the `runtime-release` workflow by hand with the tag
-   (`llvm-runtimes-22.1.8-rt1`, then `rt2`, ...). It builds each runtime
+   (`llvm-runtimes-23.1.7-rt1`, then `rt2`, ...). It builds each runtime
    with the harness's build script on the runner CI uses for it, checks it,
    and packs it (`pinned_runtime.py pack`: a reproducible `.tar.xz` of the
    directory, owner 0 and time 0). Its `runtime-release-<tag>` artifact
    holds the three assets, one `SHA256SUMS`, and the lock tables.
 
    Or build one by hand, for example the macOS one on an arm64 Mac with
-   Homebrew's `llvm@22` first on `PATH`:
+   Homebrew's `llvm@23` first on `PATH`:
 
    ```sh
    python3 -B harness/build_macos_runtimes.py --work /tmp/llvm-runtimes \
-     --prefix /tmp/toolchain/llvm-22.1.8-macos14 --jobs 8
-   python3 -B harness/macos_runtime_manifest.py /tmp/toolchain/llvm-22.1.8-macos14
-   python3 -B harness/audit_macos_minimum.py /tmp/toolchain/llvm-22.1.8-macos14/lib
-   python3 -B harness/pinned_runtime.py pack --prefix /tmp/toolchain/llvm-22.1.8-macos14 \
-     --output /tmp/release --tag llvm-runtimes-22.1.8-rt1
+     --prefix /tmp/toolchain/llvm-23.1.7-macos14 --jobs 8
+   python3 -B harness/macos_runtime_manifest.py /tmp/toolchain/llvm-23.1.7-macos14
+   python3 -B harness/audit_macos_minimum.py /tmp/toolchain/llvm-23.1.7-macos14/lib
+   python3 -B harness/pinned_runtime.py pack --prefix /tmp/toolchain/llvm-23.1.7-macos14 \
+     --output /tmp/release --tag llvm-runtimes-23.1.7-rt1
    ```
 
 2. Publish the assets and `SHA256SUMS` as a release of
@@ -90,11 +90,9 @@ with clang 22.1.8:
 
 ## Published and pending
 
-- `llvm-22.1.8-macos14`: `llvm-runtimes-22.1.8-rt1`, pinned in
-  `harness/toolchain.lock` (recipe `1e4321212399c332`).
-- The two Linux runtimes: to be published under `llvm-runtimes-22.1.8-rt2`;
-  until then they are built where needed, with the "Runtime not pinned"
-  warning.
+- `llvm-23.1.7-macos14` and the two Linux runtimes: to be published under
+  `llvm-runtimes-23.1.7-rt1`; until then they are built where needed, with
+  the "Runtime not pinned" warning.
 
 ## The next recipe revision
 

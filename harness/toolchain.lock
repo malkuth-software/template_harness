@@ -1,14 +1,14 @@
 # The toolchain programs the harness pins by checksum (harness/pinned_lld.py).
 #
 # [lld] is the patched ld64.lld every macOS link runs (docs/patched-linker.md):
-# LLVM 22.1.8's lld with six upstream changes, chief among them
+# LLVM 23.1.7's lld with five upstream changes, chief among them
 # llvm/llvm-project PR #225055 ("[lld-macho] Ignore symbols in empty sections
 # for unwind info"), which stops the duplicate __unwind_info entries
 # (encoding 0) that abort C++ exceptions (LLVM issues #216154 and #224949). The integrator builds it on the M4 and publishes it
 # as a release asset of the public repository below, with SHA256SUMS.
-# harness/cmake/llvm22.cmake fetches it (gh, else plain HTTPS), checks
+# harness/cmake/llvm.cmake fetches it (gh, else plain HTTPS), checks
 # `sha256`, caches it under <workspace>/.toolchain/lld/<sha256>/ and links
-# with it through --ld-path. Nothing falls back to Homebrew's lld@22.
+# with it through --ld-path. Nothing falls back to Homebrew's lld@23.
 #
 # Fields:
 #   repository      the GitHub repository whose release holds the asset
@@ -25,8 +25,12 @@
 #   release         the LLVM release lld --version must report
 #   patches         what is applied over that release
 #
-# Published by the integrator on 2026-12-02 (15,774,376 bytes). The build's
-# vendor string is "gf1", so `ld64.lld --version` prints "gf1 LLD 22.1.8";
+# Not yet published: sha256 and program_sha256 hold PLACEHOLDER until the
+# integrator builds lld-23.1.7-gf1 on the M4 and publishes it, and
+# pinned_lld.py refuses the lock until then. 87e5d3898c2d is part of 23.1.7
+# itself; the other five apply to llvmorg-23.1.7 in this
+# order. The build's vendor string is "gf1", so `ld64.lld --version` prints
+# "gf1 LLD 23.1.7";
 # every release check reads the "LLD <release>" after any vendor prefix.
 # A new build gets a new tag (gf2, ...); an asset is never replaced.
 #
@@ -39,20 +43,14 @@ schema = 1
 
 [lld]
 repository = "malkuth-software/toolchain-cache"
-tag = "lld-22.1.8-gf1"
-asset = "lld-22.1.8-gf1-macos-arm64.tar.xz"
-sha256 = "4929db7dec010f7175bd5748630fa62e644edb7bf012f63bbdfb75781153673b"
-member = "lld-22.1.8-gf1/bin/ld64.lld"
-program_sha256 = "575bd0aa3563e6394e2bd6c3da248318026820cd91274227eaf82b0ccc466d25"
-release = "22.1.8"
-patches = ["llvm/llvm-project#225055", "83cbe76f112b", "3bd152ddbb6d", "88d89008c958", "87e5d3898c2d", "1ca4b1fd048e"]
+tag = "lld-23.1.7-gf1"
+asset = "lld-23.1.7-gf1-macos-arm64.tar.xz"
+sha256 = "PLACEHOLDER"
+member = "lld-23.1.7-gf1/bin/ld64.lld"
+program_sha256 = "PLACEHOLDER"
+release = "23.1.7"
+patches = ["llvm/llvm-project#225055", "83cbe76f112b", "3bd152ddbb6d", "88d89008c958", "1ca4b1fd048e"]
 
-# The macOS 14 runtime (build_macos_runtimes.py at recipe 1e4321212399c332),
-# published by the integrator on 2026-12-02. Linux follows under
-# llvm-runtimes-22.1.8-rt2; until then it is built where needed.
-[runtime."llvm-22.1.8-macos14"]
-repository = "malkuth-software/toolchain-cache"
-tag = "llvm-runtimes-22.1.8-rt1"
-asset = "llvm-22.1.8-macos14-arm64.tar.xz"
-sha256 = "2c9515142e9002a6a700c1c9eba1b82ac79e816a346153b4ea68594d44952363"
-recipe = "1e4321212399c332"
+# No runtime is published for LLVM 23.1.7 yet: the macOS 14 runtime
+# (build_macos_runtimes.py) and the Linux runtimes are built where needed
+# until the integrator publishes llvm-runtimes-23.1.7-rt1 and pins it here.

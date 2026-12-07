@@ -79,7 +79,7 @@ for product build drivers to read:
     harness             the template_harness commit checked out beside it
                         (<workspace>/template_harness) from its harness.lock;
                         '' for a GUI.Forms commit without harness.lock
-    toolchain_file      <source>/cmake/llvm22.cmake, the toolchain file used
+    toolchain_file      <source>/cmake/llvm.cmake, the toolchain file used
     font_dir            <prefix>/share/GUIForms/fonts: GUI_FORMS_FONT_DIR
     llvm_runtime        GUI_FORMS_LLVM_RUNTIME of the build (macOS, Linux), else ''
     ccache_dir          the shared compiler cache
@@ -385,7 +385,7 @@ def file_sha256(path: Path) -> str:
 def compiler_path() -> Path:
     found: str | None = shutil.which('clang')
     if found is None:
-        raise LockstepError('clang is not on PATH; the build needs the pinned LLVM 22.1.8 toolchain')
+        raise LockstepError('clang is not on PATH; the build needs the pinned LLVM 23.1.7 toolchain')
     result: Path = Path(found).resolve()
     return result
 
@@ -500,7 +500,7 @@ def full_record(layout: Layout, commit: str, harness: str, target: str, identity
         'features': FEATURES,
         'compiler': compiler.as_posix(), 'prefix': prefix.as_posix(),
         'package_dir': (prefix / 'lib' / 'cmake' / 'GUIForms').as_posix(),
-        'source': layout.source.as_posix(), 'harness': harness, 'toolchain_file': (layout.source / 'cmake' / 'llvm22.cmake').as_posix(),
+        'source': layout.source.as_posix(), 'harness': harness, 'toolchain_file': (layout.source / 'cmake' / 'llvm.cmake').as_posix(),
         'font_dir': (prefix / 'share' / 'GUIForms' / 'fonts').as_posix(),
         'llvm_runtime': environment.get('GUI_FORMS_LLVM_RUNTIME', '') if target.startswith(('macos', 'linux')) else '',
         'ccache_dir': layout.ccache.as_posix(), 'ccache_basedir': layout.workspace.as_posix(),

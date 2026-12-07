@@ -1,7 +1,7 @@
 """The names projects/gui_forms.toml produces are byte for byte the names GUI.Forms used.
 
 Every expected value below is a literal copied from GUI.Forms at origin/main
-e13a02a4 (tools/*.py, cmake/llvm22.cmake, tools/install_linux_ci_packages.sh),
+e13a02a4 (tools/*.py, cmake/llvm.cmake, tools/install_linux_ci_packages.sh),
 before the tools moved here. The tools compute their names from the project
 file; if one of these assertions fails, a GUI.Forms cache, receipt, artifact,
 release asset or environment variable would change its name, which starts a
@@ -107,7 +107,7 @@ class ReferenceProjectTests(unittest.TestCase):
                          'native Release plus separately tested development text/host profiles')
 
     def test_linux_package_profiles(self) -> None:
-        toolkit: str = ('cmake ninja-build ccache clang-22 clang-tidy-22 lld-22 llvm-22-dev libclang-22-dev libclang-cpp22-dev '
+        toolkit: str = ('cmake ninja-build ccache clang-23 clang-tidy-23 lld-23 llvm-23-dev libclang-23-dev libclang-cpp23-dev '
                         'generate-ninja pkg-config '
                         'libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev '
                         'libatk1.0-dev libatk-bridge2.0-dev '

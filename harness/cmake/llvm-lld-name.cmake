@@ -1,4 +1,4 @@
-# The lld rules of harness/cmake/llvm22.cmake and llvm22-check-linker.cmake,
+# The lld rules of harness/cmake/llvm.cmake and llvm-check-linker.cmake,
 # as functions that take the host system explicitly, so
 # harness/test_lld_name.py runs each of them under cmake -P for every host
 # and target shape with stand-in programs.
@@ -72,13 +72,13 @@ function(harness_lld_same_program variable first second host)
     endif()
 endfunction()
 
-# Sets `variable` to the lld llvm22.cmake links with, or stops the configure
+# Sets `variable` to the lld llvm.cmake links with, or stops the configure
 # naming what is wrong. `clang` is the C driver, `host` the host system,
 # `triple` the target (may be empty), `preset` a HARNESS_LLD already given
 # (cache or environment, may be empty), and `check_release` whether to run
 # both programs' --version (not inside try_compile). Without a preset, lld is
 # looked for beside clang, through clang's symbolic link and, on macOS, in
-# Homebrew's lld@22 keg; never on PATH.
+# Homebrew's lld@23 keg; never on PATH.
 function(harness_find_lld variable clang host triple preset check_release)
     harness_lld_name(name "${host}" "${triple}")
     if(preset)
@@ -89,18 +89,18 @@ function(harness_find_lld variable clang host triple preset check_release)
         get_filename_component(llvm_bin_real "${clang_real}" DIRECTORY)
         set(hints "${llvm_bin}" "${llvm_bin_real}")
         if(host STREQUAL "Darwin")
-            # <prefix>/opt/llvm@22/bin -> <prefix>/opt/lld@22/bin, and
-            # <prefix>/Cellar/llvm@22/<version>/bin -> the same. Taken apart by
+            # <prefix>/opt/llvm@23/bin -> <prefix>/opt/lld@23/bin, and
+            # <prefix>/Cellar/llvm@23/<version>/bin -> the same. Taken apart by
             # name (cmake_path), not through "..", which the file system would
-            # resolve after following opt/llvm@22's symbolic link.
+            # resolve after following opt/llvm@23's symbolic link.
             cmake_path(GET llvm_bin PARENT_PATH keg)
             cmake_path(GET keg PARENT_PATH keg)
-            list(APPEND hints "${keg}/lld@22/bin")
+            list(APPEND hints "${keg}/lld@23/bin")
             set(keg "${llvm_bin_real}")
             foreach(level RANGE 1 4)
                 cmake_path(GET keg PARENT_PATH keg)
             endforeach()
-            list(APPEND hints "${keg}/opt/lld@22/bin")
+            list(APPEND hints "${keg}/opt/lld@23/bin")
         endif()
         # find_program adds .exe itself on a Windows host; naming it too
         # keeps the rule the same wherever it runs.
@@ -111,8 +111,8 @@ function(harness_find_lld variable clang host triple preset check_release)
         find_program(found NAMES ${names} HINTS ${hints} NO_DEFAULT_PATH NO_CACHE)
         if(NOT found)
             message(FATAL_ERROR "No ${name} beside ${clang}: the harness links with lld from the compiler's LLVM "
-                                "release (Debian and Ubuntu: lld-22 from apt.llvm.org; Alpine: lld22; Homebrew: "
-                                "lld@22; MSYS2 CLANG64: mingw-w64-clang-x86_64-lld), or set HARNESS_LLD to it")
+                                "release (Debian and Ubuntu: lld-23 from apt.llvm.org; Alpine: lld23; Homebrew: "
+                                "lld@23; MSYS2 CLANG64: mingw-w64-clang-x86_64-lld), or set HARNESS_LLD to it")
         endif()
         get_filename_component(lld "${found}" ABSOLUTE)
     endif()
@@ -165,12 +165,12 @@ function(harness_check_planned_linker driver flags lld host scratch)
     endforeach()
     if(NOT result EQUAL 0 OR NOT linker)
         message(FATAL_ERROR "The harness could not ask ${driver} which linker its links run "
-                            "(harness/cmake/llvm22-check-linker.cmake): ${output}${jobs}")
+                            "(harness/cmake/llvm-check-linker.cmake): ${output}${jobs}")
     endif()
     harness_lld_same_program(same "${linker}" "${lld}" "${host}")
     if(NOT same)
         message(FATAL_ERROR "The harness links with lld of the compiler's release, ${lld} "
-                            "(harness/cmake/llvm22.cmake), but this configure's links run ${linker}. Remove the "
+                            "(harness/cmake/llvm.cmake), but this configure's links run ${linker}. Remove the "
                             "setting that chooses it (CMAKE_LINKER_TYPE, -fuse-ld or --ld-path in "
                             "CMAKE_EXE_LINKER_FLAGS) or configure a fresh build tree. The planned jobs: "
                             "${output}${jobs}")

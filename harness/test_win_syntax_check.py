@@ -31,8 +31,8 @@ SAMPLE: Path = Path(__file__).resolve().parent / 'testdata/win_syntax_compile_co
 PCH_LOG: Path = Path(__file__).resolve().parent / 'testdata/win_syntax_pch.log'
 TESTS: str = 'D:/a/gui_forms_tests/gui_forms_tests/gui_forms_tests'
 WORKSPACE: str = 'D:/a/gui_forms/gui_forms'
-CLANG: str = '/opt/homebrew/opt/llvm@22/bin/clang'
-CLANGXX: str = '/opt/homebrew/opt/llvm@22/bin/clang++'
+CLANG: str = '/opt/homebrew/opt/llvm@23/bin/clang'
+CLANGXX: str = '/opt/homebrew/opt/llvm@23/bin/clang++'
 
 
 def sample() -> list[dict[str, object]]:
@@ -41,7 +41,7 @@ def sample() -> list[dict[str, object]]:
 
 def locations(root: str = '/m4') -> dict[str, list[str]]:
     return {'stxlib': [f'{root}/stxlib'], 'libcxx': [f'{root}/work/libcxx-overlay'],
-            'resource': ['/opt/homebrew/Cellar/llvm@22/22.1.8/lib/clang/22/include'],
+            'resource': ['/opt/homebrew/Cellar/llvm@23/23.1.7/lib/clang/23/include'],
             'stx-include': [f'{root}/build/stx-package/stx/include'], 'generated': [f'{root}/build/generated'],
             'repo:gui_forms': [f'{root}/gui_forms'], 'repo:gui_forms_tests': [f'{root}/gui_forms_tests']}
 
@@ -77,7 +77,7 @@ class PathMapTests(unittest.TestCase):
         cases: dict[str, str] = {
             f'{WORKSPACE}/.ci/own-runtime/stxlib/src/hosted/windows/crt/include': '/m4/stxlib/src/hosted/windows/crt/include',
             f'{WORKSPACE}/.ci/own-runtime/libcxx/include/c++/v1': '/m4/work/libcxx-overlay/include/c++/v1',
-            'D:/a/_temp/msys64/clang64/lib/clang/22/include': '/opt/homebrew/Cellar/llvm@22/22.1.8/lib/clang/22/include',
+            'D:/a/_temp/msys64/clang64/lib/clang/23/include': '/opt/homebrew/Cellar/llvm@23/23.1.7/lib/clang/23/include',
             f'{WORKSPACE}/.ci/stx-package/stx/include': '/m4/build/stx-package/stx/include',
             f'{WORKSPACE}/.build/native-windows-x64/gui-forms/generated': '/m4/build/generated',
             f'{WORKSPACE}/gui_forms/src/host/windows': '/m4/gui_forms/src/host/windows',
@@ -148,7 +148,7 @@ class RewriteTests(unittest.TestCase):
         arguments: list[str] = self.rewritten()
         order: list[int] = [arguments.index(value) for value in (
             '/m4/build/stx-package/stx/include', '/m4/work/libcxx-overlay/include/c++/v1', '-nostdinc',
-            '/opt/homebrew/Cellar/llvm@22/22.1.8/lib/clang/22/include', '/m4/stxlib/src/hosted/windows/crt/include',
+            '/opt/homebrew/Cellar/llvm@23/23.1.7/lib/clang/23/include', '/m4/stxlib/src/hosted/windows/crt/include',
             '/m4/stxlib/src/hosted/windows/api/include')]
         self.assertEqual(order, sorted(order))
         self.assertIn('-I/m4/gui_forms/src/host/windows', arguments)
@@ -313,7 +313,7 @@ class SetupTests(unittest.TestCase):
             root: Path = Path(directory)
             v1: Path = root / 'brew/include/c++/v1'
             (v1 / '__algorithm').mkdir(parents=True)
-            (v1 / '__config').write_text('#  define _LIBCPP_VERSION 220108\n')
+            (v1 / '__config').write_text('#  define _LIBCPP_VERSION 230107\n')
             (v1 / '__config_site').write_text('#define _LIBCPP_PSTL_BACKEND_LIBDISPATCH\n')
             (v1 / 'vector').write_text('\n')
             site: Path = root / 'stxlib/tools/windows_libcxx/__config_site'
@@ -325,40 +325,40 @@ class SetupTests(unittest.TestCase):
             self.assertTrue((made / '__algorithm').is_symlink())
             self.assertFalse((made / '__config_site').is_symlink())
             self.assertEqual((made / '__config_site').read_text(), '#define _LIBCPP_NO_VCRUNTIME\n')
-            (v1 / '__config').write_text('#  define _LIBCPP_VERSION 210108\n')
+            (v1 / '__config').write_text('#  define _LIBCPP_VERSION 220108\n')
             with self.assertRaises(check.SetupError):
                 check.make_overlay(v1, site, root / 'overlay')
 
     def test_cross_wrapper_names_windows_and_the_tools_before_the_toolchain(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            path: Path = check.cross_wrapper(Path(directory) / 'w.cmake', Path('/g/cmake/llvm22-windows-msvc.cmake'),
-                                             Path('/opt/homebrew/opt/llvm@22'), Path('/opt/homebrew/opt/lld@22/bin/lld-link'))
+            path: Path = check.cross_wrapper(Path(directory) / 'w.cmake', Path('/g/cmake/llvm-windows-msvc.cmake'),
+                                             Path('/opt/homebrew/opt/llvm@23'), Path('/opt/homebrew/opt/lld@23/bin/lld-link'))
             lines: list[str] = path.read_text().splitlines()
             self.assertIn('set(CMAKE_SYSTEM_NAME Windows)', lines)
             self.assertIn('set(CMAKE_SYSTEM_PROCESSOR AMD64)', lines)
-            self.assertIn('set(_gf_lld_link "/opt/homebrew/opt/lld@22/bin/lld-link" CACHE FILEPATH "LLVM COFF linker")', lines)
-            self.assertEqual(lines[-1], 'include("/g/cmake/llvm22-windows-msvc.cmake")')
+            self.assertIn('set(_gf_lld_link "/opt/homebrew/opt/lld@23/bin/lld-link" CACHE FILEPATH "LLVM COFF linker")', lines)
+            self.assertEqual(lines[-1], 'include("/g/cmake/llvm-windows-msvc.cmake")')
 
     def test_lld_link_lookup_follows_the_toolchain_order(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             prefix: Path = Path(directory).resolve()
-            cellar: Path = prefix / 'Cellar/llvm@22/22.1.8'
+            cellar: Path = prefix / 'Cellar/llvm@23/23.1.7'
             (cellar / 'bin').mkdir(parents=True)
             (prefix / 'opt').mkdir()
-            (prefix / 'opt/llvm@22').symlink_to(cellar)
-            lld: Path = prefix / 'Cellar/lld@22/22.1.8/bin/lld-link'
+            (prefix / 'opt/llvm@23').symlink_to(cellar)
+            lld: Path = prefix / 'Cellar/lld@23/23.1.7/bin/lld-link'
             lld.parent.mkdir(parents=True)
             lld.write_text('')
-            (prefix / 'opt/lld@22').symlink_to(lld.parent.parent)
+            (prefix / 'opt/lld@23').symlink_to(lld.parent.parent)
             with unittest.mock.patch.dict(os.environ, {'PATH': ''}):
                 os.environ.pop('GUI_FORMS_LLD_LINK', None)
-                self.assertEqual(check.find_lld_link(prefix / 'opt/llvm@22', None),
-                                 prefix / 'opt/lld@22/bin/lld-link')
-                self.assertEqual(check.find_lld_link(cellar, None), prefix / 'opt/lld@22/bin/lld-link')
+                self.assertEqual(check.find_lld_link(prefix / 'opt/llvm@23', None),
+                                 prefix / 'opt/lld@23/bin/lld-link')
+                self.assertEqual(check.find_lld_link(cellar, None), prefix / 'opt/lld@23/bin/lld-link')
                 beside: Path = cellar / 'bin/lld-link'
                 beside.write_text('')
-                self.assertEqual(check.find_lld_link(prefix / 'opt/llvm@22', None),
-                                 prefix / 'opt/llvm@22/bin/lld-link')
+                self.assertEqual(check.find_lld_link(prefix / 'opt/llvm@23', None),
+                                 prefix / 'opt/llvm@23/bin/lld-link')
                 self.assertEqual(check.find_lld_link(cellar, prefix / 'x'), prefix / 'x/bin/lld-link')
                 self.assertEqual(check.find_lld_link(cellar, lld), lld)
                 beside.unlink()
