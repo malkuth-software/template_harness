@@ -16,10 +16,10 @@ schema = 2
 
 [release]
 repository = "malkuth-software/gui_forms"
-tag = "v1.0.1649"
+tag = "v1.0.1764"
 # The source archive's name; pin substitutes the release's version.
 source_asset = "gui-forms-sdk-{version}-source.tar.gz"
 
 [source]
-name = "gui-forms-sdk-1.0.1649-source.tar.gz"
-sha256 = "d8c1855aaffa7575739b623fe98b98d92a2da6395dfa52b546584463e362b54a"
+name = "gui-forms-sdk-1.0.1764-source.tar.gz"
+sha256 = "e4b23733f3e14c6d7bbe3a7eee488d11756e4a917d701bf25379e82c883d81b3"
