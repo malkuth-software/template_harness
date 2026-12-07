@@ -113,7 +113,7 @@ def main() -> None:
     environment_commands: list[list[str]] = [['cmake', '--version'], ['ninja', '--version']]
     if platform.system() == 'Darwin':
         environment_commands.append(['brew', 'list', '--versions'])
-    else:
+    elif platform.system() != 'Windows':
         environment_commands.append(['dpkg-query', '-W', '-f=${binary:Package}=${Version}\n'])
     for command in environment_commands:
         values.append(subprocess.check_output(command, text=True))
