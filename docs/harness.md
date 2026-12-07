@@ -79,7 +79,7 @@ unpacks and stamps it (`path`, `install`, `cache-key`, `published`). While a
 table holds `PLACEHOLDER` the host uses the route in the table above; on Linux
 `linux_llvm.py` takes the package as soon as its table is filled, and its
 actions/cache key becomes `toolchain-v1-<host>-<sha>`. The package has no
-libclang, so the AST reader runs its JSON backend with it.
+libclang, so CI's AST reader runs its JSON backend (`HARNESS_AST_READER=json`).
 
 `harness/compiler_identity.py` checks the compiler and writes the identity
 that cache keys use. On Linux it also looks for lld of the same release and

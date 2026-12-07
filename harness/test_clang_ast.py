@@ -4,8 +4,8 @@ The pure parts (the dump splitter, compile commands, statement headers,
 function types, line numbers) always run. The model tests run once per
 backend that is available: json needs clang++ on PATH, libclang the pinned
 LLVM's bindings. With HARNESS_AST_READER=libclang a missing libclang fails
-the run instead of skipping it (the CI job that installs the bindings sets
-it). When both backends are available, the two models of one source must
+the run instead of skipping it, for developer machines that have libclang;
+CI runs HARNESS_AST_READER=json, the pinned toolchain packages having no libclang. When both backends are available, the two models of one source must
 agree apart from the documented differences.
 """
 from __future__ import annotations

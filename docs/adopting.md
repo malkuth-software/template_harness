@@ -298,8 +298,9 @@ There are two ways to run the harness in CI.
 - `harness-state-machines.yml`: inputs `product_path`, `project`,
   `configure_command` (a Ninja tree with compile commands) and
   `build_dir`. It checks what a change can affect, and the whole tree on a
-  full-tree trigger. It is the one job that installs Clang's Python
-  bindings (`linux_llvm.py bindings`), for the AST reader. Like the native build it
+  full-tree trigger. Its AST reader runs the JSON backend
+  (`HARNESS_AST_READER=json`): the pinned toolchain packages have no
+  libclang. Like the native build it
   builds or restores the static Linux runtime the toolchain file requires
   (`linux_runtimes`, on by default) and shares that cache and the
   `install_cache_paths` cache with the native job of `platform`
