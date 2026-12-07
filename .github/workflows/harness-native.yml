@@ -360,6 +360,9 @@ jobs:
           brew install cmake ninja ccache zstd
           prefix=$(python3 "$HARNESS_ROOT/harness/pinned_toolchain.py" path --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain")
           echo "$prefix/bin" >> "$GITHUB_PATH"
+          # Upstream clang finds no SDK by itself (Homebrew's had a config file for it);
+          # CMake builds that name one (llvm.cmake: the newest 15.x) override this.
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
       - uses: actions/cache/save@v4
         if: steps.pinned-toolchain-key.outputs.key != '' && steps.pinned-toolchain.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
         with:
@@ -566,6 +569,9 @@ jobs:
           brew install cmake ninja ccache zstd
           prefix=$(python3 "$HARNESS_ROOT/harness/pinned_toolchain.py" path --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain")
           echo "$prefix/bin" >> "$GITHUB_PATH"
+          # Upstream clang finds no SDK by itself (Homebrew's had a config file for it);
+          # CMake builds that name one (llvm.cmake: the newest 15.x) override this.
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
       - uses: actions/cache/save@v4
         if: steps.pinned-toolchain-key.outputs.key != '' && steps.pinned-toolchain.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
         with:
