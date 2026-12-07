@@ -46,9 +46,9 @@ any vendor prefix and checks it against clang's release.
 The integrator builds it on the M4 and publishes it as a release asset of
 the public repository `malkuth-software/toolchain-cache`, with a
 `SHA256SUMS` file. The pinned release is `lld-23.1.7-gf1`: the asset
-`lld-23.1.7-gf1-macos-arm64.tar.xz` holds `lld-23.1.7-gf1/bin/ld64.lld`.
-Until it is published, `harness/toolchain.lock` holds `PLACEHOLDER` for both
-checksums and every macOS configure stops with the tool's message.
+`lld-23.1.7-gf1-macos-arm64.tar.xz` (SHA-256 `3db42dea…`) holds
+`lld-23.1.7-gf1/bin/ld64.lld` (SHA-256 `f77a78f0…`); `ld64.lld --version`
+prints "gf1 LLD 23.1.7". `check-lld-macho` passed (380 passed, 4 unsupported).
 
 No-symbol unwind entries (87e5d3898c2d,
 [#180009](https://github.com/llvm/llvm-project/pull/180009)) are part of

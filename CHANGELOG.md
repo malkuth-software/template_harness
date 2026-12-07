@@ -14,10 +14,10 @@ and new form. Provisional rows there may change without an entry.
   `llvm22-windows-target.cmake` are `llvm-check-linker.cmake`,
   `llvm-lld-name.cmake`, `llvm-macos-sdk.cmake`, `llvm-windows-arm64.cmake`
   and `llvm-windows-target.cmake`. `macos_runtime_manifest.VERSION` and the
-  source checksum name 23.1.7, so the runtime recipe digest changes and no
-  runtime is pinned until `llvm-runtimes-23.1.7-rt1` is published.
-  `toolchain.lock` pins `lld-23.1.7-gf1` (five patches; 87e5d3898c2d is in
-  23.1.7) with `PLACEHOLDER` checksums until the integrator publishes it.
+  source checksum name 23.1.7, so the runtime recipe digest changes;
+  `toolchain.lock` pins `llvm-runtimes-23.1.7-rt1` (macOS 14 and both glibc
+  runtimes, glibc 2.39) and `lld-23.1.7-gf1` (five patches; 87e5d3898c2d is
+  in 23.1.7; `--version` "gf1 LLD 23.1.7").
   `windows_toolchain.json` and `windows_llvm_native.json` name 23.1.7 (the
   arm64 archive's digest and size from the GitHub release);
   `windows_toolchain_release.json` keeps the published 22.1.8 toolchain

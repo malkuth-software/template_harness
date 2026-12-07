@@ -25,11 +25,9 @@
 #   release         the LLVM release lld --version must report
 #   patches         what is applied over that release
 #
-# Not yet published: sha256 and program_sha256 hold PLACEHOLDER until the
-# integrator builds lld-23.1.7-gf1 on the M4 and publishes it, and
-# pinned_lld.py refuses the lock until then. 87e5d3898c2d is part of 23.1.7
-# itself; the other five apply to llvmorg-23.1.7 in this
-# order. The build's vendor string is "gf1", so `ld64.lld --version` prints
+# lld-23.1.7-gf1 is built on the M4 and published (check-lld-macho: 380
+# passed, 4 unsupported). 87e5d3898c2d is part of 23.1.7 itself; the other
+# five apply to llvmorg-23.1.7 in this order. The build's vendor string is "gf1", so `ld64.lld --version` prints
 # "gf1 LLD 23.1.7";
 # every release check reads the "LLD <release>" after any vendor prefix.
 # A new build gets a new tag (gf2, ...); an asset is never replaced.
@@ -45,15 +43,34 @@ schema = 1
 repository = "malkuth-software/toolchain-cache"
 tag = "lld-23.1.7-gf1"
 asset = "lld-23.1.7-gf1-macos-arm64.tar.xz"
-sha256 = "PLACEHOLDER"
+sha256 = "3db42dea36a5060c82c0665d149c92ea749828b78d12cfc9e561caaaf479bb23"
 member = "lld-23.1.7-gf1/bin/ld64.lld"
-program_sha256 = "PLACEHOLDER"
+program_sha256 = "f77a78f00b25762d5b361dd0adba1bc9dcc2a3c9ac3b595a45cd6503fa325571"
 release = "23.1.7"
 patches = ["llvm/llvm-project#225055", "83cbe76f112b", "3bd152ddbb6d", "88d89008c958", "1ca4b1fd048e"]
 
-# No runtime is published for LLVM 23.1.7 yet: the macOS 14 runtime
-# (build_macos_runtimes.py) and the Linux runtimes are built where needed
-# until the integrator publishes llvm-runtimes-23.1.7-rt1 and pins it here.
+[runtime."llvm-23.1.7-macos14"]
+repository = "malkuth-software/toolchain-cache"
+tag = "llvm-runtimes-23.1.7-rt1"
+asset = "llvm-23.1.7-macos14-arm64.tar.xz"
+sha256 = "402bd5cd70c982ded689994f9b68ed976b18f3c5d167c71b48c1400920375611"
+recipe = "36790e530264b286"
+
+[runtime."llvm-23.1.7-linux-x86_64-glibc"]
+repository = "malkuth-software/toolchain-cache"
+tag = "llvm-runtimes-23.1.7-rt1"
+asset = "llvm-23.1.7-linux-x86_64-glibc.tar.xz"
+sha256 = "cc1583cd157d201835d74c8eb276082cc469728c191ba56a0599c71ee75fcf60"
+recipe = "7534fdc52a6f5276"
+c_library_version = "2.39"
+
+[runtime."llvm-23.1.7-linux-aarch64-glibc"]
+repository = "malkuth-software/toolchain-cache"
+tag = "llvm-runtimes-23.1.7-rt1"
+asset = "llvm-23.1.7-linux-aarch64-glibc.tar.xz"
+sha256 = "4b24c31a2efa0b485ad59befa8385aa03665e03bd2509c74a6d6be2cb06a9656"
+recipe = "c14e525fbb5eaffa"
+c_library_version = "2.39"
 
 # [linux_llvm."<arch>"] pin the LLVM release archive every Linux build
 # compiles with (harness/linux_llvm.py; coordinator ruling, 2026-12-06):

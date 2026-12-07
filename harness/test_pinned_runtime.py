@@ -171,18 +171,17 @@ class LockTests(unittest.TestCase):
         release.lock.write_text(pin('0' * 64, recipe).replace('c_library_version = "2.39"\n', ''), encoding='utf-8')
         self.assertIn('needs c_library_version', release.run('status', '--directory', LINUX)[2])
 
-    def test_r4_the_shipped_lock_pins_the_macos_runtime_and_no_linux_one_yet(self) -> None:
-        # rt1 (2026-12-02) is macOS only; the Linux runtimes follow under rt2.
-        macos: pinned_runtime.RuntimePin | None = pinned_runtime.load_pin(pinned_runtime.LOCK,
-                                                                          runtime_recipe.MACOS_DIRECTORY)
-        self.assertIsNotNone(macos)
-        self.assertEqual((macos.repository, macos.tag, macos.asset),
-                         ('malkuth-software/toolchain-cache', 'llvm-runtimes-23.1.7-rt1',
-                          'llvm-23.1.7-macos14-arm64.tar.xz'))
-        self.assertEqual(macos.recipe, runtime_recipe.digest(runtime_recipe.MACOS_DIRECTORY))
+    def test_r4_the_shipped_lock_pins_every_runtime_ci_uses(self) -> None:
+        # llvm-runtimes-23.1.7-rt1 holds the macOS 14 runtime and both glibc runtimes (Ubuntu 24.04).
         directory: str
-        for directory in (LINUX, 'llvm-23.1.7-linux-aarch64-glibc'):
-            self.assertIsNone(pinned_runtime.load_pin(pinned_runtime.LOCK, directory))
+        for directory in (runtime_recipe.MACOS_DIRECTORY, LINUX, 'llvm-23.1.7-linux-aarch64-glibc'):
+            pin: pinned_runtime.RuntimePin | None = pinned_runtime.load_pin(pinned_runtime.LOCK, directory)
+            self.assertIsNotNone(pin, directory)
+            assert pin is not None
+            self.assertEqual((pin.repository, pin.tag), ('malkuth-software/toolchain-cache',
+                                                         'llvm-runtimes-23.1.7-rt1'), directory)
+            self.assertEqual(pin.recipe, runtime_recipe.digest(directory), directory)
+            self.assertEqual(pin.c_library_version, '' if directory == runtime_recipe.MACOS_DIRECTORY else '2.39')
 
 
 class InstallTests(unittest.TestCase):

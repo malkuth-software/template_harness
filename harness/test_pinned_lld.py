@@ -138,9 +138,9 @@ class LockTests(unittest.TestCase):
         self.assertEqual(pin, pinned_lld.Pin(
             repository='malkuth-software/toolchain-cache', tag='lld-23.1.7-gf1',
             asset='lld-23.1.7-gf1-macos-arm64.tar.xz',
-            sha256='PLACEHOLDER',  # the integrator writes the published asset's SHA-256 here and in the lock
+            sha256='3db42dea36a5060c82c0665d149c92ea749828b78d12cfc9e561caaaf479bb23',
             member='lld-23.1.7-gf1/bin/ld64.lld',
-            program_sha256='PLACEHOLDER', release='23.1.7'))
+            program_sha256='f77a78f00b25762d5b361dd0adba1bc9dcc2a3c9ac3b595a45cd6503fa325571', release='23.1.7'))
 
 
 @unittest.skipUnless(os.environ.get('HARNESS_NETWORK_TESTS') == '1',

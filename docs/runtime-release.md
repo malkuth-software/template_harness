@@ -90,9 +90,10 @@ with clang 23.1.7:
 
 ## Published and pending
 
-- `llvm-23.1.7-macos14` and the two Linux runtimes: to be published under
-  `llvm-runtimes-23.1.7-rt1`; until then they are built where needed, with
-  the "Runtime not pinned" warning.
+- `llvm-runtimes-23.1.7-rt1`: `llvm-23.1.7-macos14` (recipe
+  `36790e530264b286`), `llvm-23.1.7-linux-x86_64-glibc` (`7534fdc52a6f5276`)
+  and `llvm-23.1.7-linux-aarch64-glibc` (`c14e525fbb5eaffa`), glibc 2.39;
+  pinned in `harness/toolchain.lock`.
 
 ## The next recipe revision
 
