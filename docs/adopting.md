@@ -460,6 +460,7 @@ The `[bootstrap]` fields:
 | `notes_branch` | the project name | the worktree `DIR/notes-<branch>` |
 | `projects_repository` | `<owner>/projects` | cloned with `--in-house` |
 | `smoke` | none | the smoke command, run from `DIR`; `{python}` becomes the bootstrap's interpreter |
+| `smoke_if_supported` | none | arguments appended to the smoke command only when its script (the first `.py` argument) names them, such as GUI.Forms' `--defer-gates` |
 | `environment` | none | `NAME = "value"` pairs of every platform's build environment; `{workspace}` becomes the workspace root |
 | `[bootstrap.<platform>] environment` | none | the same for one platform, over the common ones |
 | `[bootstrap.<platform>] prepare` | none | commands run from `DIR` after the restore, in the environment; each `NAME=VALUE` line one prints joins it |

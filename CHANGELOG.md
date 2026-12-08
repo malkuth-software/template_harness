@@ -52,6 +52,11 @@ and new form. Provisional rows there may change without an entry.
   `macos-15` image, whose default Xcode may move to 26.
 
 ### Added
+- `[bootstrap] smoke_if_supported`: arguments appended to the smoke command
+  only when its script names them. GUI.Forms' project passes `--defer-gates`,
+  so the bootstrap smoke build no longer runs GUI.Forms' source gates (CERT
+  tidy, analyser, STXC passes), which `ci_build.py` runs on linux-x64 in any
+  GitHub run and which outlasted the job's 50 minutes.
 - `publish_cache.py --tag TAG [--inputs FILE] [--asset FILE ...]` (from the
   devkit) and the release tag rule (`release_tag`): a tag is `build-<sha>`,
   the tested source commit, or the project's declared named release,

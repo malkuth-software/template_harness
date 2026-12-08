@@ -118,6 +118,11 @@ class BootstrapTable:
     projects_repository: str
     # Run from the workspace root; the argument {python} becomes the running interpreter.
     smoke: tuple[str, ...]
+    # Arguments appended to the smoke command only when its script (the first argument ending in
+    # .py) names them, so an older product checkout without the option still builds: GUI.Forms'
+    # --defer-gates, which leaves the source gates ci_build.py runs in any GitHub run to the
+    # product's own CI (bootstrap.smoke_command).
+    smoke_if_supported: tuple[str, ...]
     # The [linux_packages] profile a workspace installs on Linux (Project.workspace_linux_profile);
     # None: "toolkit" when the project has it, else its only profile.
     linux_packages: str | None
@@ -568,6 +573,8 @@ def bootstrap_table(value: Any, name: str, repository: str) -> BootstrapTable | 
         notes_branch=named_text(value, 'notes_branch', 'bootstrap', name),
         projects_repository=named_text(value, 'projects_repository', 'bootstrap', owner + '/projects'),
         smoke=smoke,
+        smoke_if_supported=text_list(value, 'smoke_if_supported', 'bootstrap') if 'smoke_if_supported' in value
+        else (),
         linux_packages=optional_text(value, 'linux_packages', 'bootstrap'),
         platforms=platforms,
         environment=environment_table(value.get('environment', {}), 'bootstrap'))

@@ -19,6 +19,7 @@ from unittest import mock
 
 import harness_testing
 import bootstrap
+import project
 import restore_local
 
 GIT_ENVIRONMENT: dict[str, str] = {
@@ -278,6 +279,29 @@ class BootstrapTests(unittest.TestCase):
         smoke: list[str] = json.loads((self.workspace / 'smoke.json').read_text(encoding='utf-8'))
         self.assertEqual(smoke, [str(self.workspace), str(harness / 'projects' / 'gui_forms.toml')])
         self.assertIn('(harness.lock)', output)
+
+
+class SmokeCommandTests(unittest.TestCase):
+    """The class: an optional smoke argument reaches the command exactly when the product's script
+    names it, so an older checkout never meets an option it does not know."""
+    def product(self, directory: Path) -> project.Project:
+        path: Path = directory / 'example.toml'
+        text: str = (Path(__file__).resolve().parent.parent / 'projects' / 'gui_forms.toml').read_text(encoding='utf-8')
+        path.write_text(text, encoding='utf-8')
+        return project.load(path)
+
+    def test_an_argument_is_appended_only_when_the_script_names_it(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            workspace: Path = Path(directory)
+            product: project.Project = self.product(workspace)
+            script: Path = workspace / 'gui_forms' / 'tools' / 'ci_build.py'
+            self.assertNotIn('--defer-gates', bootstrap.smoke_command(product, workspace))
+            script.parent.mkdir(parents=True)
+            script.write_text("parser.add_argument('--install-only')\n", encoding='utf-8')
+            self.assertNotIn('--defer-gates', bootstrap.smoke_command(product, workspace))
+            script.write_text("parser.add_argument('--defer-gates')\n", encoding='utf-8')
+            command: list[str] = bootstrap.smoke_command(product, workspace)
+            self.assertEqual(command[1:], ['gui_forms/tools/ci_build.py', '--install-only', '--defer-gates'])
 
 
 if __name__ == '__main__':
