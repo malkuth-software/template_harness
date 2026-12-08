@@ -169,7 +169,7 @@ Global option `--root DIR` (default: `HARNESS_LOCKSTEP_ROOT`, else
 | `harness/ci_sanitizer_seed.py` | `{find,restore,pack} [--artifact-id N]` |
 | `harness/ci_tree_receipt.py` | `write --kind K --out DIR [--build-record FILE] [--carried-from RUN] [--coverage {nothing,selected,everything}]`; `lookup --kind K --job NAME [--repo OWNER/NAME]` |
 | `harness/ci_main_coverage.py` | `write --kind K --out DIR [--source DIR]`; `lookup --kind K --workflow .github/workflows/NAME.yml [--job NAME]... [--needs-artifact NAME]... [--source DIR] [--repo OWNER/NAME]` (outputs `covered`, `producer-run`; see [Skipping the push to main](ci.md#skipping-the-push-to-main)) |
-| `harness/publish_cache.py` | `--platform P` (required) |
+| `harness/publish_cache.py` | `--platform P` (required) `[--tag TAG] [--inputs FILE] [--asset FILE ...]`; TAG is `build-<sha>` or the project's declared `ci.release_tag_prefix` + the commit recorded in `ci.release_tag_record`, any other is refused |
 | `harness/prune_cache_releases.py` | `[--repo OWNER/NAME] [--keep N] [--pinned FILE] [--apply]` (deletes only with `--apply`) |
 | `harness/native_tests.py` | `select --manifest FILE --build-dir DIR` |
 | `harness/change_selection.py` | `--base REF [--tree DIR] [--format {regex,areas}]` (`--tree` is needed for `regex`, the default) |

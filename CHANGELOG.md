@@ -52,6 +52,14 @@ and new form. Provisional rows there may change without an entry.
   `macos-15` image, whose default Xcode may move to 26.
 
 ### Added
+- `publish_cache.py --tag TAG [--inputs FILE] [--asset FILE ...]` (from the
+  devkit) and the release tag rule (`release_tag`): a tag is `build-<sha>`,
+  the tested source commit, or the project's declared named release,
+  `ci.release_tag_prefix` followed by the full commit the build recorded as
+  `revision` in `ci.release_tag_record` (the devkit: `gf-<GUI.Forms sha>`
+  from `.ci/gui_forms-resolved.json`). Any other tag is refused, and the tag
+  must still point at the tested source commit. The two `ci` fields go
+  together and may be left out (only `build-<sha>` is then accepted).
 - windows-arm64 (`aarch64-pc-windows-msvc`, owner 2026-12-05): the platform
   `windows-arm64` in every platform list (`bootstrap.py`, `project.py`'s
   `[bootstrap.<platform>]`, `restore_local.py`, `lockstep.py`,
