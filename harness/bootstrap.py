@@ -333,8 +333,19 @@ def with_python(command: tuple[str, ...]) -> list[str]:
     return result
 
 
-def smoke_command(product: project.Project) -> list[str]:
-    command: list[str] = with_python(product.bootstrap.smoke if product.bootstrap is not None else ())
+def smoke_command(product: project.Project, workspace: Path) -> list[str]:
+    """The [bootstrap] smoke command, with each smoke_if_supported argument its script (the first
+    argument ending in .py, under the workspace) names."""
+    if product.bootstrap is None:
+        return []
+    command: list[str] = with_python(product.bootstrap.smoke)
+    scripts: list[str] = [argument for argument in command if argument.endswith('.py')]
+    script: Path | None = (workspace / scripts[0]) if scripts else None
+    text: str = script.read_text(encoding='utf-8') if script is not None and script.is_file() else ''
+    argument: str
+    for argument in product.bootstrap.smoke_if_supported:
+        if text and argument in text:
+            command.append(argument)
     return command
 
 
@@ -426,7 +437,7 @@ def bootstrap(plan: Plan) -> None:
         prepare_build(plan, harness)
     else:
         say('Toolchain and cache restore skipped (--no-restore)')
-    smoke: list[str] = smoke_command(harness.product)
+    smoke: list[str] = smoke_command(harness.product, plan.workspace)
     environment = step_environment(plan, harness)
     if not plan.smoke or not smoke:
         say('Smoke build skipped' + (' (--no-smoke)' if not plan.smoke else ' (the project names none)'))

@@ -11,7 +11,8 @@ product's checkout is the workspace root itself, and the harness and the CI
 state sit inside it (File Manager's layout).
 
 A few fields may be left out (ci.cache_asset_prefix, ci.runtime_asset_prefix,
-ci.sdk_asset_prefix, ci.pinned_cache_revisions,
+ci.sdk_asset_prefix, ci.pinned_cache_revisions, ci.release_tag_prefix with
+ci.release_tag_record,
 tests.areas_file, the [state_machines] table, and the [checkpoint] and
 [bootstrap] tables); a tool that needs one fails with MissingField, "project
 <name> has no <field>", and the others run.
@@ -117,6 +118,11 @@ class BootstrapTable:
     projects_repository: str
     # Run from the workspace root; the argument {python} becomes the running interpreter.
     smoke: tuple[str, ...]
+    # Arguments appended to the smoke command only when its script (the first argument ending in
+    # .py) names them, so an older product checkout without the option still builds: GUI.Forms'
+    # --defer-gates, which leaves the source gates ci_build.py runs in any GitHub run to the
+    # product's own CI (bootstrap.smoke_command).
+    smoke_if_supported: tuple[str, ...]
     # The [linux_packages] profile a workspace installs on Linux (Project.workspace_linux_profile);
     # None: "toolkit" when the project has it, else its only profile.
     linux_packages: str | None
@@ -163,6 +169,11 @@ class Project:
     # Under the source root: the pinned cache revisions and the test-area rules;
     # None when the product has none (the tools that read them fail).
     pinned_cache_revisions: str | None
+    # The named release publish_cache.py --tag may publish into besides build-<sha>: the prefix,
+    # then the full commit the build recorded as `revision` in the record file (a workspace path).
+    # Both or neither; None: only build-<sha> (publish_cache.release_tag).
+    release_tag_prefix: str | None
+    release_tag_record: str | None
     test_areas_file: str | None
     # A test file's stem X names the tests X and <prefix>X for each prefix.
     test_name_prefixes: tuple[str, ...]
@@ -562,6 +573,8 @@ def bootstrap_table(value: Any, name: str, repository: str) -> BootstrapTable | 
         notes_branch=named_text(value, 'notes_branch', 'bootstrap', name),
         projects_repository=named_text(value, 'projects_repository', 'bootstrap', owner + '/projects'),
         smoke=smoke,
+        smoke_if_supported=text_list(value, 'smoke_if_supported', 'bootstrap') if 'smoke_if_supported' in value
+        else (),
         linux_packages=optional_text(value, 'linux_packages', 'bootstrap'),
         platforms=platforms,
         environment=environment_table(value.get('environment', {}), 'bootstrap'))
@@ -609,6 +622,8 @@ def parse(document: dict[str, Any], path: Path) -> Project:
         native_workflow=text_field(ci, 'native_workflow', 'ci'),
         native_job=text_field(ci, 'native_job', 'ci'),
         pinned_cache_revisions=optional_text(ci, 'pinned_cache_revisions', 'ci'),
+        release_tag_prefix=optional_text(ci, 'release_tag_prefix', 'ci'),
+        release_tag_record=optional_text(ci, 'release_tag_record', 'ci'),
         test_areas_file=optional_text(tests, 'areas_file', 'tests'),
         test_name_prefixes=text_list(tests, 'name_prefixes', 'tests'),
         linux_packages=package_profiles(packages),
@@ -629,6 +644,8 @@ def parse(document: dict[str, Any], path: Path) -> Project:
         checkpoint=checkpoint_table(document.get('checkpoint')),
         bootstrap=bootstrap_table(document.get('bootstrap'), text_field(product, 'name', 'project'),
                                   text_field(product, 'repository', 'project')))
+    if (project.release_tag_prefix is None) != (project.release_tag_record is None):
+        raise ValueError('ci.release_tag_prefix and ci.release_tag_record go together')
     if project.bootstrap is not None and project.bootstrap.linux_packages is not None:
         if project.bootstrap.linux_packages not in project.linux_packages:
             raise ValueError('bootstrap.linux_packages names no [linux_packages] profile: '

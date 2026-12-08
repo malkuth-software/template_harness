@@ -203,6 +203,11 @@ notes_repository = "malkuth-software/notes"
 notes_branch = "gui_forms"
 projects_repository = "malkuth-software/projects"
 smoke = ["{python}", "gui_forms/tools/ci_build.py", "--install-only"]
+# ci_build.py runs GUI.Forms' source gates (CERT tidy, analyser, STXC passes)
+# over the plain linux-x64 tree in any GitHub run, about 90 minutes on a
+# hosted runner; they are GUI.Forms' own CI's. A checkout whose ci_build.py
+# has --defer-gates gets it.
+smoke_if_supported = ["--defer-gates"]
 # Every platform builds the stx package where CI keeps it: its include
 # directories enter every compile's arguments relative to CCACHE_BASEDIR, so
 # the build tree's default stx-package/ misses every cached object (Windows
