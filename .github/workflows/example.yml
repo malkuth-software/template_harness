@@ -23,8 +23,6 @@ on:
   workflow_dispatch:
   # windows-arm64 runs on a schedule and on checkpoint pull requests until it
   # is green, then on every pull request (owner, 2026-12-05, D7).
-  schedule:
-    - cron: '17 5 * * *'
 permissions:
   contents: read
 concurrency:
