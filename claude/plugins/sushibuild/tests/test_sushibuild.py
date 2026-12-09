@@ -936,5 +936,46 @@ class GapTests(ProjectCase):
         self.assertEqual(out["project_root"], self.root)
 
 
+class ProjectElsewhereTests(ProjectCase):
+    """A build run with --project from a session whose working directory is another tree: the hook
+    finds the run's root through the registry that begin and lock write (the 2026-12-03 miss)."""
+    FIXER = "sushibuild:sushi-fixer"
+    BUILD = "sushibuild:sushi-build"
+
+    def setUp(self):
+        super().setUp()
+        self.elsewhere = os.path.realpath(tempfile.mkdtemp(prefix="sushibuild-elsewhere-"))
+        self.addCleanup(shutil.rmtree, self.elsewhere, True)
+
+    def decide(self, tool, tool_input, agent_type):
+        payload = {"session_id": "s", "hook_event_name": "PreToolUse", "tool_name": tool,
+                   "tool_input": tool_input, "cwd": self.elsewhere, "agent_type": agent_type, "agent_id": "a1"}
+        return sushibuild.hook_decision(payload, env={})
+
+    def test_build_agent_writes_its_state_from_elsewhere(self):
+        target = self.state("notes.txt")
+        self.assertIsNotNone(self.decide("Write", {"file_path": target}, self.BUILD))
+        run_json(["begin", "--command", "true"], self.root)
+        self.assertIsNone(self.decide("Write", {"file_path": target}, self.BUILD))
+        self.assertIsNotNone(self.decide("Write", {"file_path": self.main}, self.BUILD))
+
+    def test_build_agent_starts_the_fixer_for_a_lock_held_elsewhere(self):
+        run_json(["begin", "--command", "true"], self.root)
+        start = {"subagent_type": self.FIXER, "prompt": "fix"}
+        self.assertIsNotNone(self.decide("Agent", start, self.BUILD))
+        run_json(["lock", self.main, "--fix", "x"], self.root)
+        self.assertIsNone(self.decide("Agent", start, self.BUILD))
+        self.assertIsNone(self.decide("Edit", {"file_path": self.main}, self.FIXER))
+        self.assertIsNone(self.decide("Read", {"file_path": self.main}, self.FIXER))
+        self.assertIsNotNone(self.decide("Edit", {"file_path": self.other}, self.FIXER))
+        run_json(["unlock"], self.root)
+        self.assertIsNotNone(self.decide("Agent", start, self.BUILD))
+
+    def test_summary_ends_the_registration(self):
+        run_json(["begin", "--command", "true"], self.root)
+        run_cli(["summary", "--outcome", "success"], self.root)
+        self.assertIsNotNone(self.decide("Write", {"file_path": self.state("notes.txt")}, self.BUILD))
+
+
 if __name__ == "__main__":
     unittest.main()
