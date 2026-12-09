@@ -1,5 +1,5 @@
-"""The lld rules of llvm22.cmake and llvm22-check-linker.cmake
-(harness/cmake/llvm22-lld-name.cmake), run end to end under cmake -P for each
+"""The lld rules of llvm.cmake and llvm-check-linker.cmake
+(harness/cmake/llvm-lld-name.cmake), run end to end under cmake -P for each
 host and target shape with stand-in programs: macOS ld64.lld, Linux ld.lld,
 a MinGW-w64 clang's (*-windows-gnu) ld.lld(.exe) with Windows paths, and
 *-windows-msvc lld-link(.exe). No compiler runs: the stand-in clang prints a
@@ -16,7 +16,7 @@ import unittest
 import harness_testing
 
 HARNESS: Path = harness_testing.HARNESS
-RULES: Path = HARNESS / 'cmake' / 'llvm22-lld-name.cmake'
+RULES: Path = HARNESS / 'cmake' / 'llvm-lld-name.cmake'
 CMAKE: str | None = shutil.which('cmake')
 # Stand-ins are POSIX shell scripts, which execute_process cannot start on a
 # native Windows host; the rules they exercise take the host as an argument.
@@ -25,7 +25,7 @@ RUNNABLE: bool = CMAKE is not None and os.name != 'nt'
 MINGW: str = ('D:\\a\\template_harness\\template_harness\\ws\\.toolchain\\'
               'a6c66b1008e8b16787e6cf803fb554b0eeffa1d965dceebc47594fab60597aa0\\msys64\\clang64\\bin')
 MINGW_CMAKE: str = MINGW.replace('\\', '/')
-MINGW_HEADER: str = ('clang version 22.1.8 (https://github.com/msys2/MINGW-packages '
+MINGW_HEADER: str = ('clang version 23.1.7 (https://github.com/msys2/MINGW-packages '
                      'd34feaaa1d0aff624c870910b6f2589aa40d20de)\r\nTarget: x86_64-w64-windows-gnu\r\n'
                      f'Thread model: posix\r\nInstalledDir: {MINGW_CMAKE}\r\n')
 
@@ -152,8 +152,8 @@ class NameTests(unittest.TestCase):
         self.assertEqual(matches(f'{MINGW}\\ld.lld.exe', 'ld.lld', 'Windows'), 'TRUE')
         self.assertEqual(matches(f'{MINGW_CMAKE}/LD.LLD.EXE', 'ld.lld', 'Windows'), 'TRUE')
         self.assertEqual(matches('C:/llvm/bin/lld-link.exe', 'lld-link', 'Windows'), 'TRUE')
-        self.assertEqual(matches('/usr/lib/llvm-22/bin/ld.lld', 'ld.lld', 'Linux'), 'TRUE')
-        self.assertEqual(matches('/usr/lib/llvm-22/bin/LD.LLD', 'ld.lld', 'Linux'), 'FALSE')
+        self.assertEqual(matches('/usr/lib/llvm-23/bin/ld.lld', 'ld.lld', 'Linux'), 'TRUE')
+        self.assertEqual(matches('/usr/lib/llvm-23/bin/LD.LLD', 'ld.lld', 'Linux'), 'FALSE')
         self.assertEqual(matches(f'{MINGW}\\ld.lld.exe', 'lld-link', 'Windows'), 'FALSE')
         self.assertEqual(matches('/usr/bin/lld', 'ld.lld', 'Linux'), 'FALSE')
 
@@ -163,71 +163,71 @@ class NameTests(unittest.TestCase):
         self.assertEqual(same(f'{MINGW}\\ld.lld', lld, 'Windows'), 'TRUE')
         self.assertEqual(same(f'{MINGW}\\ld.lld.exe'.replace('D:', 'd:'), lld, 'Windows'), 'TRUE')
         self.assertEqual(same(f'{MINGW_CMAKE}/ld.exe', lld, 'Windows'), 'FALSE')
-        self.assertEqual(same('/usr/lib/llvm-22/bin/ld.lld', '/usr/lib/llvm-22/bin/ld.lld', 'Linux'), 'TRUE')
-        self.assertEqual(same('/usr/bin/ld.lld', '/usr/lib/llvm-22/bin/ld.lld', 'Linux'), 'FALSE')
+        self.assertEqual(same('/usr/lib/llvm-23/bin/ld.lld', '/usr/lib/llvm-23/bin/ld.lld', 'Linux'), 'TRUE')
+        self.assertEqual(same('/usr/bin/ld.lld', '/usr/lib/llvm-23/bin/ld.lld', 'Linux'), 'FALSE')
 
 
 @unittest.skipUnless(RUNNABLE, 'needs cmake and a POSIX shell for the stand-in programs')
 class FindLldTests(unittest.TestCase):
-    """llvm22.cmake's linker section: lookup, preset, name and release."""
+    """llvm.cmake's linker section: lookup, preset, name and release."""
 
     @sandbox_test
     def test_macos_finds_ld64_lld_beside_clang_and_in_the_keg(self, box: Sandbox) -> None:
-        clang: Path = box.program('beside/bin/clang', version='Homebrew clang version 22.1.8\n')
-        lld: Path = box.program('beside/bin/ld64.lld', version='Homebrew LLD 22.1.8\n')
+        clang: Path = box.program('beside/bin/clang', version='Homebrew clang version 23.1.7\n')
+        lld: Path = box.program('beside/bin/ld64.lld', version='Homebrew LLD 23.1.7\n')
         self.assertEqual(box.find_lld(clang, 'Darwin'), lld.as_posix())
-        clang = box.program('opt/llvm@22/bin/clang', version='Homebrew clang version 22.1.8\n')
-        lld = box.program('opt/lld@22/bin/ld64.lld', version='Homebrew LLD 22.1.8\n')
+        clang = box.program('opt/llvm@23/bin/clang', version='Homebrew clang version 23.1.7\n')
+        lld = box.program('opt/lld@23/bin/ld64.lld', version='Homebrew LLD 23.1.7\n')
         self.assertEqual(box.find_lld(clang, 'Darwin'), lld.as_posix())
 
     @sandbox_test
     def test_macos_takes_the_pinned_gf1_build_with_its_vendor_prefix(self, box: Sandbox) -> None:
-        # The pinned, patched ld64.lld (toolchain.lock, lld-22.1.8-gf1) prints "gf1 LLD 22.1.8".
-        clang: Path = box.program('opt/llvm@22/bin/clang', version='Homebrew clang version 22.1.8\n')
-        lld: Path = box.program('.toolchain/lld/4929db7d/ld64.lld', version='gf1 LLD 22.1.8\n')
+        # The pinned, patched ld64.lld (toolchain.lock, lld-23.1.7-gf1) prints "gf1 LLD 23.1.7".
+        clang: Path = box.program('opt/llvm@23/bin/clang', version='Homebrew clang version 23.1.7\n')
+        lld: Path = box.program('.toolchain/lld/4929db7d/ld64.lld', version='gf1 LLD 23.1.7\n')
         self.assertEqual(box.find_lld(clang, 'Darwin', '', lld.as_posix()), lld.as_posix())
 
     @sandbox_test
     def test_linux_finds_ld_lld(self, box: Sandbox) -> None:
-        clang: Path = box.program('usr/lib/llvm-22/bin/clang', version='Ubuntu clang version 22.1.8\n')
-        lld: Path = box.program('usr/lib/llvm-22/bin/ld.lld', version='Ubuntu LLD 22.1.8 (compatible with GNU linkers)\n')
+        clang: Path = box.program('usr/lib/llvm-23/bin/clang', version='Ubuntu clang version 23.1.7\n')
+        lld: Path = box.program('usr/lib/llvm-23/bin/ld.lld', version='Ubuntu LLD 23.1.7 (compatible with GNU linkers)\n')
         self.assertEqual(box.find_lld(clang, 'Linux', 'x86_64-unknown-linux-gnu'), lld.as_posix())
 
     @sandbox_test
     def test_mingw_finds_ld_lld_exe_and_takes_a_backslash_preset(self, box: Sandbox) -> None:
         clang: Path = box.program('mingw64/bin/clang.exe', version=MINGW_HEADER)
-        lld: Path = box.program('mingw64/bin/ld.lld.exe', version='LLD 22.1.8 (compatible with GNU linkers)\n')
+        lld: Path = box.program('mingw64/bin/ld.lld.exe', version='LLD 23.1.7 (compatible with GNU linkers)\n')
         self.assertEqual(box.find_lld(clang, 'Windows', 'x86_64-w64-windows-gnu'), lld.as_posix())
         preset: str = lld.as_posix().replace('/', '\\')
         self.assertEqual(box.find_lld(clang, 'Windows', 'x86_64-w64-windows-gnu', preset), lld.as_posix())
 
     @sandbox_test
     def test_msvc_finds_lld_link_exe(self, box: Sandbox) -> None:
-        clang: Path = box.program('LLVM/bin/clang.exe', version='clang version 22.1.8\nTarget: x86_64-pc-windows-msvc\n')
-        lld: Path = box.program('LLVM/bin/lld-link.exe', version='LLD 22.1.8\n')
+        clang: Path = box.program('LLVM/bin/clang.exe', version='clang version 23.1.7\nTarget: x86_64-pc-windows-msvc\n')
+        lld: Path = box.program('LLVM/bin/lld-link.exe', version='LLD 23.1.7\n')
         self.assertEqual(box.find_lld(clang, 'Windows', 'x86_64-pc-windows-msvc'), lld.as_posix())
 
     @sandbox_test
     def test_wrong_or_missing_linkers_are_refused(self, box: Sandbox) -> None:
         clang: Path = box.program('mingw64/bin/clang.exe', version=MINGW_HEADER)
-        link: Path = box.program('mingw64/bin/lld-link.exe', version='LLD 22.1.8\n')
+        link: Path = box.program('mingw64/bin/lld-link.exe', version='LLD 23.1.7\n')
         self.assertIn('No ld.lld beside', box.find_lld_refusal(clang, 'Windows', 'x86_64-w64-windows-gnu'))
         self.assertIn("the linker is lld's ld.lld",
                       box.find_lld_refusal(clang, 'Windows', 'x86_64-w64-windows-gnu', link.as_posix()))
-        clang = box.program('old/bin/clang', version='clang version 22.1.8\n')
+        clang = box.program('old/bin/clang', version='clang version 23.1.7\n')
         box.program('old/bin/ld.lld', version='LLD 21.1.0\n')
-        self.assertIn("is LLD '21.1.0', not the compiler's release '22.1.8'", box.find_lld_refusal(clang, 'Linux'))
+        self.assertIn("is LLD '21.1.0', not the compiler's release '23.1.7'", box.find_lld_refusal(clang, 'Linux'))
 
 
 @unittest.skipUnless(RUNNABLE, 'needs cmake and a POSIX shell for the stand-in programs')
 class PlannedLinkerTests(unittest.TestCase):
-    """llvm22-check-linker.cmake's probe: the link clang -### plans."""
+    """llvm-check-linker.cmake's probe: the link clang -### plans."""
 
     @sandbox_test
     def test_macos_plan_runs_ld64_lld(self, box: Sandbox) -> None:
-        lld: str = '/opt/homebrew/opt/lld@22/bin/ld64.lld'
-        driver: Path = box.program('clang++', jobs=plan('Homebrew clang version 22.1.8\n',
-                                                         '/opt/homebrew/opt/llvm@22/bin/clang-22', lld,
+        lld: str = '/opt/homebrew/opt/lld@23/bin/ld64.lld'
+        driver: Path = box.program('clang++', jobs=plan('Homebrew clang version 23.1.7\n',
+                                                         '/opt/homebrew/opt/llvm@23/bin/clang-23', lld,
                                                          extra=' "/usr/bin/dsymutil" "-o" "probe.dSYM"\n'))
         self.assertEqual(box.result(box.check_body(driver, lld, 'Darwin', f'-fuse-ld=lld --ld-path={lld}')), 'checked')
         arguments: list[str] = box.arguments('clang++')
@@ -237,8 +237,8 @@ class PlannedLinkerTests(unittest.TestCase):
 
     @sandbox_test
     def test_linux_plan_runs_ld_lld(self, box: Sandbox) -> None:
-        lld: str = '/usr/lib/llvm-22/bin/ld.lld'
-        driver: Path = box.program('clang++', jobs=plan('Ubuntu clang version 22.1.8\n', '/usr/lib/llvm-22/bin/clang', lld))
+        lld: str = '/usr/lib/llvm-23/bin/ld.lld'
+        driver: Path = box.program('clang++', jobs=plan('Ubuntu clang version 23.1.7\n', '/usr/lib/llvm-23/bin/clang', lld))
         self.assertEqual(box.result(box.check_body(driver, lld, 'Linux')), 'checked')
 
     @sandbox_test
@@ -256,7 +256,7 @@ class PlannedLinkerTests(unittest.TestCase):
     def test_msvc_plan_runs_lld_link_exe(self, box: Sandbox) -> None:
         lld: str = 'C:/Program Files/LLVM/bin/lld-link.exe'
         driver: Path = box.program('clang++.exe', jobs=plan(
-            'clang version 22.1.8\r\nTarget: x86_64-pc-windows-msvc\r\n',
+            'clang version 23.1.7\r\nTarget: x86_64-pc-windows-msvc\r\n',
             escaped('C:\\Program Files\\LLVM\\bin\\clang++.exe'), escaped('C:\\Program Files\\LLVM\\bin\\lld-link.exe'),
             newline='\r\n'))
         self.assertEqual(box.result(box.check_body(driver, lld, 'Windows')), 'checked')
@@ -267,9 +267,9 @@ class PlannedLinkerTests(unittest.TestCase):
         driver: Path = box.program('clang++.exe', jobs=plan(MINGW_HEADER, f'{MINGW_CMAKE}/clang++.exe',
                                                              escaped(f'{MINGW}\\ld.exe'), newline='\r\n'))
         self.assertIn("this configure's links run", box.refusal(box.check_body(driver, lld, 'Windows')))
-        driver = box.program('clang++', jobs=plan('clang version 22.1.8\n', '/usr/bin/clang', '/usr/bin/ld'))
+        driver = box.program('clang++', jobs=plan('clang version 23.1.7\n', '/usr/bin/clang', '/usr/bin/ld'))
         self.assertIn("this configure's links run /usr/bin/ld.",
-                      box.refusal(box.check_body(driver, '/usr/lib/llvm-22/bin/ld.lld', 'Linux')))
+                      box.refusal(box.check_body(driver, '/usr/lib/llvm-23/bin/ld.lld', 'Linux')))
 
     @sandbox_test
     def test_a_failed_plan_is_reported_with_its_output(self, box: Sandbox) -> None:
@@ -281,7 +281,7 @@ class PlannedLinkerTests(unittest.TestCase):
 
 @unittest.skipUnless(RUNNABLE, 'needs cmake and a POSIX shell for the stand-in programs')
 class PinnedLldTests(unittest.TestCase):
-    """llvm22.cmake's macOS linker: harness_pinned_lld runs pinned_lld.py and stops on its failure."""
+    """llvm.cmake's macOS linker: harness_pinned_lld runs pinned_lld.py and stops on its failure."""
 
     @staticmethod
     def stand_in(box: Sandbox, output: str, error: str = '', status: int = 0) -> Path:
@@ -322,22 +322,22 @@ class PinnedLldTests(unittest.TestCase):
 
 
 class ToolchainUsesTheRulesTests(unittest.TestCase):
-    def test_llvm22_cmake_pins_the_macos_linker(self) -> None:
-        toolchain: str = (HARNESS / 'cmake' / 'llvm22.cmake').read_text(encoding='utf-8')
+    def test_llvm_cmake_pins_the_macos_linker(self) -> None:
+        toolchain: str = (HARNESS / 'cmake' / 'llvm.cmake').read_text(encoding='utf-8')
         self.assertIn('harness_pinned_lld(_harness_lld_preset "${_harness_python}"', toolchain)
         self.assertIn('"${CMAKE_CURRENT_LIST_DIR}/../pinned_lld.py"', toolchain)
         self.assertIn('if(_harness_lld_name STREQUAL "ld64.lld" AND NOT _harness_in_try_compile)', toolchain)
 
-    def test_llvm22_cmake_finds_lld_by_the_rules(self) -> None:
-        toolchain: str = (HARNESS / 'cmake' / 'llvm22.cmake').read_text(encoding='utf-8')
-        self.assertIn('include("${CMAKE_CURRENT_LIST_DIR}/llvm22-lld-name.cmake")', toolchain)
+    def test_llvm_cmake_finds_lld_by_the_rules(self) -> None:
+        toolchain: str = (HARNESS / 'cmake' / 'llvm.cmake').read_text(encoding='utf-8')
+        self.assertIn('include("${CMAKE_CURRENT_LIST_DIR}/llvm-lld-name.cmake")', toolchain)
         self.assertIn('harness_find_lld(HARNESS_LLD "${_harness_clang}" "${CMAKE_HOST_SYSTEM_NAME}" '
                       '"${_harness_target_triple}"', toolchain)
         self.assertNotIn('find_program(_harness_lld_found', toolchain)
 
     def test_the_check_runs_the_planned_linker_rule(self) -> None:
-        check: str = (HARNESS / 'cmake' / 'llvm22-check-linker.cmake').read_text(encoding='utf-8')
-        self.assertIn('include("${CMAKE_CURRENT_LIST_DIR}/llvm22-lld-name.cmake")', check)
+        check: str = (HARNESS / 'cmake' / 'llvm-check-linker.cmake').read_text(encoding='utf-8')
+        self.assertIn('include("${CMAKE_CURRENT_LIST_DIR}/llvm-lld-name.cmake")', check)
         self.assertIn('harness_check_planned_linker("${_harness_check_driver}" "${_harness_check_flags}" '
                       '"${HARNESS_LLD}"', check)
         self.assertNotIn('STREQUAL HARNESS_LLD', check)

@@ -59,7 +59,7 @@ class FileManagerProjectNameTests(unittest.TestCase):
         self.assertEqual(self.product.pinned_cache_revisions, 'packaging/pinned_cache_revisions.json')
 
     def test_linux_package_profile(self) -> None:
-        native: str = ('cmake ninja-build ccache clang-22 clang-tidy-22 lld-22 llvm-22-dev libclang-22-dev libclang-cpp22-dev '
+        native: str = ('cmake ninja-build ccache '
                        'generate-ninja pkg-config '
                        'libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev '
                        'libatk1.0-dev libatk-bridge2.0-dev '

@@ -5,10 +5,10 @@
         [--cache DIR] [--allow-network-inputs] [--gui-forms-prefix DIR]
 
 Run from the workspace root (the directory that holds template_harness/),
-with LLVM 22.1.8, CMake and Ninja on PATH: the harness's native workflow
+with LLVM 23.1.7, CMake and Ninja on PATH: the harness's native workflow
 provides them (the tools harness/windows_toolchain.json pins on Windows, Homebrew's
-llvm@22 and the pinned, patched ld64.lld with the harness-built macOS runtimes, apt.llvm.org's clang-22
-and lld-22 with the harness-built Linux runtimes, named by <HARNESS_ENV_PREFIX>_LLVM_RUNTIME).
+llvm@23 and the pinned, patched ld64.lld with the harness-built macOS runtimes, the pinned LLVM release
+archive (harness/linux_llvm.py) with the harness-built Linux runtimes, named by <HARNESS_ENV_PREFIX>_LLVM_RUNTIME).
 
 1. fetch_sdk.py fetches the source SDK pinned in gui_forms.lock and builds
    and installs GUI.Forms from it for the target (default: this host) in the
@@ -18,12 +18,12 @@ and lld-22 with the harness-built Linux runtimes, named by <HARNESS_ENV_PREFIX>_
    what the SDK manifest says it still downloads.
 2. CMake configures example_app/ with the installed prefix into
    .build/native-<target>/example-app/. On macOS and Linux the toolchain
-   file is the harness's harness/cmake/llvm22.cmake, which needs the LLVM
+   file is the harness's harness/cmake/llvm.cmake, which needs the LLVM
    runtime prefix (in <HARNESS_ENV_PREFIX>_LLVM_RUNTIME, else
    HARNESS_LLVM_RUNTIME): the environment's, else on macOS the one the SDK
    carries (llvm-runtime/). On Windows a program links the SDK only when it
    is built as the SDK was, for x86_64-pc-windows-msvc on STXlib's own
-   runtime: the toolchain file is the SDK's llvm22-windows-msvc.cmake (fetch
+   runtime: the toolchain file is the SDK's llvm-windows-msvc.cmake (fetch
    prints it as windows_toolchain) with GUI_FORMS_MSVC_RUNTIME=OWN and the
    three own runtime settings fetch printed (else the environment's).
 3. The tree is built, and ctest runs its tests (the form's test, and the
@@ -52,7 +52,7 @@ import fetch_sdk  # noqa: E402
 
 
 def runtime_variable() -> str:
-    """The variable harness/cmake/llvm22.cmake reads the macOS runtime prefix from."""
+    """The variable harness/cmake/llvm.cmake reads the macOS runtime prefix from."""
     prefix: str = os.environ.get('HARNESS_ENV_PREFIX', '')
     result: str = prefix + '_LLVM_RUNTIME' if prefix else 'HARNESS_LLVM_RUNTIME'
     return result
@@ -60,10 +60,10 @@ def runtime_variable() -> str:
 
 def toolchain_options(platform: str, lines: list[str]) -> list[str]:
     """The configure options that choose the toolchain: the SDK's Windows toolchain with its own runtime
-    when fetch named one, else the harness's harness/cmake/llvm22.cmake."""
+    when fetch named one, else the harness's harness/cmake/llvm.cmake."""
     windows_toolchain: str = value_of(lines, 'windows_toolchain')
     if not platform.startswith('windows') or not windows_toolchain:
-        harness_toolchain: Path = HARNESS_ROOT / 'harness' / 'cmake' / 'llvm22.cmake'
+        harness_toolchain: Path = HARNESS_ROOT / 'harness' / 'cmake' / 'llvm.cmake'
         result: list[str] = ['-DCMAKE_TOOLCHAIN_FILE=' + harness_toolchain.as_posix()]
         return result
     options: list[str] = ['-DCMAKE_TOOLCHAIN_FILE=' + windows_toolchain, '-DGUI_FORMS_MSVC_RUNTIME=OWN']

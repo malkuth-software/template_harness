@@ -7,8 +7,9 @@ with the pinned clang and returns each kept top-level declaration as a tree of
 `Node`s. Two backends produce the same model:
 
   libclang   the clang.cindex bindings and libclang that ship with the host's
-             pinned LLVM 22 (Homebrew llvm@22 on macOS; on
-             Linux apt.llvm.org's libclang1-22 with python3-clang-22). The
+             pinned LLVM 23 (Homebrew llvm@23 on macOS; on
+             Linux the release archive's libclang with the bindings
+             `linux_llvm.py bindings` adds). The
              default where it loads: it parses in process and walks only the
              kept declarations.
   json       the pinned clang's `-Xclang -ast-dump=json`, streamed: the

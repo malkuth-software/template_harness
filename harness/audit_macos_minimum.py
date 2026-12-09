@@ -117,7 +117,7 @@ def main(arguments: list[str]) -> None:
     # The loading compiler's runtime, read once; unused without plugins.
     compiler_runtime: list[str] = []
     if plugin_names:
-        # Through its links (clang++ -> clang -> clang-22) to the image.
+        # Through its links (clang++ -> clang -> clang-23) to the image.
         compiler: Path = Path(options.compiler).resolve()
         if not compiler.is_file() or not is_mach_o(compiler):
             raise RuntimeError('--compiler is not a Mach-O image: ' + str(options.compiler))

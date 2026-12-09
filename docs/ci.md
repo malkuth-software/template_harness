@@ -19,7 +19,7 @@ so the `@<commit>` and the lock must be equal. Bump them together.
 
 ### `harness-native.yml`: one host's build
 
-The host's LLVM 22.1.8 toolchain, the compiler cache, then the product's
+The host's LLVM 23.1.7 toolchain, the compiler cache, then the product's
 build command. Call it once per host, usually from a matrix.
 
 | Input | Default | Meaning |
@@ -45,10 +45,10 @@ build command. Call it once per host, usually from a matrix.
 
 Per host it restores the Windows tools `harness/windows_toolchain.json` pins
 (an Actions cache named by the pins, then `harness/windows_toolchain.py restore`), or installs Homebrew
-`llvm@22` and the pinned, patched ld64.lld (an Actions cache keyed by its
+`llvm@23` and the pinned, patched ld64.lld (an Actions cache keyed by its
 SHA-256, then `harness/pinned_lld.py`; [The patched macOS linker](patched-linker.md)),
 or the project's Ubuntu packages with
-apt.llvm.org's `clang-22`; restores the C++ runtime (the `runtime` job
+the pinned LLVM release archive (`harness/linux_llvm.py`); restores the C++ runtime (the `runtime` job
 builds it, macOS or Linux, only when its cache misses, and passes `build`
 the key, the path and its compiler identity, so `build` never builds it and
 restores exactly what that job saved); checks the
@@ -292,8 +292,7 @@ not built:
   `gui-forms-sdk-<platform>` archive (those began later, for main commits
   only, not release tags);
 - a prebuilt SDK is tied to the producer's toolchain: the same clang build
-  (Homebrew's `llvm@22` and apt.llvm.org's `clang-22` move between
-  rebuilds), the same C++ runtime (the macOS 14 runtime, the static Linux
+  (Homebrew's `llvm@23` moves between rebuilds), the same C++ runtime (the macOS 14 runtime, the static Linux
   runtime, and on Windows the MSVC target on STXlib's own runtime with its
   toolchain files), so the consumer's compiler identity and runtime must be
   matched to the producer's, or the SDK refused, which `fetch_sdk.py`'s

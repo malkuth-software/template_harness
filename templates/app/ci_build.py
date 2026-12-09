@@ -5,9 +5,10 @@
         [--cache DIR] [--allow-network-inputs] [--gui-forms-prefix DIR]
 
 Run from the workspace root (the directory that holds {{app}}/ and template_harness/),
-with LLVM 22.1.8, CMake and Ninja on PATH: the harness's native workflow
+with LLVM 23.1.7, CMake and Ninja on PATH: the harness's native workflow
 provides them (the tools harness/windows_toolchain.json pins on Windows, Homebrew's
-llvm@22 and lld@22 with the harness-built macOS runtimes, apt.llvm.org's clang-22 and lld-22).
+llvm@23 and lld@23 with the harness-built macOS runtimes, the pinned LLVM release archive,
+harness/linux_llvm.py).
 
 1. fetch_sdk.py fetches the source SDK pinned in gui_forms.lock and builds
    and installs GUI.Forms from it for the target (default: this host) in the
@@ -16,7 +17,7 @@ llvm@22 and lld@22 with the harness-built macOS runtimes, apt.llvm.org's clang-2
    with the same toolchain. --allow-network-inputs lets that build download
    what the SDK manifest says it still downloads.
 2. CMake configures {{app}}/ with the installed prefix and the harness's
-   harness/cmake/llvm22.cmake into .build/native-<target>/{{build_name}}/.
+   harness/cmake/llvm.cmake into .build/native-<target>/{{build_name}}/.
    On macOS the toolchain file needs the LLVM runtime prefix (in
    <HARNESS_ENV_PREFIX>_LLVM_RUNTIME, else HARNESS_LLVM_RUNTIME): the
    environment's, else the one the SDK carries (llvm-runtime/).
@@ -47,7 +48,7 @@ import fetch_sdk  # noqa: E402
 
 
 def runtime_variable() -> str:
-    """The variable harness/cmake/llvm22.cmake reads the macOS runtime prefix from."""
+    """The variable harness/cmake/llvm.cmake reads the macOS runtime prefix from."""
     prefix: str = os.environ.get('HARNESS_ENV_PREFIX', '')
     result: str = prefix + '_LLVM_RUNTIME' if prefix else 'HARNESS_LLVM_RUNTIME'
     return result
@@ -114,7 +115,7 @@ def main() -> int:
     if platform.startswith('macos') and bundled_runtime and not os.environ.get(variable, ''):
         os.environ[variable] = bundled_runtime
     tree: Path = Path.cwd() / '.build' / ('native-' + platform) / '{{build_name}}'
-    toolchain: Path = HARNESS_ROOT / 'harness' / 'cmake' / 'llvm22.cmake'
+    toolchain: Path = HARNESS_ROOT / 'harness' / 'cmake' / 'llvm.cmake'
     run(['cmake', '-S', HERE.as_posix(), '-B', tree.as_posix(), '-G', 'Ninja',
          '-DCMAKE_BUILD_TYPE=Release',
          '-DCMAKE_PREFIX_PATH=' + prefix,

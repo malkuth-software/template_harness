@@ -81,7 +81,7 @@ class Fixture:
         self.upstream: Path = directory / 'upstream'
         self.upstream.mkdir(parents=True)
         git(self.upstream, 'init', '-q', '-b', 'main')
-        commit_file(self.upstream, 'cmake/llvm22.cmake', '# toolchain\n')
+        commit_file(self.upstream, 'cmake/llvm.cmake', '# toolchain\n')
         self.first: str = commit_file(self.upstream, 'tools/build_sdk.py', BUILD_SCRIPT)
         # A stand-in for https://github.com: <github>/<owner>/<name>.git, as harness/lock.py addresses it.
         self.github: Path = directory / 'github'
@@ -146,7 +146,7 @@ class LockstepTests(unittest.TestCase):
             self.assertEqual(record['package_dir'], (first_prefix / 'lib/cmake/GUIForms').as_posix())
             self.assertEqual(record['font_dir'], (first_prefix / 'share/GUIForms/fonts').as_posix())
             self.assertEqual(record['source'], fixture.layout.source.as_posix())
-            self.assertEqual(record['toolchain_file'], (fixture.layout.source / 'cmake/llvm22.cmake').as_posix())
+            self.assertEqual(record['toolchain_file'], (fixture.layout.source / 'cmake/llvm.cmake').as_posix())
             self.assertEqual(sorted(record), sorted([
                 'schema', 'commit', 'target', 'toolchain_identity', 'features', 'compiler', 'prefix', 'package_dir', 'source', 'harness',
                 'toolchain_file', 'font_dir', 'llvm_runtime', 'ccache_dir', 'ccache_basedir', 'lang']))
@@ -281,7 +281,7 @@ class LockstepTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             fixture: Fixture = Fixture(Path(directory))
             fixture.run('init')
-            (fixture.layout.source / 'cmake' / 'llvm22.cmake').write_text('# edited\n', encoding='utf-8')
+            (fixture.layout.source / 'cmake' / 'llvm.cmake').write_text('# edited\n', encoding='utf-8')
             with self.assertRaisesRegex(lockstep.LockstepError, 'tracked files'):
                 fixture.run('build')
             with self.assertRaisesRegex(lockstep.LockstepError, 'tracked files'):

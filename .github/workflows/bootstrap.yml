@@ -198,21 +198,64 @@ jobs:
           path: ${{ steps.key.outputs.path }}
           key: ${{ steps.key.outputs.key }}
           lookup-only: true
+      # Our own LLVM package (harness/pinned_toolchain.py: llvm-23.1.7-gf1-macos-arm64 from
+      # malkuth-software/toolchain-cache, pinned by SHA-256 in harness/toolchain.lock),
+      # from actions/cache keyed on its SHA-256: fetched only on a miss.
+      - name: Key the pinned toolchain cache
+        id: pinned-toolchain-key
+        if: runner.os == 'macOS' && steps.runtime.outputs.cache-hit != 'true'
+        run: python3 "harness/harness/pinned_toolchain.py" cache-key --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: pinned-toolchain
+        if: steps.pinned-toolchain-key.outputs.key != ''
+        with:
+          path: ${{ steps.pinned-toolchain-key.outputs.path }}
+          key: ${{ steps.pinned-toolchain-key.outputs.key }}
       - name: Install the macOS build tools
         if: runner.os == 'macOS' && steps.runtime.outputs.cache-hit != 'true'
         env:
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          brew install cmake ninja llvm@22 lld@22
-          echo "$(brew --prefix llvm@22)/bin" >> "$GITHUB_PATH"
-      # apt.llvm.org's clang-22 with cmake and ninja: the example's small
+          brew install cmake ninja zstd
+          prefix=$(python3 "harness/harness/pinned_toolchain.py" path --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain")
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+          # Upstream clang finds no SDK by itself (Homebrew's had a config file for it);
+          # CMake builds that name one (llvm.cmake: the newest 15.x) override this.
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+      - uses: actions/cache/save@v4
+        if: steps.pinned-toolchain-key.outputs.key != '' && steps.pinned-toolchain.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        with:
+          path: ${{ steps.pinned-toolchain-key.outputs.path }}
+          key: ${{ steps.pinned-toolchain-key.outputs.key }}
+      # The pinned LLVM (harness/linux_llvm.py), trimmed to what builds read, from
+      # actions/cache keyed on the archive's sha256 and the trim recipe: a job
+      # downloads the 1.2 GB archive only on a miss, and install reuses a hit
+      # only when its tree digest checks.
+      - name: Key the pinned LLVM cache
+        id: linux-llvm-key
+        if: runner.os == 'Linux' && steps.key.outputs.key != '' && steps.runtime.outputs.cache-hit != 'true'
+        run: |
+          echo "HARNESS_TOOLCHAIN_CACHE=$RUNNER_TEMP/linux-llvm" >> "$GITHUB_ENV"
+          python3 harness/harness/linux_llvm.py cache-key --cache "$RUNNER_TEMP/linux-llvm" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: linux-llvm
+        if: runner.os == 'Linux' && steps.key.outputs.key != '' && steps.runtime.outputs.cache-hit != 'true'
+        with:
+          path: ${{ steps.linux-llvm-key.outputs.path }}
+          key: ${{ steps.linux-llvm-key.outputs.key }}
+      # The pinned LLVM release archive with cmake and ninja: the example's small
       # consumer profile, through this harness's package script.
       - name: Install the Linux build tools
         if: runner.os == 'Linux' && steps.key.outputs.key != '' && steps.runtime.outputs.cache-hit != 'true'
         run: >-
           HARNESS_PROJECT="$GITHUB_WORKSPACE/harness/projects/example_app.toml"
           sh harness/harness/install_linux_ci_packages.sh consumer "$RUNNER_TEMP/apt-archives"
+      - uses: actions/cache/save@v4
+        if: (runner.os == 'Linux' && steps.key.outputs.key != '' && steps.runtime.outputs.cache-hit != 'true') && steps.linux-llvm-key.outputs.key != '' && steps.linux-llvm.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        with:
+          path: ${{ steps.linux-llvm-key.outputs.path }}
+          key: ${{ steps.linux-llvm-key.outputs.key }}
       # The release harness/toolchain.lock pins, fetched and checked
       # (harness/pinned_runtime.py); else the command the bootstrap prints
       # (restore_local.py's runtime step), with the prefix where the proof
@@ -428,7 +471,7 @@ jobs:
           echo "command=$command" >> "$GITHUB_OUTPUT"
           echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
           # The product's own name for it, and the toolchain's default
-          # (llvm22.cmake reads HARNESS_LLVM_RUNTIME without
+          # (llvm.cmake reads HARNESS_LLVM_RUNTIME without
           # HARNESS_ENV_PREFIX; Plan Paint's smoke build reads that name).
           echo "$variable=$prefix" >> "$GITHUB_ENV"
           echo "HARNESS_LLVM_RUNTIME=$prefix" >> "$GITHUB_ENV"
@@ -457,14 +500,36 @@ jobs:
           path: ${{ steps.linux-runtime-key.outputs.path }}
           key: ${{ steps.linux-runtime-key.outputs.key }}
           fail-on-cache-miss: true
+      # Our own LLVM package (harness/pinned_toolchain.py: llvm-23.1.7-gf1-macos-arm64 from
+      # malkuth-software/toolchain-cache, pinned by SHA-256 in harness/toolchain.lock),
+      # from actions/cache keyed on its SHA-256: fetched only on a miss.
+      - name: Key the pinned toolchain cache
+        id: pinned-toolchain-key
+        if: runner.os == 'macOS'
+        run: python3 "harness/harness/pinned_toolchain.py" cache-key --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: pinned-toolchain
+        if: steps.pinned-toolchain-key.outputs.key != ''
+        with:
+          path: ${{ steps.pinned-toolchain-key.outputs.path }}
+          key: ${{ steps.pinned-toolchain-key.outputs.key }}
       - name: Install the macOS build tools
         if: runner.os == 'macOS'
         env:
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
           HOMEBREW_NO_AUTO_UPDATE: '1'
         run: |
-          sh harness/.github/scripts/proof_step.sh macos-brew brew install cmake ninja ccache llvm@22 lld@22
-          echo "$(brew --prefix llvm@22)/bin" >> "$GITHUB_PATH"
+          sh harness/.github/scripts/proof_step.sh macos-brew brew install cmake ninja ccache zstd
+          prefix=$(python3 "harness/harness/pinned_toolchain.py" path --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain")
+          echo "$prefix/bin" >> "$GITHUB_PATH"
+          # Upstream clang finds no SDK by itself (Homebrew's had a config file for it);
+          # CMake builds that name one (llvm.cmake: the newest 15.x) override this.
+          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+      - uses: actions/cache/save@v4
+        if: steps.pinned-toolchain-key.outputs.key != '' && steps.pinned-toolchain.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        with:
+          path: ${{ steps.pinned-toolchain-key.outputs.path }}
+          key: ${{ steps.pinned-toolchain-key.outputs.key }}
       - name: Read the macOS runtime step the first bootstrap named
         id: runtime-step
         if: runner.os == 'macOS'

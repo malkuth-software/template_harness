@@ -120,7 +120,7 @@ def digest(directory: str) -> str:
 
 
 def compiler_release(text: str) -> str | None:
-    """The release in clang's --version text ("clang version 22.1.8", "Ubuntu clang version 22.1.8 ..."), or None."""
+    """The release in clang's --version text ("clang version 23.1.7", "Ubuntu clang version 23.1.7 ..."), or None."""
     match: re.Match[str] | None = re.search(r'\bclang version (\d+\.\d+\.\d+)', text)
     return None if match is None else match.group(1)
 

@@ -66,8 +66,8 @@ class GamesProjectTests(unittest.TestCase):
         self.assertEqual(self.games.test_name_prefixes, ())
 
     def test_linux_package_profiles(self) -> None:
-        core: str = 'cmake ninja-build ccache clang-22 lld-22'
-        application: str = ('cmake ninja-build ccache clang-22 lld-22 llvm-22 generate-ninja pkg-config '
+        core: str = 'cmake ninja-build ccache'
+        application: str = ('cmake ninja-build ccache generate-ninja pkg-config '
                             'libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev '
                             'libatk1.0-dev libatk-bridge2.0-dev libasound2t64 xvfb xauth')
         self.assertEqual(' '.join(self.games.linux_packages['core']), core)

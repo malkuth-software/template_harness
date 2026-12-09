@@ -358,7 +358,7 @@ def restore_command() -> None:
     directory: str
     for directory in reversed(record['path']):
         append_line('GITHUB_PATH', directory)
-    # The host's own machine for the toolchain files (cmake/llvm22-windows-target.cmake).
+    # The host's own machine for the toolchain files (cmake/llvm-windows-target.cmake).
     append_line('GITHUB_ENV', 'HARNESS_WINDOWS_NATIVE_ARCH=' + windows_target.native_arch())
     append_line('GITHUB_ENV', project.current().variable('WINDOWS_LLVM_BIN') + '=' + record['path'][0])
     ci_reuse.write_json(LOCAL_MANIFEST, record)

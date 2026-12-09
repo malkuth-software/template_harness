@@ -24,7 +24,7 @@ name: Harness state-machine gate
 # compile commands (and any generated headers the checker builds), from the
 # workspace root, with the project's [linux_packages.<linux_profile>]
 # installed and, with linux_runtimes (the default), the static LLVM runtime
-# harness/cmake/llvm22.cmake requires on Linux: built by
+# harness/cmake/llvm.cmake requires on Linux: built by
 # harness/build_linux_runtimes.py into .build/toolchain/, named by
 # <env_prefix>_LLVM_RUNTIME, as harness-native.yml does: by the runtime job,
 # only when its cache key has none; the gate only restores it. The runtime and the
@@ -152,10 +152,29 @@ jobs:
           path: ${{ runner.temp }}/apt-archives
           key: state-machines-debs-v1-${{ inputs.linux_profile }}-${{ runner.arch }}-${{ hashFiles(format('{0}/harness/install_linux_ci_packages.sh', inputs.harness_path), format('{0}/.github/workflows/harness-state-machines.yml', inputs.harness_path), inputs.project) }}-${{ steps.linux-image.outputs.image }}
           restore-keys: state-machines-debs-v1-${{ inputs.linux_profile }}-${{ runner.arch }}-
+      # The pinned LLVM (harness/linux_llvm.py), trimmed to what builds read, from
+      # actions/cache keyed on the archive's sha256 and the trim recipe: a job
+      # downloads the 1.2 GB archive only on a miss, and install reuses a hit
+      # only when its tree digest checks.
+      - name: Key the pinned LLVM cache
+        id: linux-llvm-key
+        run: |
+          echo "HARNESS_TOOLCHAIN_CACHE=$RUNNER_TEMP/linux-llvm" >> "$GITHUB_ENV"
+          python3 "$HARNESS_ROOT/harness/linux_llvm.py" cache-key --cache "$RUNNER_TEMP/linux-llvm" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: linux-llvm
+        with:
+          path: ${{ steps.linux-llvm-key.outputs.path }}
+          key: ${{ steps.linux-llvm-key.outputs.key }}
       - name: Install the configure step's packages
         env:
           PROFILE: ${{ inputs.linux_profile }}
         run: sh "$HARNESS_ROOT/harness/install_linux_ci_packages.sh" "$PROFILE" "$RUNNER_TEMP/apt-archives"
+      - uses: actions/cache/save@v4
+        if: steps.linux-llvm-key.outputs.key != '' && steps.linux-llvm.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        with:
+          path: ${{ steps.linux-llvm-key.outputs.path }}
+          key: ${{ steps.linux-llvm-key.outputs.key }}
       - name: Identify the compiler
         id: compiler
         run: python3 "$HARNESS_ROOT/harness/compiler_identity.py"
@@ -305,31 +324,40 @@ jobs:
           path: ${{ runner.temp }}/apt-archives
           key: state-machines-debs-v1-${{ inputs.linux_profile }}-${{ runner.arch }}-${{ hashFiles(format('{0}/harness/install_linux_ci_packages.sh', inputs.harness_path), format('{0}/.github/workflows/harness-state-machines.yml', inputs.harness_path), inputs.project) }}-${{ steps.linux-image.outputs.image }}
           restore-keys: state-machines-debs-v1-${{ inputs.linux_profile }}-${{ runner.arch }}-
+      # The pinned LLVM (harness/linux_llvm.py), trimmed to what builds read, from
+      # actions/cache keyed on the archive's sha256 and the trim recipe: a job
+      # downloads the 1.2 GB archive only on a miss, and install reuses a hit
+      # only when its tree digest checks.
+      - name: Key the pinned LLVM cache
+        id: linux-llvm-key
+        if: (steps.scope.outputs.scope != 'none' || steps.reader.outputs.changed == 'true')
+        run: |
+          echo "HARNESS_TOOLCHAIN_CACHE=$RUNNER_TEMP/linux-llvm" >> "$GITHUB_ENV"
+          python3 "$HARNESS_ROOT/harness/linux_llvm.py" cache-key --cache "$RUNNER_TEMP/linux-llvm" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: linux-llvm
+        if: (steps.scope.outputs.scope != 'none' || steps.reader.outputs.changed == 'true')
+        with:
+          path: ${{ steps.linux-llvm-key.outputs.path }}
+          key: ${{ steps.linux-llvm-key.outputs.key }}
       - name: Install the configure step's packages
         if: (steps.scope.outputs.scope != 'none' || steps.reader.outputs.changed == 'true')
         env:
           PROFILE: ${{ inputs.linux_profile }}
         run: sh "$HARNESS_ROOT/harness/install_linux_ci_packages.sh" "$PROFILE" "$RUNNER_TEMP/apt-archives"
-      # The shared AST reader (harness/clang_ast.py) reads through the pinned
-      # LLVM's libclang: python3-clang-22, with its libclang-22-dev, from the
-      # apt.llvm.org source the step above added. This is the one job that
-      # installs it (owner, 2026-10-27). It goes through the same archive
-      # directory, and like every apt.llvm.org package ("~++" versions) it is
-      # downloaded each run rather than kept.
-      - name: Install the AST reader's libclang bindings
-        if: (steps.scope.outputs.scope != 'none' || steps.reader.outputs.changed == 'true')
-        run: |
-          archives="$RUNNER_TEMP/apt-archives"
-          sudo apt-get install -y -o Dir::Cache::Archives="$archives" python3-clang-22
-          sudo find "$archives" -maxdepth 1 -name '*~++*.deb' -delete
-          sudo rm -f "$archives/lock"
-          sudo chown -R "$(id -u):$(id -g)" "$archives"
-      # Both backends; HARNESS_AST_READER=libclang makes a missing libclang a
-      # failure, not a skip.
+      - uses: actions/cache/save@v4
+        if: ((steps.scope.outputs.scope != 'none' || steps.reader.outputs.changed == 'true')) && steps.linux-llvm-key.outputs.key != '' && steps.linux-llvm.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        with:
+          path: ${{ steps.linux-llvm-key.outputs.path }}
+          key: ${{ steps.linux-llvm-key.outputs.key }}
+      # CI reads ASTs with the JSON backend (clang++ -Xclang -ast-dump=json):
+      # our pinned toolchain packages carry no libclang (coordinator ruling,
+      # 2026-12-06). The libclang backend stays for developer machines that
+      # have one (Homebrew llvm@23, MSYS2 CLANG64).
       - name: Test the AST reader
         if: steps.reader.outputs.changed == 'true'
         env:
-          HARNESS_AST_READER: libclang
+          HARNESS_AST_READER: json
         run: |
           python3 -B -m unittest discover -s "$HARNESS_ROOT/harness" -p test_clang_ast.py -v
           python3 -B -m unittest discover -s "$HARNESS_ROOT/harness" -p test_loop_branches.py -v

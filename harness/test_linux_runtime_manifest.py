@@ -29,7 +29,7 @@ class LinuxRuntimeManifestTests(unittest.TestCase):
 
     def output(self, command: list[str], text: bool) -> str:
         self.assertTrue(text)
-        return 'clang version 22.1.8\n'
+        return 'clang version 23.1.7\n'
 
     def host_library(self) -> str:
         return self.library
@@ -86,8 +86,8 @@ class LinuxRuntimeManifestTests(unittest.TestCase):
             manifest.payload_hashes(self.root)
 
     def test_directory_names(self) -> None:
-        self.assertEqual(manifest.runtime_directory_name('musl', 'aarch64'), 'llvm-22.1.8-linux-aarch64-musl')
-        self.assertEqual(manifest.runtime_directory_name('glibc', 'x86_64'), 'llvm-22.1.8-linux-x86_64-glibc')
+        self.assertEqual(manifest.runtime_directory_name('musl', 'aarch64'), 'llvm-23.1.7-linux-aarch64-musl')
+        self.assertEqual(manifest.runtime_directory_name('glibc', 'x86_64'), 'llvm-23.1.7-linux-x86_64-glibc')
         with self.assertRaises(RuntimeError):
             manifest.runtime_directory_name('bionic', 'aarch64')
 

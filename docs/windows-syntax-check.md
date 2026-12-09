@@ -5,23 +5,23 @@ so code under `_WIN32` used to reach a compiler only when GitHub CI ran the
 Windows job of a checkpoint pull request (gui_forms_tests #12: `_lock_file`
 undeclared). `harness/win_syntax_check.py` closes most of that gap on the
 M4 before each push: it runs the Windows compile lines through Homebrew's
-llvm@22 `clang++ -fsyntax-only` for `x86_64-pc-windows-msvc` on STXlib's own
+llvm@23 `clang++ -fsyntax-only` for `x86_64-pc-windows-msvc` on STXlib's own
 runtime headers, the target of GUI.Forms' `GUI_FORMS_MSVC_RUNTIME=OWN` build.
 It downloads nothing but the CI's own `compile_commands.json` (`--fetch`,
 read-only, through `gh`), and it links and runs nothing.
 
 ## What it needs
 
-- Homebrew `llvm@22` 22.1.8 and `lld@22` (`/opt/homebrew/opt/llvm@22`;
+- Homebrew `llvm@23` 23.1.7 and `lld@23` (`/opt/homebrew/opt/llvm@23`;
   `--llvm` to change it). lld-link is looked up as GUI.Forms' toolchain and
   `tools/own_runtime.py` look it up: `--lld` (the program, or a prefix with
   `bin/lld-link`), the `GUI_FORMS_LLD_LINK` environment variable, beside
-  clang, Homebrew's `lld@22` beside `llvm@22`, then PATH. CMake and
+  clang, Homebrew's `lld@23` beside `llvm@23`, then PATH. CMake and
   Ninja for the `stxlib` mode, and `gh` signed in for `--fetch`.
 - An STXlib checkout with `tools/windows_libcxx/__config_site`, the Windows
   libc++ build's `__config_site`. The script lays it over Homebrew's
   `include/c++/v1` in a folder of symbolic links (`<work>/libcxx-overlay`).
-  The other libc++ headers are the same 22.1.8 files.
+  The other libc++ headers are the same 23.1.7 files.
 - For gui_forms and gui_forms_tests, a Mac GUI.Forms build for the generated
   `.inc` headers and the stx package's headers (`--generated
   <build>/generated`; the stx headers default to `<build>/stx-package/stx/include`).
@@ -128,14 +128,14 @@ folder is replaced by the checkout's, not appended.
 
 | Mode | Flags from |
 |---|---|
-| `stxlib` | CMake, on the M4: a cross wrapper (`CMAKE_SYSTEM_NAME Windows`, AMD64, llvm@22 and lld@22 as cache entries, so every try_compile sees them) includes GUI.Forms' `cmake/llvm22-windows-msvc.cmake` with `GUI_FORMS_MSVC_RUNTIME=OWN`, `GUI_FORMS_LIBCXX_PREFIX=<overlay>`, `CMAKE_EXPORT_COMPILE_COMMANDS=ON`, `CMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY` and `FETCHCONTENT_FULLY_DISCONNECTED=ON`. `-D NAME=VALUE` adds cache entries |
+| `stxlib` | CMake, on the M4: a cross wrapper (`CMAKE_SYSTEM_NAME Windows`, AMD64, llvm@23 and lld@23 as cache entries, so every try_compile sees them) includes GUI.Forms' `cmake/llvm-windows-msvc.cmake` with `GUI_FORMS_MSVC_RUNTIME=OWN`, `GUI_FORMS_LIBCXX_PREFIX=<overlay>`, `CMAKE_EXPORT_COMPILE_COMMANDS=ON`, `CMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY` and `FETCHCONTENT_FULLY_DISCONNECTED=ON`. `-D NAME=VALUE` adds cache entries |
 | `ci-commands --fetch` | the newest unexpired `gui-forms-compile-commands-windows-x64` (gui_forms) or `gui-forms-tests-compile-commands-windows-x64` (gui_forms_tests) artifact (`--branch B` to restrict it to one branch's runs). The Windows jobs export and upload them, kept 7 days |
 | `ci-commands --compile-commands FILE` | that file |
 | `ci-commands --log FILE` | the compile lines of a CI log. Ninja prints a failed edge's command, so this works for a run that failed before the export existed, for example `gh run view <run> --repo malkuth-software/gui_forms_tests --log-failed > win.log` |
 
 The CI's paths map to local folders: `.ci/own-runtime/stxlib` to `--stxlib`;
-`.ci/own-runtime/libcxx` to the overlay; the restored LLVM's `lib/clang/22/include` to
-llvm@22's resource folder; `stx-package/stx/include` to `--stx-include`; the
+`.ci/own-runtime/libcxx` to the overlay; the restored LLVM's `lib/clang/23/include` to
+llvm@23's resource folder; `stx-package/stx/include` to `--stx-include`; the
 build tree's `generated` folder (gui_forms' build, or a test cache's `build/`)
 to `--generated`; the rest of that build tree (`gui_forms_forms/`,
 `gui_forms_controls/`, `gui_forms_themes/`, which `gui_forms_add_form` and its
@@ -158,7 +158,7 @@ not on this machine, the file is counted once under "Setup notes":
 first, or pass `--map`. Such notes make the run exit 2 (incomplete) unless
 there are real findings, which exit 1.
 
-In every mode the compiler becomes llvm@22's `clang++` (or `clang` for C) and
+In every mode the compiler becomes llvm@23's `clang++` (or `clang` for C) and
 ccache is dropped. The script removes `-o`, `-c`, `-MD`, `-MT`, `-MF`, a
 precompiled header and a C++20 module map, then adds `-fsyntax-only` and
 `-Wno-unused-command-line-argument`. Every other flag stays, the CI's

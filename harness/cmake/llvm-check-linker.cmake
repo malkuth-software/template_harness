@@ -1,5 +1,5 @@
 # Refuses a configure whose links would run anything but HARNESS_LLD, the
-# lld of the compiler's release that harness/cmake/llvm22.cmake names (owner,
+# lld of the compiler's release that harness/cmake/llvm.cmake names (owner,
 # 2026-11-29: lld on every platform). Included after project(): the
 # toolchain file makes it the CMAKE_PROJECT_INCLUDE, so every product's
 # configure runs it, and a product may include it again after project().
@@ -15,7 +15,7 @@
 #     -DCMAKE_EXE_LINKER_FLAGS with a -fuse-ld or --ld-path of its own, or a
 #     CMAKE_LINKER_TYPE naming another linker, is caught here.
 include_guard(GLOBAL)
-include("${CMAKE_CURRENT_LIST_DIR}/llvm22-lld-name.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/llvm-lld-name.cmake")
 get_property(_harness_check_in_try_compile GLOBAL PROPERTY IN_TRY_COMPILE)
 if(_harness_check_in_try_compile OR NOT HARNESS_LLD)
     return()
@@ -34,7 +34,7 @@ foreach(_harness_check_language IN ITEMS CXX C OBJCXX)
     if(CMAKE_${_harness_check_language}_COMPILER_LINKER_ID AND
        NOT CMAKE_${_harness_check_language}_COMPILER_LINKER_ID STREQUAL "LLD")
         message(FATAL_ERROR "The harness links with lld of the compiler's release, ${HARNESS_LLD} "
-                            "(harness/cmake/llvm22.cmake), but CMake found that ${_harness_check_language} links with "
+                            "(harness/cmake/llvm.cmake), but CMake found that ${_harness_check_language} links with "
                             "${CMAKE_${_harness_check_language}_COMPILER_LINKER} "
                             "(${CMAKE_${_harness_check_language}_COMPILER_LINKER_ID} "
                             "${CMAKE_${_harness_check_language}_COMPILER_LINKER_VERSION}). Remove the setting that "

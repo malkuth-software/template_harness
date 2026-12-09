@@ -193,7 +193,7 @@ SANITIZER_LINK_FLAGS: str = '-fsanitize=address,undefined'
 
 
 # On macOS UBSan's function check is left out: with AddressSanitizer and
-# the pinned ld64.lld 22.1.8 it makes every C++ exception uncatchable
+# the pinned ld64.lld 23.1.7 it makes every C++ exception uncatchable
 # (__cxa_throw reaches failed_throw and terminate), so each test that
 # catches one dies in the sanitized suite. The rest of UBSan stays.
 MACOS_SANITIZER_FLAGS: str = SANITIZER_FLAGS + ' -fno-sanitize=function'
@@ -228,7 +228,7 @@ def sanitizer_options(host: str, lsan_suppressions: Path,
     finding fails the run. Third-party sources built by CMake are
     instrumented too (GUI.Forms: HarfBuzz and FreeType).
 
-    On macOS harness/cmake/llvm22.cmake puts the pinned libc++ headers and runtime
+    On macOS harness/cmake/llvm.cmake puts the pinned libc++ headers and runtime
     link flags in CMAKE_<LANG>_FLAGS_INIT, which a -DCMAKE_<LANG>_FLAGS on
     the command line replaces (the tree then compiles against Homebrew's
     libc++ headers). There the flags go through CFLAGS, CXXFLAGS,

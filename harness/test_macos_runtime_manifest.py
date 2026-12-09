@@ -49,7 +49,7 @@ class RuntimeManifestTests(unittest.TestCase):
         self.assertTrue(text)
         if command[0] == 'xcrun':
             return self.sdk + '\n'
-        return 'clang version 22.1.8\n'
+        return 'clang version 23.1.7\n'
 
     def record(self) -> None:
         value: dict[str, object] = manifest.description(self.root)

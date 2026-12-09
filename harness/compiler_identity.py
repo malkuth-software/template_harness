@@ -3,20 +3,20 @@
 
 The identity covers the compiler and, on macOS and Linux, the linker: lld
 from the compiler's own LLVM release (ld64.lld on macOS, ld.lld on Linux),
-which a product's toolchain file names by path (GUI.Forms' cmake/llvm22.cmake;
+which a product's toolchain file names by path (GUI.Forms' cmake/llvm.cmake;
 owner, 2026-11-29: lld on every platform). It is looked for where that file
-looks: beside clang, also through clang's symbolic link (apt.llvm.org's
-lld-22 in /usr/lib/llvm-22/bin, Alpine's lld22 in /usr/lib/llvm22/bin), and
-on macOS in Homebrew's lld@22 keg, which Homebrew keeps beside llvm@22 since
-it split lld out (built from the same 22.1.8 source). A linker found must be
-LLD 22.1.8; none found is recorded as such (linker=none), for products whose
+looks: beside clang, also through clang's symbolic link (the pinned release
+archive's ld.lld in /usr/lib/llvm-23/bin, Alpine's lld23 in /usr/lib/llvm23/bin), and
+on macOS in Homebrew's lld@23 keg, which Homebrew keeps beside llvm@23 since
+it split lld out (built from the same 23.1.7 source). A linker found must be
+LLD 23.1.7; none found is recorded as such (linker=none), for products whose
 toolchain does not pin lld yet. Windows' lld-link comes from the same pinned
 LLVM archive as clang (windows_toolchain.json) and stays out of this identity.
 
 On macOS the linker is not looked up: it is the patched ld64.lld
 harness/toolchain.lock pins (docs/patched-linker.md), so the identity takes
-the pin itself (tag and program_sha256, linker=22.1.8-pinned) and needs no
-download; harness/cmake/llvm22.cmake fetches and checks that very file.
+the pin itself (tag and program_sha256, linker=23.1.7-pinned) and needs no
+download; harness/cmake/llvm.cmake fetches and checks that very file.
 """
 import hashlib
 import os
@@ -32,11 +32,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import macos_sdk  # noqa: E402
 import pinned_lld  # noqa: E402
 
-VERSION: str = '22.1.8'
+VERSION: str = '23.1.7'
 # lld's program name for each host whose identity carries the linker.
 LINKER_NAMES: dict[str, str] = {'Darwin': 'ld64.lld', 'Linux': 'ld.lld'}
-# Homebrew's keg for lld of the pinned release, beside llvm@22's.
-HOMEBREW_LLD_KEG: str = 'lld@22'
+# Homebrew's keg for lld of the pinned release, beside llvm@23's.
+HOMEBREW_LLD_KEG: str = 'lld@23'
 
 
 def linker_directories(compiler: Path, system: str) -> list[Path]:
@@ -44,8 +44,8 @@ def linker_directories(compiler: Path, system: str) -> list[Path]:
     resolved: Path = compiler.resolve()
     directories: list[Path] = [compiler.parent, resolved.parent]
     if system == 'Darwin':
-        # <prefix>/opt/llvm@22/bin/clang -> <prefix>/opt/lld@22/bin, and
-        # <prefix>/Cellar/llvm@22/<version>/bin/clang -> the same.
+        # <prefix>/opt/llvm@23/bin/clang -> <prefix>/opt/lld@23/bin, and
+        # <prefix>/Cellar/llvm@23/<version>/bin/clang -> the same.
         if len(compiler.parents) > 2:
             directories.append(compiler.parents[2] / HOMEBREW_LLD_KEG / 'bin')
         if len(resolved.parents) > 4:
@@ -72,16 +72,16 @@ def find_linker(compiler: Path, system: str) -> Path | None:
 
 
 def linker_version(text: str) -> str | None:
-    """The release in lld's --version text after any vendor ("LLD 22.1.8 ...", "Homebrew LLD 22.1.8 ...",
-    "gf1 LLD 22.1.8" for the pinned, patched ld64.lld), or None."""
+    """The release in lld's --version text after any vendor ("LLD 23.1.7 ...", "Homebrew LLD 23.1.7 ...",
+    "gf1 LLD 23.1.7" for the pinned, patched ld64.lld), or None."""
     match: re.Match[str] | None = re.search(r'\bLLD (\d+\.\d+\.\d+)\b', text)
     return None if match is None else match.group(1)
 
 
 def main() -> None:
     version: str = subprocess.check_output(['clang', '--version'], text=True)
-    if re.search(r'clang version 22\.1\.8(?:\s|$)', version) is None:
-        raise RuntimeError('Expected LLVM 22.1.8; got ' + version)
+    if re.search(r'clang version 23\.1\.7(?:\s|$)', version) is None:
+        raise RuntimeError('Expected LLVM 23.1.7; got ' + version)
     compiler_path: str | None = shutil.which('clang')
     if compiler_path is None:
         raise RuntimeError('clang is missing')

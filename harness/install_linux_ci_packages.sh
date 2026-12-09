@@ -16,8 +16,8 @@
 #
 # Why: the runners' Ubuntu mirror (azure.archive.ubuntu.com) sometimes serves
 # at 40-260 kB/s, and the 30 MB of Ubuntu packages then took 7-11 minutes
-# (run 39806663239). apt.llvm.org stays fast, and its 140 MB of LLVM packages
-# are left out of the kept archives so the cache stays small. apt still reads
+# (run 39806663239). The LLVM archive (about 1.2 GB) is not kept: it comes
+# from GitHub's release storage, which stays fast. apt still reads
 # the current package lists: a package whose version moved on is downloaded
 # again, and everything installed is exactly what apt would install without
 # the cache.
@@ -29,14 +29,15 @@ archives=$2
 # The package set lives in the project file; an unknown profile exits 2.
 packages=$(python3 "$(dirname "$0")/project.py" linux-packages "$profile")
 
-# Ubuntu 24.04's default Clang 18 rejects the existing in-class friend
-# exception specifications. Use the LLVM 22 release series.
-curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "${RUNNER_TEMP:-/tmp}/llvm-key.asc"
-sudo install -m 0644 "${RUNNER_TEMP:-/tmp}/llvm-key.asc" /usr/share/keyrings/apt-llvm.asc
-echo 'deb [signed-by=/usr/share/keyrings/apt-llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main' \
-  | sudo tee /etc/apt/sources.list.d/llvm-22.list
+# The compiler is LLVM's own release archive of the pinned release
+# (harness/linux_llvm.py, [linux_llvm.*] in harness/toolchain.lock;
+# coordinator ruling, 2026-12-06), not a package: apt.llvm.org serves only
+# snapshots of a release branch, and Ubuntu 24.04's Clang 18 rejects the
+# existing in-class friend exception specifications. It is unpacked under
+# the workspace's .toolchain/ and named as apt.llvm.org's packages are
+# (/usr/lib/llvm-23, clang-23, lld-23, clang-tidy-23, ...), so the project
+# files' package tables name no LLVM package.
 sudo apt-get update
-
 mkdir -p "$archives/partial"
 kept_before=$(find "$archives" -maxdepth 1 -name '*.deb' | wc -l)
 started=$(date +%s)
@@ -45,12 +46,12 @@ sudo apt-get install -y -o Dir::Cache::Archives="$archives" $packages
 finished=$(date +%s)
 echo "installed the $profile packages in $((finished - started)) s; $kept_before kept packages were available"
 
-# apt.llvm.org versions carry "~++" (snapshot builds); those downloads are
-# fast and large, so they are not kept. The rest are made readable by the
-# runner user, which saves the cache.
-sudo find "$archives" -maxdepth 1 -name '*~++*.deb' -delete
+# The kept packages are made readable by the runner user, which saves the
+# cache.
 sudo rm -f "$archives/lock"
 sudo chown -R "$(id -u):$(id -g)" "$archives"
 echo "$(find "$archives" -maxdepth 1 -name '*.deb' | wc -l) packages kept for the next run"
 
-echo /usr/lib/llvm-22/bin >> "$GITHUB_PATH"
+prefix=$(python3 "$(dirname "$0")/linux_llvm.py" install)
+echo "LLVM $(basename "$prefix") is /usr/lib/llvm-23"
+echo /usr/lib/llvm-23/bin >> "$GITHUB_PATH"

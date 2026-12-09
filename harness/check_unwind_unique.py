@@ -3,7 +3,7 @@
 
 libunwind finds a function's compact unwind entry with "offset[e] <= pc <
 offset[e+1]", so of two second-level entries at one offset it always takes
-the last. ld64.lld 22.1.8 writes such pairs (a "no unwind info" entry,
+the last. ld64.lld 23.1.7 writes such pairs (a "no unwind info" entry,
 encoding 0, for a label in an empty __text, at the next function's address;
 LLVM issues #216154 and #224949), and when the empty one sorts last a C++
 exception thrown through that function terminates the program. The harness

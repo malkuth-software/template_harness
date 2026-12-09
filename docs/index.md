@@ -33,7 +33,7 @@ API documentation.
 
 | Part | Where | Page |
 |---|---|---|
-| The pinned toolchain: LLVM 22.1.8 with ccache on Windows, macOS and Linux; lld of the same release on every platform | `harness/cmake/llvm22.cmake`, `harness/compiler_identity.py`, `harness/windows_toolchain.py`, `harness/build_*_runtimes.py` | [The harness](harness.md) |
+| The pinned toolchain: LLVM 23.1.7 with ccache on Windows, macOS and Linux; lld of the same release on every platform | `harness/cmake/llvm.cmake`, `harness/compiler_identity.py`, `harness/windows_toolchain.py`, `harness/build_*_runtimes.py` | [The harness](harness.md) |
 | The pin: one harness commit per product | `harness/lock.py`, `.github/actions/harness-checkout` | [The harness](harness.md) |
 | Setting up a workspace from nothing | `bootstrap.sh`, `bootstrap.ps1`, `harness/bootstrap.py`, `harness/restore_local.py` | [Getting started](getting-started.md) |
 | A new application in one command | `new_app.sh`, `new_app.ps1`, `harness/new_app.py`, `templates/` | [Getting started](getting-started.md) |

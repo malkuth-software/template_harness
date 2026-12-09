@@ -46,22 +46,21 @@ name_prefixes = ["gui_forms_", "gui_drawing_"]
 # gate under Xvfb (owner decision T5-Q12). weston and xwayland: a headless
 # Wayland compositor and its X server, for the same probe under XWayland
 # (owner, 2026-10-25; Linux CI only).
-# llvm-22-dev and libclang-22-dev: LLVM's and Clang's headers for the
-# gui_forms Clang plugin, so the native and sanitizer jobs verify effect
-# programs instead of building them unverified (C-10, owner 2026-11-08;
-# GUI.Forms' ci_build.py sets GUI_FORMS_EFFECT_VERIFY_REQUIRED on Linux CI).
-# libclang-cpp22-dev: libclang-cpp.so, which GUI.Forms' exception-graph
-# extractor links (tools/exception_graph/build.sh: -lclang-cpp);
-# libclang-22-dev no longer brings it.
-# clang-tidy-22: the CERT clang-tidy gate GUI.Forms' ci_build.py runs after
-# the plain Linux x64 build (tools/check_cert_tidy.py; STXC A6, A7).
-# lld-22: ld.lld of the compiler's release, from the same apt.llvm.org
-# repository as clang-22; GUI.Forms' cmake/llvm22.cmake links with it by
-# path and refuses any other linker (owner, 2026-11-29: lld on every platform).
+# No LLVM package: install_linux_ci_packages.sh installs LLVM's release
+# archive of the pinned release (harness/linux_llvm.py), which holds what
+# the packages did: LLVM's and Clang's headers for the gui_forms Clang
+# plugin, so the native and sanitizer jobs verify effect programs (C-10,
+# owner 2026-11-08; GUI.Forms' ci_build.py sets
+# GUI_FORMS_EFFECT_VERIFY_REQUIRED on Linux CI); libclang-cpp.so, which
+# GUI.Forms' exception-graph extractor links
+# (tools/exception_graph/build.sh); clang-tidy-23, the CERT clang-tidy gate
+# GUI.Forms' ci_build.py runs after the plain Linux x64 build
+# (tools/check_cert_tidy.py; STXC A6, A7); and ld.lld (lld-23) of the
+# compiler's release, which GUI.Forms' cmake/llvm.cmake links with by path,
+# refusing any other linker (owner, 2026-11-29: lld on every platform).
 [linux_packages.toolkit]
 packages = [
-    "cmake", "ninja-build", "ccache", "clang-22", "clang-tidy-22", "lld-22", "llvm-22-dev", "libclang-22-dev",
-    "libclang-cpp22-dev",
+    "cmake", "ninja-build", "ccache",
     "generate-ninja", "pkg-config",
     "libx11-dev", "libxext-dev", "libxrandr-dev", "libxcursor-dev", "libxfixes-dev", "libxi-dev",
     "libatk1.0-dev", "libatk-bridge2.0-dev",

@@ -20,7 +20,7 @@ GUI.Forms is the worked example throughout. It adopted this workflow on
 - **The coordinator** owns the integration workspace, folds the workers'
   branches, verifies, pushes, merges and brings decisions to the owner.
 - **The build host** is wherever the product builds. When the machine the
-  workers edit on cannot build (GUI.Forms' laptop has no LLVM 22 runtime),
+  workers edit on cannot build (GUI.Forms' laptop has no LLVM 23 runtime),
   a second machine builds every workspace through one sync-and-run wrapper
   (§6).
 

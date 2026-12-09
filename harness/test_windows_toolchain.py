@@ -25,9 +25,9 @@ RELEASE_URLS: dict[str, str] = {
 ARCH_WORDS: dict[str, tuple[str, ...]] = {'x64': ('x86_64', 'win.zip'), 'arm64': ('aarch64', 'arm64')}
 
 LLVM_MEMBERS: dict[str, bytes] = {
-    'bin/clang.exe': b'clang 22.1.8', 'bin/lld.exe': b'lld', 'bin/llvm-ar.exe': b'ar',
+    'bin/clang.exe': b'clang 23.1.7', 'bin/lld.exe': b'lld', 'bin/llvm-ar.exe': b'ar',
     'bin/llvm-rc.exe': b'rc', 'bin/LTO.dll': b'lto', 'bin/libclang.dll': b'libclang',
-    'lib/clang/22/include/stddef.h': b'/* stddef */', 'lib/LLVMSupport.lib': b'static library',
+    'lib/clang/23/include/stddef.h': b'/* stddef */', 'lib/LLVMSupport.lib': b'static library',
     'include/llvm/Config/llvm-config.h': b'/* config */', 'share/doc/README': b'docs'}
 CMAKE_MEMBERS: dict[str, bytes] = {
     'bin/cmake.exe': b'cmake', 'bin/ctest.exe': b'ctest', 'share/cmake-4.4/Modules/X.cmake': b'# module',
@@ -111,11 +111,11 @@ class ExtractionTests(unittest.TestCase):
 
     def test_each_tool_keeps_only_its_programs_and_data(self) -> None:
         llvm: Path = self.root / 'llvm.tar.xz'
-        write_tar_xz(llvm, 'clang+llvm-22.1.8-x86_64-pc-windows-msvc', LLVM_MEMBERS)
+        write_tar_xz(llvm, 'clang+llvm-23.1.7-x86_64-pc-windows-msvc', LLVM_MEMBERS)
         windows_toolchain.extract(llvm, windows_toolchain.TOOLS['llvm'], self.root / 'llvm')
         self.assertEqual(kept_files(self.root / 'llvm'),
                          ['bin/LTO.dll', 'bin/clang.exe', 'bin/libclang.dll', 'bin/lld.exe', 'bin/llvm-ar.exe',
-                          'bin/llvm-rc.exe', 'lib/clang/22/include/stddef.h'])
+                          'bin/llvm-rc.exe', 'lib/clang/23/include/stddef.h'])
         cmake: Path = self.root / 'cmake.zip'
         write_zip(cmake, 'cmake-4.4.4-windows-x86_64', CMAKE_MEMBERS)
         windows_toolchain.extract(cmake, windows_toolchain.TOOLS['cmake'], self.root / 'cmake')
@@ -172,7 +172,7 @@ class RestoreTests(unittest.TestCase):
             name: entry_for(archives / (name + ('.tar.xz' if name == 'llvm' else '.zip')),
                             name + ('.tar.xz' if name == 'llvm' else '.zip'))
             for name in windows_toolchain.TOOL_NAMES}
-        self.spec: dict[str, Any] = {'schema': 2, 'llvm': '22.1.8', 'hosts': {'x64': tools}}
+        self.spec: dict[str, Any] = {'schema': 2, 'llvm': '23.1.7', 'hosts': {'x64': tools}}
         self.workspace: Path = self.root / 'workspace'
 
     def tearDown(self) -> None:
@@ -191,7 +191,7 @@ class RestoreTests(unittest.TestCase):
         destination: Path = windows_toolchain.host_destination(self.workspace, self.spec, 'x64')
         self.assertEqual(first['path'], [str(destination / 'llvm/bin'), str(destination / 'cmake/bin'),
                                          str(destination / 'ninja'), str(destination / 'ccache')])
-        self.assertEqual(first['compiler_sha256'], hashlib.sha256(b'clang 22.1.8').hexdigest())
+        self.assertEqual(first['compiler_sha256'], hashlib.sha256(b'clang 23.1.7').hexdigest())
         self.assertEqual(list((self.root / 'download').iterdir()), [])
         record: dict[str, Any] = windows_toolchain.cache_record(first)
         self.assertEqual(record['compiler_sha256'], first['compiler_sha256'])
@@ -203,7 +203,7 @@ class RestoreTests(unittest.TestCase):
         with patch.object(windows_toolchain, 'download', wraps=windows_toolchain.download) as fetched:
             again: dict[str, Any] = self.restore()
         self.assertEqual(fetched.call_count, len(windows_toolchain.TOOL_NAMES))
-        self.assertEqual((Path(again['root']) / windows_toolchain.COMPILER).read_bytes(), b'clang 22.1.8')
+        self.assertEqual((Path(again['root']) / windows_toolchain.COMPILER).read_bytes(), b'clang 23.1.7')
 
     def test_an_archive_that_is_not_the_pinned_one_is_refused(self) -> None:
         self.spec['hosts']['x64']['ninja']['sha256'] = '0' * 64

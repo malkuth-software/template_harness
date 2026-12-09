@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The macOS SDK the harness builds against (owner ruling, 2026-12-04), as
-harness/cmake/llvm22-macos-sdk.cmake chooses it for configures: HARNESS_MACOS_SDK when set, else the newest MacOSX15.x.sdk in the
+harness/cmake/llvm-macos-sdk.cmake chooses it for configures: HARNESS_MACOS_SDK when set, else the newest MacOSX15.x.sdk in the
 Command Line Tools' or the selected Xcode's SDKs folder (a versioned folder
 before the unversioned MacOSX15.sdk); never the newest SDK of another major
 version, which xcrun --show-sdk-path gives. The runtime build, the cache

@@ -39,9 +39,10 @@ again; it updates and never resets.
 ## Configure and link
 
 **"No ld.lld beside .../clang: the harness links with lld from the ..."**
-(Linux; macOS uses the pinned linker, below). `harness/cmake/llvm22.cmake`
-requires lld of clang's own release. Install it beside clang: `lld-22` from
-apt.llvm.org with `clang-22`. To use another lld of the same release, set
+(Linux; macOS uses the pinned linker, below). `harness/cmake/llvm.cmake`
+requires lld of clang's own release. Install it beside clang: on Ubuntu,
+`harness/linux_llvm.py install` installs the pinned release archive, which
+holds both. To use another lld of the same release, set
 `HARNESS_LLD` to it.
 
 **"The harness links macOS programs with the patched ld64.lld that
@@ -58,18 +59,18 @@ binary's `__unwind_info` lists a function twice, so exceptions thrown
 through it may terminate. Check that the link ran the pinned ld64.lld.
 
 **"The harness links with lld of the compiler's release, ..."** from
-`llvm22-check-linker.cmake`. Something in the project (a `-fuse-ld` flag,
+`llvm-check-linker.cmake`. Something in the project (a `-fuse-ld` flag,
 a `CMAKE_LINKER` setting, a dependency's linker option) would make a link
 run another linker. Remove it; the toolchain file already sets the linker.
 
-**"Set <PREFIX>_LLVM_RUNTIME to the LLVM 22.1.8 Linux runtime prefix ..."**
+**"Set <PREFIX>_LLVM_RUNTIME to the LLVM 23.1.7 Linux runtime prefix ..."**
 (or the macOS 14 runtime prefix). On Linux the toolchain file refuses to
 configure without the static runtime archives. Load `.ci/local-build-env.sh`,
 which names the restored runtime, or build it:
 `python3 template_harness/harness/restore_local.py runtime --platform linux-x64`.
 
 **"The harness builds macOS against the macOS 15 SDK and found no MacOSX15*.sdk ..."**
-from `llvm22.cmake`. Install the Command Line Tools for macOS 15 (they keep
+from `llvm.cmake`. Install the Command Line Tools for macOS 15 (they keep
 `MacOSX15.x.sdk` beside newer SDKs) or an Xcode that carries it. To build
 against another SDK on purpose, set `HARNESS_MACOS_SDK` to its folder; a
 cache filled with another SDK misses on every system header.

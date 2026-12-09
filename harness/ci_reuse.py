@@ -242,8 +242,8 @@ def restore_archive(identity: dict[str, Any], receipt_path: Path | None = None,
             name: PurePosixPath = PurePosixPath(entry.name)
             if (not name.parts or name.is_absolute() or '..' in name.parts or not
                 (name.parts[0] == '.ccache' or entry.name == 'cache-manifest.json'
-                 or entry.name == '.build/toolchain/llvm-22.1.8-macos14'
-                 or entry.name.startswith('.build/toolchain/llvm-22.1.8-macos14/'))):
+                 or entry.name == '.build/toolchain/llvm-23.1.7-macos14'
+                 or entry.name.startswith('.build/toolchain/llvm-23.1.7-macos14/'))):
                 raise ValueError('Unexpected cache archive member: ' + entry.name)
         members: list[tarfile.TarInfo] = payload.getmembers()
         if keep_runtime:

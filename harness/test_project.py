@@ -251,7 +251,7 @@ class ProjectFileTests(unittest.TestCase):
         with contextlib.redirect_stdout(printed):
             status: int = project.main(['linux-packages', 'programs'])
         self.assertEqual(status, 0)
-        self.assertTrue(printed.getvalue().startswith('cmake ninja-build ccache clang-22 '))
+        self.assertTrue(printed.getvalue().startswith('cmake ninja-build ccache '))
         self.assertTrue(printed.getvalue().endswith(' xdotool patchelf dpkg-dev\n'))
 
     def test_the_variable_command_prints_a_prefixed_name(self) -> None:

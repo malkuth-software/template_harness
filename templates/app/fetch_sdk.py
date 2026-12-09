@@ -35,7 +35,7 @@ build already recorded, without the network or a build.
 The toolchain identity is HARNESS_TOOLCHAIN_IDENTITY when set (CI passes
 harness/compiler_identity.py's, so the record matches the Actions cache
 key), else a digest of the clang binary, its version, the host machine, the
-macOS SDK version and harness/cmake/llvm22.cmake.
+macOS SDK version and harness/cmake/llvm.cmake.
 
 On macOS, GUI.Forms' own toolchain file reads GUI_FORMS_LLVM_RUNTIME; when
 that is unset, the build gets the harness's runtime prefix
@@ -83,7 +83,7 @@ REPOSITORY_ROOT: Path = HERE
 # The harness beside the product (<workspace>/template_harness); CI sets HARNESS_ROOT.
 HARNESS_ROOT: Path = Path(os.environ.get('HARNESS_ROOT', '') or HERE.parent / 'template_harness')
 LOCK_PATH: Path = HERE / 'gui_forms.lock'
-HARNESS_TOOLCHAIN_FILE: Path = HARNESS_ROOT / 'harness' / 'cmake' / 'llvm22.cmake'
+HARNESS_TOOLCHAIN_FILE: Path = HARNESS_ROOT / 'harness' / 'cmake' / 'llvm.cmake'
 PLATFORMS: tuple[str, ...] = ('windows-x64', 'windows-arm64', 'macos-arm64', 'linux-x64', 'linux-arm64')
 # The release's checksum list: `<sha256>  <asset name>` per line.
 CHECKSUMS_ASSET: str = 'SHA256SUMS.txt'
@@ -350,7 +350,7 @@ def toolchain_identity() -> str:
         return named
     compiler: str | None = shutil.which('clang')
     if compiler is None:
-        raise FetchError('clang is not on PATH; the build needs the harness toolchain (LLVM 22.1.8)')
+        raise FetchError('clang is not on PATH; the build needs the harness toolchain (LLVM 23.1.7)')
     values: list[str] = [file_sha256(Path(compiler)), host_platform.machine(), file_sha256(HARNESS_TOOLCHAIN_FILE)]
     values.append(subprocess.check_output(['clang', '--version'], text=True))
     if host_platform.system() == 'Darwin':
@@ -360,7 +360,7 @@ def toolchain_identity() -> str:
 
 
 def harness_runtime() -> str:
-    """The macOS runtime prefix harness/cmake/llvm22.cmake reads, or '' when unset."""
+    """The macOS runtime prefix harness/cmake/llvm.cmake reads, or '' when unset."""
     prefix: str = os.environ.get('HARNESS_ENV_PREFIX', '')
     variable: str = prefix + '_LLVM_RUNTIME' if prefix else 'HARNESS_LLVM_RUNTIME'
     result: str = os.environ.get(variable, '')

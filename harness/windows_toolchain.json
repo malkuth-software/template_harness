@@ -1,19 +1,19 @@
 {
   "notes": [
-    "The Windows build tools, per Windows host architecture: each tool's own official release archive, pinned by size and sha256 (owner, 2026-12-06: no MSYS2; LLVM 22.1.8 from LLVM's own archives, cmake, ninja and ccache from their own releases, native arm64 where published).",
+    "The Windows build tools, per Windows host architecture: each tool's own official release archive, pinned by size and sha256 (owner, 2026-12-06: no MSYS2; LLVM 23.1.7 from LLVM's own archives, cmake, ninja and ccache from their own releases, native arm64 where published).",
     "windows_toolchain.py restore downloads what is missing, checks bytes and sha256, extracts the kept members under the workspace at .toolchain/windows-<arch>-<digest>/<tool>/ and puts each tool's program directory on PATH. The runner's own Git Bash and Python run the steps.",
     "cmake 4.4.4, ninja 1.13.2 and ccache 4.14.1 are the versions the CLANG64 package set carried before (gui-forms-toolchain-windows-x64.json of build-5bb7a8ba), so the build sees the same tools.",
-    "sha256 and bytes are the GitHub release assets' digests and sizes (gh api repos/<owner>/<repo>/releases/tags/<tag>, read 2026-12-06)."
+    "sha256 and bytes are the GitHub release assets' digests and sizes (gh api repos/<owner>/<repo>/releases/tags/<tag>, read 2026-12-06; the LLVM 23.1.7 archives read 2026-12-08)."
   ],
   "schema": 2,
-  "llvm": "22.1.8",
+  "llvm": "23.1.7",
   "hosts": {
     "x64": {
       "llvm": {
-        "name": "clang+llvm-22.1.8-x86_64-pc-windows-msvc.tar.xz",
-        "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/clang%2Bllvm-22.1.8-x86_64-pc-windows-msvc.tar.xz",
-        "sha256": "d96c2cc1736f4eb7fa43cb9bbdf56d93551a9ae0a9aadb9c99c3c3b2b712a234",
-        "bytes": 862053924
+        "name": "clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.xz",
+        "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang%2Bllvm-23.1.7-x86_64-pc-windows-msvc.tar.xz",
+        "sha256": "3e54d03209f260e806a303304766ce1c8451b931f846fbfb94938416c632eac0",
+        "bytes": 901266728
       },
       "cmake": {
         "name": "cmake-4.4.4-windows-x86_64.zip",
@@ -36,10 +36,10 @@
     },
     "arm64": {
       "llvm": {
-        "name": "clang+llvm-22.1.8-aarch64-pc-windows-msvc.tar.xz",
-        "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/clang%2Bllvm-22.1.8-aarch64-pc-windows-msvc.tar.xz",
-        "sha256": "de718c58ebbc5f61d58c17b90457fcf42983bc2c4a4aba3e010d108713bfd7f1",
-        "bytes": 737955068
+        "name": "clang+llvm-23.1.7-aarch64-pc-windows-msvc.tar.xz",
+        "url": "https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang%2Bllvm-23.1.7-aarch64-pc-windows-msvc.tar.xz",
+        "sha256": "68c706884a3f12f1946affcb70f1b35563324a35c0a1c4b8daf1d50f2cb8fd9c",
+        "bytes": 759984804
       },
       "cmake": {
         "name": "cmake-4.4.4-windows-arm64.zip",

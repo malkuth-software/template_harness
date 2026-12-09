@@ -1,13 +1,13 @@
 # The patched macOS linker
 
-Every macOS link the harness configures runs one ld64.lld: LLVM 22.1.8's,
-with six upstream fixes applied. The harness pins it by checksum in
+Every macOS link the harness configures runs one ld64.lld: LLVM 23.1.7's,
+with five upstream fixes applied. The harness pins it by checksum in
 `harness/toolchain.lock`, fetches it from a public release, and never falls
-back to Homebrew's `lld@22`.
+back to Homebrew's `lld@23`.
 
 ## Why
 
-ld64.lld 22.1.8 can write two second-level `__unwind_info` entries at one
+ld64.lld 23.1.7 can write two second-level `__unwind_info` entries at one
 function offset: the function's real entry, plus a "no unwind info" entry
 (encoding 0) for a label in an object whose `__text` is empty. libunwind's
 lookup takes the last entry at an offset. When the empty entry sorts last,
@@ -24,8 +24,8 @@ there being none.
 
 ## What is patched
 
-The build is LLVM 22.1.8's `lld` (`llvmorg-22.1.8`) with six upstream
-changes:
+The build is LLVM 23.1.7's `lld` (`llvmorg-23.1.7`) with five upstream
+changes, applied in this order:
 
 - the unwind fix,
   [llvm/llvm-project PR #225055](https://github.com/llvm/llvm-project/pull/225055),
@@ -35,23 +35,24 @@ changes:
   ([#233911](https://github.com/llvm/llvm-project/pull/233911)),
   3bd152ddbb6d ([#234006](https://github.com/llvm/llvm-project/pull/234006))
   and 88d89008c958 ([#233895](https://github.com/llvm/llvm-project/pull/233895));
-- no-symbol unwind entries: 87e5d3898c2d
-  ([#180009](https://github.com/llvm/llvm-project/pull/180009));
 - coincident alt entries kept with their atom: 1ca4b1fd048e
   ([#224466](https://github.com/llvm/llvm-project/pull/224466)).
 
 The ThinLTO vectorizer change (#182748) is left out, because it changes
 generated code. The build's vendor string is `gf1`, so `ld64.lld --version`
-prints `gf1 LLD 22.1.8`; the toolchain file reads the `LLD <release>` after
+prints `gf1 LLD 23.1.7`; the toolchain file reads the `LLD <release>` after
 any vendor prefix and checks it against clang's release.
 
 The integrator builds it on the M4 and publishes it as a release asset of
 the public repository `malkuth-software/toolchain-cache`, with a
-`SHA256SUMS` file. The pinned release is `lld-22.1.8-gf1`: the asset
-`lld-22.1.8-gf1-macos-arm64.tar.xz` (15,774,376 bytes, SHA-256
-`4929db7dec010f7175bd5748630fa62e644edb7bf012f63bbdfb75781153673b`) holds
-`lld-22.1.8-gf1/bin/ld64.lld` (SHA-256
-`575bd0aa3563e6394e2bd6c3da248318026820cd91274227eaf82b0ccc466d25`).
+`SHA256SUMS` file. The pinned release is `lld-23.1.7-gf1`: the asset
+`lld-23.1.7-gf1-macos-arm64.tar.xz` (SHA-256 `3db42dea…`) holds
+`lld-23.1.7-gf1/bin/ld64.lld` (SHA-256 `f77a78f0…`); `ld64.lld --version`
+prints "gf1 LLD 23.1.7". `check-lld-macho` passed (380 passed, 4 unsupported).
+
+No-symbol unwind entries (87e5d3898c2d,
+[#180009](https://github.com/llvm/llvm-project/pull/180009)) are part of
+LLVM 23.1.7 itself.
 
 ## How it is used
 
@@ -69,9 +70,9 @@ the public repository `malkuth-software/toolchain-cache`, with a
   - keeps the program at `<workspace>/.toolchain/lld/<sha256>/ld64.lld`
     (`HARNESS_TOOLCHAIN_CACHE` names another cache directory). A cached copy
     is checked again on every use.
-- `harness/cmake/llvm22.cmake` runs it once per configure on a macOS host
+- `harness/cmake/llvm.cmake` runs it once per configure on a macOS host
   and links through `-fuse-ld=lld --ld-path=<that file>`.
-  `llvm22-check-linker.cmake` still refuses a configure whose links would
+  `llvm-check-linker.cmake` still refuses a configure whose links would
   run anything else.
 - Any failure stops the configure with the tool's message, and nothing falls
   back to another linker. Failures include: no network or no such release,
@@ -110,7 +111,7 @@ The patched build is dropped once an LLVM release that products pin ships
 these fixes (PR #225055 above all, or an equivalent). At that point:
 
 - remove `[lld]` from `harness/toolchain.lock` and the `pinned_lld.py` call
-  from `llvm22.cmake`;
+  from `llvm.cmake`;
 - go back to that release's lld beside clang;
 - keep `check_unwind_unique.py` in CI, since it costs seconds and catches
   the same fault from any linker.

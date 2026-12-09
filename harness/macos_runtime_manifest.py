@@ -18,11 +18,11 @@ from typing import Any
 
 import macos_sdk
 
-VERSION: str = '22.1.8'
+VERSION: str = '23.1.7'
 # The static archives the payload must carry beside the dylibs, for programs
 # that link their C++ runtime statically (build_macos_runtimes.py).
 STATIC_ARCHIVES: tuple[str, ...] = ('libc++.a', 'libc++abi.a', 'libunwind.a')
-SOURCE_SHA256: str = '922f1817a0df7b1489272d18134ee0087a8b068828f87ac63b9861b1a9965888'
+SOURCE_SHA256: str = 'dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c'
 
 
 def payload_hashes(prefix: Path) -> dict[str, str]:
@@ -82,7 +82,7 @@ RELEASED_FIELDS: dict[str, str] = {'llvm_version': VERSION, 'source_sha256': SOU
 
 
 def clang_release() -> str | None:
-    """The release clang++ on PATH reports ("clang version 22.1.8"), or None."""
+    """The release clang++ on PATH reports ("clang version 23.1.7"), or None."""
     if shutil.which('clang++') is None:
         return None
     text: str = subprocess.check_output(['clang++', '--version'], text=True)

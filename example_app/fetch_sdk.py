@@ -38,7 +38,7 @@ a build.
 The toolchain identity is HARNESS_TOOLCHAIN_IDENTITY when set (CI passes
 harness/compiler_identity.py's, so the record matches the Actions cache
 key), else a digest of the clang binary, its version, the host machine, the
-macOS SDK version and harness/cmake/llvm22.cmake.
+macOS SDK version and harness/cmake/llvm.cmake.
 
 On macOS and Linux, GUI.Forms' own toolchain file reads
 GUI_FORMS_LLVM_RUNTIME (on Linux it refuses to configure without it); when
@@ -48,7 +48,7 @@ native workflow builds or restores.
 
 On Windows, GUI.Forms builds for x86_64-pc-windows-msvc (windows-x64) or
 aarch64-pc-windows-msvc (windows-arm64) on STXlib's own
-runtime (cmake/llvm22-windows-msvc.cmake with GUI_FORMS_MSVC_RUNTIME=OWN),
+runtime (cmake/llvm-windows-msvc.cmake with GUI_FORMS_MSVC_RUNTIME=OWN),
 whose three locations GUI_FORMS_OWN_RUNTIME_SOURCE, GUI_FORMS_OWN_RUNTIME_PREFIX
 and GUI_FORMS_LIBCXX_PREFIX its build reads from the environment. When the
 environment sets all three they are used; otherwise the SDK's
@@ -57,7 +57,7 @@ fetches STXlib and the LLVM source, so only with --allow-network-inputs, and
 it reuses a build whose stamp matches) and prints them. The install then
 gets the SDK's Windows toolchain files beside its package configuration and
 a record of the three settings, because a consumer must configure with the
-same toolchain and runtime: the harness's llvm22.cmake takes clang's
+same toolchain and runtime: the harness's llvm.cmake takes clang's
 default target and none of the SDK's runtime settings.
 
 pin reads a release's asset list and its SHA256SUMS.txt (no archive is
@@ -99,7 +99,7 @@ import zipfile
 HERE: Path = Path(__file__).resolve().parent
 REPOSITORY_ROOT: Path = HERE.parent
 LOCK_PATH: Path = HERE / 'gui_forms.lock'
-HARNESS_TOOLCHAIN_FILE: Path = REPOSITORY_ROOT / 'harness' / 'cmake' / 'llvm22.cmake'
+HARNESS_TOOLCHAIN_FILE: Path = REPOSITORY_ROOT / 'harness' / 'cmake' / 'llvm.cmake'
 PLATFORMS: tuple[str, ...] = ('windows-x64', 'windows-arm64', 'macos-arm64', 'linux-x64', 'linux-arm64')
 # The release's checksum list: `<sha256>  <asset name>` per line.
 CHECKSUMS_ASSET: str = 'SHA256SUMS.txt'
@@ -116,7 +116,7 @@ IDENTITY_VARIABLE: str = 'HARNESS_TOOLCHAIN_IDENTITY'
 OWN_RUNTIME_ENTRY: str = 'tools/own_runtime.py'
 OWN_RUNTIME_SETTINGS: tuple[str, ...] = ('GUI_FORMS_OWN_RUNTIME_SOURCE', 'GUI_FORMS_OWN_RUNTIME_PREFIX',
                                          'GUI_FORMS_LIBCXX_PREFIX')
-WINDOWS_TOOLCHAIN_FILES: tuple[str, ...] = ('cmake/llvm22-windows-msvc.cmake', 'cmake/llvm22-windows-msvc-own.cmake')
+WINDOWS_TOOLCHAIN_FILES: tuple[str, ...] = ('cmake/llvm-windows-msvc.cmake', 'cmake/llvm-windows-msvc-own.cmake')
 OWN_RUNTIME_RECORD: str = '.harness-own-runtime.json'
 CHUNK_BYTES: int = 1 << 20
 
@@ -374,7 +374,7 @@ def toolchain_identity() -> str:
         return named
     compiler: str | None = shutil.which('clang')
     if compiler is None:
-        raise FetchError('clang is not on PATH; the build needs the harness toolchain (LLVM 22.1.8)')
+        raise FetchError('clang is not on PATH; the build needs the harness toolchain (LLVM 23.1.7)')
     values: list[str] = [file_sha256(Path(compiler)), host_platform.machine(), file_sha256(HARNESS_TOOLCHAIN_FILE)]
     values.append(subprocess.check_output(['clang', '--version'], text=True))
     if host_platform.system() == 'Darwin':
@@ -384,7 +384,7 @@ def toolchain_identity() -> str:
 
 
 def harness_runtime(environment: dict[str, str]) -> str:
-    """The macOS or Linux runtime prefix harness/cmake/llvm22.cmake reads, or '' when unset."""
+    """The macOS or Linux runtime prefix harness/cmake/llvm.cmake reads, or '' when unset."""
     prefix: str = environment.get('HARNESS_ENV_PREFIX', '')
     variable: str = prefix + '_LLVM_RUNTIME' if prefix else 'HARNESS_LLVM_RUNTIME'
     result: str = environment.get(variable, '')
@@ -393,7 +393,7 @@ def harness_runtime(environment: dict[str, str]) -> str:
 
 def runtime_environment(target: str, environment: dict[str, str]) -> dict[str, str]:
     """The SDK build's environment: on macOS and Linux GUI_FORMS_LLVM_RUNTIME, when unset, is the harness's
-    runtime prefix (GUI.Forms' cmake/llvm22.cmake reads that name)."""
+    runtime prefix (GUI.Forms' cmake/llvm.cmake reads that name)."""
     result: dict[str, str] = dict(environment)
     runtime: str = harness_runtime(environment)
     if target.startswith(('macos', 'linux')) and runtime and not result.get('GUI_FORMS_LLVM_RUNTIME', ''):
@@ -465,7 +465,7 @@ def own_runtime(root: Path, install: Path, jobs: int, environment: dict[str, str
 
 def keep_windows_toolchain(root: Path, install: Path, settings: dict[str, str]) -> None:
     """Puts the SDK's Windows toolchain files beside the install's package configuration (where the SDK
-    already installs cmake/llvm22.cmake) and records the own runtime settings, so a consumer of a reused
+    already installs cmake/llvm.cmake) and records the own runtime settings, so a consumer of a reused
     install configures as the SDK was built."""
     package: Path = install / 'lib' / 'cmake' / 'GUIForms'
     relative: str
@@ -600,7 +600,7 @@ def unpacked_source(lock: Lock, source: Source, cache: Path) -> Path:
 def place_harness_beside(root: Path, harness: Path = REPOSITORY_ROOT) -> Path:
     """Link this template_harness beside the unpacked SDK source, where its build looks for it.
 
-    GUI.Forms' cmake/llvm22.cmake links macOS programs with the patched ld64.lld
+    GUI.Forms' cmake/llvm.cmake links macOS programs with the patched ld64.lld
     harness/pinned_lld.py provides, and finds that tool in <workspace>/template_harness
     beside the source checkout (an installed SDK carries its own copy; a source release
     does not). The link is <source>/../template_harness, outside the SDK tree; an older

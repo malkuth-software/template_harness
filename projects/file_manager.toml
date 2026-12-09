@@ -21,7 +21,7 @@ source_dir = "."
 # The frontend's build trees: .build/native-<platform>/frontend (-sanitize).
 build_name = "frontend"
 # FILE_MANAGER_LLVM_RUNTIME, ... File Manager also sets GUI_FORMS_LLVM_RUNTIME
-# to the same path for GUI.Forms' cmake/llvm22.cmake and ci_build.py.
+# to the same path for GUI.Forms' cmake/llvm.cmake and ci_build.py.
 env_prefix = "FILE_MANAGER"
 
 [ci]
@@ -48,8 +48,8 @@ name_prefixes = ["file_manager_"]
 # libraries an $ORIGIN RUNPATH.
 [linux_packages.native]
 packages = [
-    "cmake", "ninja-build", "ccache", "clang-22", "clang-tidy-22", "lld-22", "llvm-22-dev", "libclang-22-dev",
-    "libclang-cpp22-dev", "generate-ninja", "pkg-config",
+    "cmake", "ninja-build", "ccache",
+    "generate-ninja", "pkg-config",
     "libx11-dev", "libxext-dev", "libxrandr-dev", "libxcursor-dev", "libxfixes-dev", "libxi-dev",
     "libatk1.0-dev", "libatk-bridge2.0-dev",
     "xvfb", "xauth", "xcompmgr", "weston", "xwayland", "xdg-utils", "dbus", "at-spi2-core",

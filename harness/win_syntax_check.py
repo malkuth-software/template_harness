@@ -4,15 +4,15 @@
 The integrator builds on the M4's POSIX path only, so a `_WIN32` branch is
 first compiled by GitHub CI once a checkpoint pull request opens
 (gui_forms_tests #12: `_lock_file` undeclared). This script runs the Windows
-compile lines through Homebrew's llvm@22 clang++ with -fsyntax-only, for the
+compile lines through Homebrew's llvm@23 clang++ with -fsyntax-only, for the
 x86_64-pc-windows-msvc target on STXlib's own runtime headers (GUI.Forms'
 GUI_FORMS_MSVC_RUNTIME=OWN build). Nothing is linked, run or downloaded.
 
 The flags come from CMake, never copied by hand:
 
   stxlib        configures an STXlib checkout for the Windows target through
-                GUI.Forms' cmake/llvm22-windows-msvc.cmake (a cross wrapper
-                names the Windows system and the M4's llvm@22 and lld@22) with
+                GUI.Forms' cmake/llvm-windows-msvc.cmake (a cross wrapper
+                names the Windows system and the M4's llvm@23 and lld@23) with
                 CMAKE_EXPORT_COMPILE_COMMANDS=ON, linking nothing, and runs
                 its compile_commands.json.
   ci-commands   takes the compile_commands.json our Windows CI exports
@@ -24,7 +24,7 @@ The flags come from CMake, never copied by hand:
 
 Both modes compile against a libc++ overlay: Homebrew's include/c++/v1 as
 symbolic links, with STXlib's tools/windows_libcxx/__config_site (the
-Windows build's) in place of Homebrew's. The compiler is replaced by llvm@22's
+Windows build's) in place of Homebrew's. The compiler is replaced by llvm@23's
 clang++ (ccache dropped); -o, -c and the dependency flags are removed and
 -fsyntax-only added; every warning flag stays, so a warning that fails CI
 (-Werror) fails here.
@@ -66,15 +66,15 @@ import subprocess
 import sys
 from typing import Callable, Iterable
 
-LLVM_PREFIX: Path = Path('/opt/homebrew/opt/llvm@22')
+LLVM_PREFIX: Path = Path('/opt/homebrew/opt/llvm@23')
 # libc++'s version macro for the pinned release (include/c++/v1/__config).
-LIBCXX_VERSION: str = '220108'
+LIBCXX_VERSION: str = '230107'
 TARGET: str = 'x86_64-pc-windows-msvc'
 # --arch: the triple and CMAKE_SYSTEM_PROCESSOR of each Windows target (template_harness
 # windows_target.py; windows-arm64, owner 2026-12-05).
 ARCHES: dict[str, tuple[str, str]] = {'x64': (TARGET, 'AMD64'), 'arm64': ('aarch64-pc-windows-msvc', 'ARM64')}
 CONFIG_SITE: str = 'tools/windows_libcxx/__config_site'
-GUI_FORMS_TOOLCHAIN: str = 'cmake/llvm22-windows-msvc.cmake'
+GUI_FORMS_TOOLCHAIN: str = 'cmake/llvm-windows-msvc.cmake'
 # The artifact each repository's Windows CI uploads (its workflow names it).
 ARTIFACTS: dict[str, str] = {'gui_forms': 'gui-forms-compile-commands-windows-x64',
                              'gui_forms_tests': 'gui-forms-tests-compile-commands-windows-x64'}
@@ -1247,7 +1247,7 @@ def make_overlay(homebrew_v1: Path, config_site: Path, prefix: Path) -> Path:
     version: re.Match[str] | None = re.search(r'#\s*define _LIBCPP_VERSION (\d+)', read_text(homebrew_v1 / '__config'))
     if version is None or version.group(1) != LIBCXX_VERSION:
         raise SetupError(f'{homebrew_v1} is libc++ {version.group(1) if version else "unknown"}, '
-                         f'not {LIBCXX_VERSION} (22.1.8), which the __config_site describes')
+                         f'not {LIBCXX_VERSION} (23.1.7), which the __config_site describes')
     v1: Path = prefix / 'include/c++/v1'
     shutil.rmtree(prefix, ignore_errors=True)
     v1.mkdir(parents=True)
@@ -1260,20 +1260,20 @@ def make_overlay(homebrew_v1: Path, config_site: Path, prefix: Path) -> Path:
 
 
 def find_lld_link(llvm: Path, lld: Path | None) -> Path | None:
-    """lld-link in the order GUI.Forms' cmake/llvm22-windows-msvc.cmake and
+    """lld-link in the order GUI.Forms' cmake/llvm-windows-msvc.cmake and
     tools/own_runtime.py search: --lld (a prefix with bin/lld-link, or the
-    program); GUI_FORMS_LLD_LINK; beside clang (<llvm>/bin); Homebrew's lld@22
-    keg beside llvm@22 (<prefix>/opt/llvm@22 -> <prefix>/opt/lld@22, also
-    from <prefix>/Cellar/llvm@22/<version>); then PATH. None when absent."""
+    program); GUI_FORMS_LLD_LINK; beside clang (<llvm>/bin); Homebrew's lld@23
+    keg beside llvm@23 (<prefix>/opt/llvm@23 -> <prefix>/opt/lld@23, also
+    from <prefix>/Cellar/llvm@23/<version>); then PATH. None when absent."""
     if lld is not None:
         return lld if lld.is_file() else lld / 'bin/lld-link'
     given: str = os.environ.get('GUI_FORMS_LLD_LINK', '')
     if given:
         return Path(given)
     real: Path = llvm.resolve()
-    candidates: list[Path] = [llvm / 'bin/lld-link', real / 'bin/lld-link', llvm.parent / 'lld@22/bin/lld-link']
+    candidates: list[Path] = [llvm / 'bin/lld-link', real / 'bin/lld-link', llvm.parent / 'lld@23/bin/lld-link']
     if len(real.parents) >= 3:
-        candidates.append(real.parents[2] / 'opt/lld@22/bin/lld-link')
+        candidates.append(real.parents[2] / 'opt/lld@23/bin/lld-link')
     candidate: Path
     for candidate in candidates:
         if candidate.is_file():
@@ -1283,7 +1283,7 @@ def find_lld_link(llvm: Path, lld: Path | None) -> Path | None:
 
 
 def cross_wrapper(path: Path, toolchain: Path, llvm: Path, lld_link: Path, arch: str = 'x64') -> Path:
-    """A toolchain file naming the Windows system and this host's llvm@22 and
+    """A toolchain file naming the Windows system and this host's llvm@23 and
     lld-link, then reading GUI.Forms' toolchain. The tools are cache entries
     set here, as tools/own_runtime.py's cross wrappers set them, not on the
     command line: every try_compile project rereads this file with a fresh
@@ -1464,7 +1464,7 @@ def parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument('--arch', choices=sorted(ARCHES), default='x64',
                         help='the Windows target: x64 (x86_64-pc-windows-msvc) or arm64 (aarch64-pc-windows-msvc)')
     parser.add_argument('--lld', type=Path, help='lld-link, or a prefix with bin/lld-link (default: beside clang, '
-                        'GUI_FORMS_LLD_LINK, Homebrew\'s lld@22 beside --llvm, then PATH)')
+                        'GUI_FORMS_LLD_LINK, Homebrew\'s lld@23 beside --llvm, then PATH)')
     parser.add_argument('-D', dest='definitions', action='append', default=[], metavar='NAME=VALUE',
                         help='stxlib: an extra CMake cache definition')
     parser.add_argument('--compile-commands', type=Path, help='ci-commands: a compile_commands.json from Windows CI')
@@ -1524,8 +1524,8 @@ def check(arguments: argparse.Namespace) -> int:
             raise SetupError('stxlib mode reads GUI.Forms\' toolchain: pass --gui-forms')
         lld_link: Path | None = find_lld_link(arguments.llvm, arguments.lld)
         if lld_link is None or not lld_link.is_file():
-            looked: str = str(lld_link) if lld_link else "beside clang, in lld@22 beside --llvm and on PATH"
-            raise SetupError(f'no lld-link ({looked}): install Homebrew\'s lld@22, or pass --lld or set '
+            looked: str = str(lld_link) if lld_link else "beside clang, in lld@23 beside --llvm and on PATH"
+            raise SetupError(f'no lld-link ({looked}): install Homebrew\'s lld@23, or pass --lld or set '
                              'GUI_FORMS_LLD_LINK')
         # GUI.Forms' Windows build compiles STXlib as stx's subproject, its
         # tests off; STXLIB_TESTS=ON (with -D) adds them, the C reference

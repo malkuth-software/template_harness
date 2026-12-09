@@ -62,23 +62,36 @@ checks the locked commit out beside the product in CI and verifies it.
 
 ## The toolchain
 
-Every host builds with LLVM 22.1.8 and ccache:
+Every host builds with LLVM 23.1.7 and ccache:
 
 | Host | Compiler | C++ runtime | Linker |
 |---|---|---|---|
-| Windows x64 and arm64 | LLVM's own `clang+llvm-22.1.8-<arch>-pc-windows-msvc` archive, with CMake's, Ninja's and ccache's own releases (`harness/windows_toolchain.json`, sha256-pinned), restored by `harness/windows_toolchain.py restore` | The product's (GUI.Forms: STXlib's own runtime and libc++) | `lld-link` from the same archive |
-| macOS arm64 | Homebrew `llvm@22` | Static, hermetic libc++, libc++abi and libunwind for a macOS 14 minimum, built by `harness/build_macos_runtimes.py` | The patched `ld64.lld` `harness/toolchain.lock` pins (22.1.8 with LLVM PR #225055; [The patched macOS linker](patched-linker.md)) |
-| Linux x64 and arm64 | apt.llvm.org `clang-22` (only the bootstrap compiler) | Static, position-independent libc++, libc++abi and libunwind for the host's C library (glibc or musl), built by `harness/build_linux_runtimes.py` | `ld.lld` from apt.llvm.org `lld-22` (`lld22` on Alpine) |
+| Windows x64 and arm64 | LLVM's own `clang+llvm-23.1.7-<arch>-pc-windows-msvc` archive, with CMake's, Ninja's and ccache's own releases (`harness/windows_toolchain.json`, sha256-pinned), restored by `harness/windows_toolchain.py restore` | The product's (GUI.Forms: STXlib's own runtime and libc++) | `lld-link` from the same archive |
+| macOS arm64 | Our `llvm-23.1.7-gf1-macos-arm64` package (below), installed by `harness/pinned_toolchain.py path` (Homebrew `llvm@23` on developer machines) | Static, hermetic libc++, libc++abi and libunwind for a macOS 14 minimum, built by `harness/build_macos_runtimes.py` | The patched `ld64.lld` `harness/toolchain.lock` pins (23.1.7 with LLVM PR #225055; [The patched macOS linker](patched-linker.md)) |
+| Linux x64 and arm64 | LLVM's own release archive of the pinned release, sha256-pinned in `harness/toolchain.lock` and installed by `harness/linux_llvm.py` (only the bootstrap compiler) | Static, position-independent libc++, libc++abi and libunwind for the host's C library (glibc or musl), built by `harness/build_linux_runtimes.py` | `ld.lld` from the same archive (`lld23` on Alpine) |
+
+Each host also has a `[toolchain."<host>"]` table in `harness/toolchain.lock`
+(`macos-arm64`, `linux-{x64,arm64}-{gnu,musl}`, `windows-{x64,arm64}`): our own
+LLVM package, `llvm-23.1.7-gf1-<host>.tar.zst` from
+malkuth-software/toolchain-cache, at most 350 MB unpacked, pinned by SHA-256,
+size and patch-set digest. `harness/pinned_toolchain.py` fetches, verifies,
+unpacks and stamps it (`path`, `install`, `cache-key`, `published`). macOS
+CI jobs put its `bin` first on `PATH` from an actions/cache keyed on its
+SHA-256. While a table holds `PLACEHOLDER` the host uses the route in the
+table above; on Linux
+`linux_llvm.py` takes the package as soon as its table is filled, and its
+actions/cache key becomes `toolchain-v1-<host>-<sha>`. The package has no
+libclang, so CI's AST reader runs its JSON backend (`HARNESS_AST_READER=json`).
 
 `harness/compiler_identity.py` checks the compiler and writes the identity
 that cache keys use. On Linux it also looks for lld of the same release and
-records it (`linker=22.1.8`, or `linker=none` when absent); on macOS it
-records the pinned, patched ld64.lld (`linker=22.1.8-pinned`, with the pin's
+records it (`linker=23.1.7`, or `linker=none` when absent); on macOS it
+records the pinned, patched ld64.lld (`linker=23.1.7-pinned`, with the pin's
 tag and checksum).
 
-### `cmake/llvm22.cmake` and lld
+### `cmake/llvm.cmake` and lld
 
-Pass `-DCMAKE_TOOLCHAIN_FILE=template_harness/harness/cmake/llvm22.cmake`
+Pass `-DCMAKE_TOOLCHAIN_FILE=template_harness/harness/cmake/llvm.cmake`
 to every configure. On macOS and Linux the toolchain file:
 
 - reads the runtime prefix from `<env_prefix>_LLVM_RUNTIME` (the
@@ -94,18 +107,18 @@ to every configure. On macOS and Linux the toolchain file:
   [The patched macOS linker](patched-linker.md));
 - on macOS, builds against the macOS 15 SDK (owner, 2026-12-04): the
   newest `MacOSX15.x.sdk` in the Command Line Tools' or the selected Xcode's
-  SDKs folder (`llvm22-macos-sdk.cmake`, and `macos_sdk.py` for the runtime
+  SDKs folder (`llvm-macos-sdk.cmake`, and `macos_sdk.py` for the runtime
   build, the cache manifest and the compiler identity), never the newest SDK,
   which gives apps the macOS 26 window design. None found stops the
   configure. `HARNESS_MACOS_SDK` (cache or environment) names another SDK
   folder for a deliberate change. The minimum OS stays 14.0;
-- names that lld by the target triple (`llvm22-lld-name.cmake`): `ld64.lld`
+- names that lld by the target triple (`llvm-lld-name.cmake`): `ld64.lld`
   on macOS, `ld.lld` on Linux and for `*-windows-gnu` (MinGW-w64),
   `lld-link` for `*-windows-msvc`; a Windows `.exe` suffix is ignored;
 - passes `-fuse-ld=lld --ld-path=<lld>` on every link (and
   `-adhoc_codesign` on macOS) and sets `CMAKE_LINKER`, and
   `CMAKE_LINKER_TYPE` on CMake 3.29 and later;
-- installs `harness/cmake/llvm22-check-linker.cmake` as
+- installs `harness/cmake/llvm-check-linker.cmake` as
   `CMAKE_PROJECT_INCLUDE`. After `project()`, it stops the configure,
   naming the linker, if a link would run anything but that lld. It asks
   clang (`-###`, which runs nothing) to plan the link of a real source in
@@ -113,8 +126,8 @@ to every configure. On macOS and Linux the toolchain file:
   either slash, and on Windows `.exe` and case ignored.
 
 So lld is required on every platform. A product whose CI installs the
-toolchain itself installs lld beside clang on Linux: `lld-22` beside
-`clang-22` on Ubuntu (the project file's package lists carry it). On macOS
+toolchain itself installs lld beside clang on Linux: `lld-23` beside
+`clang-23` on Ubuntu (the project file's package lists carry it). On macOS
 it downloads the pinned linker from its public release (through `gh` or
 plain HTTPS).
 

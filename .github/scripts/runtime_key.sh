@@ -20,7 +20,7 @@ elif [ "$(uname -s)" = Darwin ]; then
   digest=$(cat "$scripts/build_macos_runtimes.py" "$scripts/macos_runtime_manifest.py" | shasum -a 256 | cut -c1-16)
   key="bootstrap-macos-runtime-v2-$digest"
   echo "pinned=false"
-  echo "path=$prefix/.build/toolchain/llvm-22.1.8-macos14"
+  echo "path=$prefix/.build/toolchain/llvm-23.1.7-macos14"
 elif [ -f "$scripts/build_linux_runtimes.py" ]; then
   digest=$(cat "$scripts/build_linux_runtimes.py" "$scripts/linux_runtime_manifest.py" | shasum -a 256 | cut -c1-16)
   key="bootstrap-linux-runtime-v2-$RUNNER_ARCH-$ImageOS-$ImageVersion-$digest"

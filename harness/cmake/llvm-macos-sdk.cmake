@@ -1,5 +1,5 @@
 # harness_macos_sdk(<out> <override> <folder>...): the macOS SDK the harness
-# builds against (llvm22.cmake). <override>, when not empty, is taken as it
+# builds against (llvm.cmake). <override>, when not empty, is taken as it
 # is, once it holds an SDKSettings file. Otherwise the newest MacOSX15.x.sdk
 # in the folders (a versioned folder before the unversioned MacOSX15.sdk,
 # which counts as 15.0); none found stops the configure, naming the folders
@@ -48,7 +48,7 @@ endfunction()
 # every cached path inside another SDK (a find_library or find_path result
 # such as AppKit's, CoreText's, OpenGL's or liblzma's, kept from a configure
 # against the newest SDK) is dropped, so the lookups run again against <sdk>;
-# a cached path outside any SDK is kept. Needs a cache: llvm22.cmake calls it,
+# a cached path outside any SDK is kept. Needs a cache: llvm.cmake calls it,
 # never a cmake -P script. harness/test_macos_sdk.py checks it over a
 # configure of a project of no language.
 function(harness_macos_sdk_pin sdk description)

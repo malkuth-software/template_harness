@@ -276,14 +276,14 @@ class ReuseTests(unittest.TestCase):
             root: Path = Path(directory)
             state: Path = root / '.ci'
             (state / 'download').mkdir(parents=True)
-            runtime: Path = root / '.build/toolchain/llvm-22.1.8-macos14'
+            runtime: Path = root / '.build/toolchain/llvm-23.1.7-macos14'
             runtime.mkdir(parents=True)
             (runtime / 'runtime-manifest.json').write_text('job')
             archive: Path = state / 'download/gui-forms-cache-linux-x64.tar.gz'
             manifest: dict[str, str] = {'revision': 'commit', 'compiler': 'compiler', 'platform': 'linux-x64'}
             members: dict[str, bytes] = {'cache-manifest.json': json.dumps(manifest).encode(),
                                          '.ccache/object': b'object',
-                                         '.build/toolchain/llvm-22.1.8-macos14/runtime-manifest.json': b'seed'}
+                                         '.build/toolchain/llvm-23.1.7-macos14/runtime-manifest.json': b'seed'}
             with tarfile.open(archive, 'w:gz') as payload:
                 name: str
                 for name in members:

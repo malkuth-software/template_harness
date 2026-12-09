@@ -1,4 +1,4 @@
-"""The macOS SDK pin of llvm22.cmake (harness/cmake/llvm22-macos-sdk.cmake),
+"""The macOS SDK pin of llvm.cmake (harness/cmake/llvm-macos-sdk.cmake),
 run under cmake -P over made-up SDK folders, and its Python twin
 (harness/macos_sdk.py) over the same folders: the newest MacOSX15.x.sdk is
 taken, a versioned folder before MacOSX15.sdk, the 26 SDKs never; none
@@ -15,7 +15,7 @@ import unittest
 import harness_testing
 import macos_sdk
 
-RULES: Path = harness_testing.HARNESS / 'cmake' / 'llvm22-macos-sdk.cmake'
+RULES: Path = harness_testing.HARNESS / 'cmake' / 'llvm-macos-sdk.cmake'
 CMAKE: str | None = shutil.which('cmake')
 
 

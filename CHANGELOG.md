@@ -36,8 +36,41 @@ and new form. Provisional rows there may change without an entry.
   `environment` output in place of `pacman -Q`, and
   `build_environment.py`'s shell script spells Windows `PATH` entries as Git
   Bash does itself (no `cygpath`).
+- LLVM 23.1.7 replaces 22.1.8 (owner, 2026-12-06). The toolchain files lose
+  their version: `harness/cmake/llvm22.cmake` is now `llvm.cmake`, and
+  `llvm22-check-linker.cmake`, `llvm22-lld-name.cmake`,
+  `llvm22-macos-sdk.cmake`, `llvm22-windows-arm64.cmake` and
+  `llvm22-windows-target.cmake` are `llvm-check-linker.cmake`,
+  `llvm-lld-name.cmake`, `llvm-macos-sdk.cmake`, `llvm-windows-arm64.cmake`
+  and `llvm-windows-target.cmake`. `macos_runtime_manifest.VERSION` and the
+  source checksum name 23.1.7, so the runtime recipe digest changes;
+  `toolchain.lock` pins `llvm-runtimes-23.1.7-rt1` (macOS 14 and both glibc
+  runtimes, glibc 2.39) and `lld-23.1.7-gf1` (five patches; 87e5d3898c2d is
+  in 23.1.7; `--version` "gf1 LLD 23.1.7").
+  `windows_toolchain.json` names LLVM's own 23.1.7 archives for both Windows
+  hosts (digests and sizes from the GitHub release). Linux builds compile with LLVM's
+  own release archive (`LLVM-23.1.7-Linux-X64.tar.zst`,
+  `LLVM-23.1.7-Linux-ARM64.tar.zst`), sha256-pinned in `[linux_llvm.*]` of
+  `toolchain.lock` and installed by the new `harness/linux_llvm.py`
+  (coordinator ruling, 2026-12-06), since apt.llvm.org serves only branch
+  snapshots: `install_linux_ci_packages.sh` no longer adds apt.llvm.org and
+  ends by running `linux_llvm.py install`, which names the prefix
+  `/usr/lib/llvm-23` and its programs `<program>-23`; the project files'
+  package tables name no LLVM package, and the AST reader's bindings come
+  from `linux_llvm.py bindings`. Each Linux job keeps the trimmed install
+  (about 3 GB of the archive's 12) in actions/cache under
+  `linux_llvm.py cache-key` (machine, archive sha256, trim recipe), restored
+  before the install and saved after a miss outside pull requests; a restored
+  tree is used only when its recorded tree digest checks, so a job downloads
+  the 1.2 GB archive only on a miss. Every 22 path and Homebrew keg is 23
+  (`llvm@23`, `lld@23`). `win_syntax_check.py` expects libc++ 230107.
 
 ### Changed
+- `harness-state-machines.yml` tests the AST reader with
+  `HARNESS_AST_READER=json` and no longer runs `linux_llvm.py bindings`
+  (coordinator ruling, 2026-12-06: the pinned toolchain packages carry no
+  libclang). The libclang backend and `bindings` remain for developer
+  machines.
 - macOS builds use the macOS 15 SDK, not the newest (owner ruling,
   2026-12-04; the 26 SDK gives apps the macOS 26 window design):
   `llvm22.cmake` takes the newest `MacOSX15.x.sdk` in the Command Line Tools'
@@ -65,6 +98,22 @@ and new form. Provisional rows there may change without an entry.
   from `.ci/gui_forms-resolved.json`). Any other tag is refused, and the tag
   must still point at the tested source commit. The two `ci` fields go
   together and may be left out (only `build-<sha>` is then accepted).
+- `harness/pinned_toolchain.py` and `[toolchain."<host>"]` tables in
+  `toolchain.lock` for seven hosts (owner, 2026-12-06: CI imports built
+  packages from the toolchain repository, 350 MB at most): our own
+  `llvm-23.1.7-gf1-<host>.tar.zst` from malkuth-software/toolchain-cache,
+  pinned by SHA-256, size and patch-set digest, with `published`, `path`,
+  `install` and `cache-key`. `linux_llvm.py` uses the package for its host
+  once its table is filled; LLVM's official archive is the fallback while
+  the tables hold `PLACEHOLDER`. Tests: `test_pinned_toolchain.py`.
+- macOS CI compiles with our published `llvm-23.1.7-gf1-macos-arm64` package
+  (238 MB unpacked, `[toolchain."macos-arm64"]` filled): `harness-native.yml`,
+  `bootstrap.yml` and `runtime-release.yml` key an actions/cache on its
+  SHA-256 (`pinned_toolchain.py cache-key`), restore it, put
+  `pinned_toolchain.py path`'s `bin` first on `PATH`, and save on a miss
+  outside pull requests, instead of Homebrew's `llvm@23` and `lld@23`.
+  `test_pinned_toolchain.py` T6 holds every installing job to that order.
+
 - windows-arm64 (`aarch64-pc-windows-msvc`, owner 2026-12-05): the platform
   `windows-arm64` in every platform list (`bootstrap.py`, `project.py`'s
   `[bootstrap.<platform>]`, `restore_local.py`, `lockstep.py`,

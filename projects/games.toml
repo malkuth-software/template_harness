@@ -39,14 +39,14 @@ name_prefixes = []
 # install_linux_ci_packages.sh <profile>.
 # core: the portable game core (GAMES_BUILD_APPLICATION=OFF) and its tests.
 [linux_packages.core]
-packages = ["cmake", "ninja-build", "ccache", "clang-22", "lld-22"]
+packages = ["cmake", "ninja-build", "ccache"]
 
 # application: GUI.Forms from source (its X11 host and CPU Skia, with gn),
 # the application and its tests under a virtual display. It repeats core's
 # packages because a profile may extend only one that extends none.
 [linux_packages.application]
 packages = [
-    "cmake", "ninja-build", "ccache", "clang-22", "lld-22", "llvm-22", "generate-ninja", "pkg-config",
+    "cmake", "ninja-build", "ccache", "generate-ninja", "pkg-config",
     "libx11-dev", "libxext-dev", "libxrandr-dev", "libxcursor-dev", "libxfixes-dev", "libxi-dev",
     "libatk1.0-dev", "libatk-bridge2.0-dev", "libasound2t64",
     "xvfb", "xauth",
@@ -81,5 +81,5 @@ notes_branch = "games"
 projects_repository = "malkuth-software/projects"
 smoke = ["{python}", "tools/harness_smoke.py"]
 # The Ubuntu packages a Linux workspace installs: the smoke build is the portable core
-# (cmake, ninja, ccache, clang-22), nothing of the application.
+# (cmake, ninja, ccache, clang-23), nothing of the application.
 linux_packages = "core"
