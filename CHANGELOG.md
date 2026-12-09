@@ -357,6 +357,14 @@ and new form. Provisional rows there may change without an entry.
   is not analysed; its failure is counted. One that compiles is listed with
   its entry and fails `--gate`, so the list cannot go stale silently.
   `projects/gui_forms.toml` lists the 17 reject cases.
+- `harness/ic_declarations.py`: a declaration's `represents` table (each
+  state as a condition over the object's members, with `sources`, `build`,
+  `assume`, `succeeds` and `untouching`), `identity.state` and
+  `identity.tested`; an open obligation records `not_deduced` and
+  `covered_by` (the engine blocks that drive it, or the identity's tests),
+  and the gate counts them. Additive: schema 1 declarations without them
+  read as before. Kept identical to STXlib's copy, whose
+  `tools/ic_typestate.py` reads the tables.
 - `harness/ic_declarations.py` (provisional): behavioural constraint
   declarations, the IC study's phase IC1. One TOML declaration per component,
   beside its header, states each call's clauses and refusals, the object's
@@ -372,7 +380,8 @@ and new form. Provisional rows there may change without an entry.
   `deductions` (IC4); `[engine]` tables in a declaration and `engine` on a
   call; a call's `refusal_order` (which refusal wins when several apply);
   obligations as lemmas (`given`, `shows`, `sources`) or structural
-  (`untouched`, `paths`, `metadata`), and `missing`. A declaration without
+  (`untouched`, `paths`, `metadata`), invariants kept by every step
+  (`from`, `covers`), and `missing`. A declaration without
   them generates what it did before (`docs/ic_declarations.md` sections 3,
   7 and 8).
 - `new_app.sh`/`new_app.ps1` and `harness/new_app.py`: one command to a
