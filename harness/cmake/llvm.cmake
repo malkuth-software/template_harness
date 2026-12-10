@@ -127,7 +127,16 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     file(TO_CMAKE_PATH "$ENV{${_harness_runtime_variable}}" _harness_runtime)
     set(_harness_cxx "-stdlib=libc++ -nostdinc++ -isystem \"${_harness_runtime}/include/c++/v1\"")
     set(CMAKE_CXX_FLAGS_INIT "${_harness_cxx}")
-    set(CMAKE_OBJCXX_FLAGS_INIT "${_harness_cxx}")
+    # Clang decides which Objective-C message stubs to emit from the linker's
+    # version, which it probes from the system ld (Xcode's ld-prime) because a
+    # compile never names the linker. Xcode 26's ld (1266 and later) turns on
+    # class-method stubs, objc_msgSendClass$<selector>$<class>, which ld64.lld
+    # 23.1.7 does not synthesize: every class message (+[NSString ...]) is then
+    # undefined at the link. The Objective-C languages turn them off; the
+    # selector stubs (objc_msgSend$<selector>), which lld synthesizes, stay.
+    # Not on C or C++ compiles, where clang reports the option unused.
+    set(CMAKE_OBJC_FLAGS_INIT "-fno-objc-msgsend-class-selector-stubs")
+    set(CMAKE_OBJCXX_FLAGS_INIT "${_harness_cxx} -fno-objc-msgsend-class-selector-stubs")
     # ld64.lld writes the ad-hoc code signature arm64 macOS requires of every
     # executable and dylib by default; -adhoc_codesign says so explicitly.
     #
