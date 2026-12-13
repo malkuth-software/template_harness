@@ -9,13 +9,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libatk1.0-dev libatk-bridge2.0-dev libglib2.0-dev libfontconfig-dev libfreetype-dev \
       libwayland-dev wayland-protocols libxkbcommon-dev weston \
       libogg-dev libvorbis-dev libicu74 libkrb5-3 zlib1g liblttng-ust1t64 \
-    && rm -rf /var/lib/apt/lists/* \
+      xvfb xauth meson nasm \
     && git lfs install --system \
     && python3 -m pip install --break-system-packages --no-cache-dir "cmake>=3.31,<3.32" \
     && locale-gen en_US.UTF-8
+# Node 20, as GitHub's ubuntu-24.04 image has it, pinned by SHA-256.
+ARG NODE_VERSION=20.20.2
+ARG NODE_SHA256=df770b2a6f130ed8627c9782c988fda9669fa23898329a61a871e32f965e007d
+RUN curl -fsSL -o /tmp/node.tar.xz https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz \
+ && echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c - \
+ && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --exclude='*.md' --exclude=LICENSE \
+ && rm /tmp/node.tar.xz
 COPY template_harness /opt/template_harness
 RUN python3 -B /opt/template_harness/harness/linux_llvm.py install
 ENV PATH=/usr/lib/llvm-23/bin:$PATH
 RUN useradd -m -s /bin/bash runner && echo "runner ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/runner
+# GitHub's tool-cache path, so setup-python's interpreters load without LD_LIBRARY_PATH.
+RUN mkdir -p /opt/hostedtoolcache && chown runner:runner /opt/hostedtoolcache
+ENV RUNNER_TOOL_CACHE=/opt/hostedtoolcache AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache
 USER runner
 WORKDIR /home/runner
