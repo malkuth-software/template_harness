@@ -76,4 +76,10 @@ and fixtures. Its rules include `HS-auto`, `HS-trailing-return`,
 `HS-lambda`, `HS-switch-default`, `HS-switch-enum-coverage`, `HS-arrow`,
 `HS-structured-binding`, `HS-std-any`, `HS-defaulted-comparison`,
 `HS-ranges`, `HS-coroutine`, `HS-decltype-expression`, `HS-objc-block`,
-`HS-uninit-local` and `HS-vague-name`.
+`HS-uninit-local`, `HS-vague-name` and `HS-function-object`.
+
+A rule with `paths` (globs relative to the project root) checks only the
+files they match. `HS-function-object` has `["include/stxlib/*.hpp"]`:
+every public free function of STXlib is a function object (owner,
+2026-12-13: STXlib's names win over std's when used unqualified; STXlib's
+`include/stxlib/prefer.hpp` and `docs/CODE_STYLE_APPENDIX.md` A5).
