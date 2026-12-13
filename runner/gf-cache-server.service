@@ -1,0 +1,25 @@
+# systemd user unit for gfci: ~gfci/.config/systemd/user/gf-cache-server.service
+# Install:  install -D -m 0644 gf_cache_server.py ~gfci/.local/lib/gf-cache/gf_cache_server.py
+#           systemctl --user daemon-reload && systemctl --user enable --now gf-cache-server
+# Needs `loginctl enable-linger gfci` to start at boot without a login.
+[Unit]
+Description=GUI.Forms local GitHub Actions cache server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -B %h/.local/lib/gf-cache/gf_cache_server.py \
+    --listen 0.0.0.0:8790 \
+    --root /srv/gf-cache/actions \
+    --cap 12GiB \
+    --secret-file /etc/gf-runner/cache.secret \
+    --upstream https://results-receiver.actions.githubusercontent.com \
+    --default-branch refs/heads/main
+Restart=on-failure
+RestartSec=2
+Environment=PYTHONUNBUFFERED=1
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
