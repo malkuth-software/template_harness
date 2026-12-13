@@ -1,0 +1,6 @@
+table inet gf_cache {
+  chain input {
+    type filter hook input priority -10; policy accept;
+    tcp dport 8790 fib saddr type != local drop
+  }
+}

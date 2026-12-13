@@ -1,0 +1,7 @@
+# The runner image, hooked to the NUC cache server (gf_cache_server.py on the host).
+FROM localhost/gf-ci-runner:24.04
+COPY patch_runner.py /tmp/patch_runner.py
+RUN python3 /tmp/patch_runner.py /home/runner/actions-runner/bin/Runner.Worker.dll
+ENV ACTIONS_RESULTS_URL=http://host.containers.internal:8790/ \
+    ACTIONS_CACHE_SERVICE_V2=True \
+    CCACHE_DIR=/gf-cache/ccache CCACHE_MAXSIZE=8G

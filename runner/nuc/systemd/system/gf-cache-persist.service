@@ -1,0 +1,14 @@
+[Unit]
+Description=GUI.Forms CI cache: restore from disk at boot, save at shutdown
+Requires=srv-gf\x2dcache.mount
+After=srv-gf\x2dcache.mount local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=gfci
+ExecStart=/usr/bin/rsync -a --delete /var/lib/gf-cache/ /srv/gf-cache/
+ExecStop=/usr/bin/rsync -a --delete /srv/gf-cache/ /var/lib/gf-cache/
+
+[Install]
+WantedBy=multi-user.target

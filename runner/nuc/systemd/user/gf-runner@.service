@@ -1,0 +1,14 @@
+[Unit]
+Description=GUI.Forms CI runner slot %i (one job per container)
+After=network-online.target
+
+[Service]
+TimeoutStopSec=60
+KillMode=mixed
+ExecStopPost=/bin/sh -c 'podman ps -q --filter name=^nuc-%i- | xargs -r podman rm -f -t 5'
+ExecStart=/usr/local/bin/gf-runner-slot %i
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

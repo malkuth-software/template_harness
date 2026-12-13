@@ -1,0 +1,9 @@
+# The job image plus GitHub's runner, pinned by SHA-256. One container = one job.
+FROM localhost/gf-ci:24.04
+ARG RUNNER_VERSION=2.339.0
+ARG RUNNER_SHA256=f0838d46be1acab720e7d01fdb60ff7b3b5b6c763c3de9d045aadfcbbb4a1599
+RUN mkdir -p /home/runner/actions-runner && cd /home/runner/actions-runner \
+ && curl -fsSL -o r.tgz https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz \
+ && echo "${RUNNER_SHA256}  r.tgz" | sha256sum -c - && tar xzf r.tgz && rm r.tgz
+WORKDIR /home/runner/actions-runner
+ENTRYPOINT ["./run.sh"]

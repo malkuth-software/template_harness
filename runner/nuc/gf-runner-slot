@@ -1,0 +1,49 @@
+#!/bin/bash
+# One runner slot: mint a just-in-time runner config with the GitHub App, run
+# exactly one job in a fresh container, repeat. The App key never enters a job.
+# /etc/gf-runner/app.env: APP_ID INSTALLATION_ID ORG RUNNER_GROUP_ID LABELS
+# /etc/gf-runner/app.pem: the App private key (0400, gfci).
+set -euo pipefail
+current=""
+# On stop, end the running container cleanly (an idle runner ignores SIGTERM).
+trap '[ -n "$current" ] && podman stop -t 10 "$current" >/dev/null 2>&1; exit 0' TERM INT
+slot=${1:?slot}
+. /etc/gf-runner/app.env
+app_token() {
+  local now head body sig
+  now=$(date +%s)
+  head=$(printf %s "{\"alg\":\"RS256\",\"typ\":\"JWT\"}" | b64)
+  body=$(printf %s "{\"iat\":$((now-60)),\"exp\":$((now+540)),\"iss\":\"$APP_ID\"}" | b64)
+  sig=$(printf %s "$head.$body" | openssl dgst -sha256 -sign /etc/gf-runner/app.pem | b64)
+  curl -fsS -X POST -H "Authorization: Bearer $head.$body.$sig" -H "Accept: application/vnd.github+json" \
+    "https://api.github.com/app/installations/$INSTALLATION_ID/access_tokens" | jq -r .token
+}
+# A runner whose container failed never ran its one job: remove its registration.
+drop_runner() {
+  local t id
+  t=$(app_token) || return 0
+  id=$(curl -fsS -H "Authorization: Bearer $t" "https://api.github.com/orgs/$ORG/actions/runners?name=$1" | jq -r ".runners[0].id // empty") || true
+  [ -n "$id" ] && curl -fsS -X DELETE -H "Authorization: Bearer $t" "https://api.github.com/orgs/$ORG/actions/runners/$id" >/dev/null || true
+}
+b64() { openssl base64 -A | tr "+/" "-_" | tr -d "="; }
+until curl -fs -o /dev/null -m 2 -X POST http://127.0.0.1:8790/healthz || [ -d /srv/gf-cache/actions ]; do sleep 5; done
+while :; do
+  now=$(date +%s)
+  head=$(printf %s "{\"alg\":\"RS256\",\"typ\":\"JWT\"}" | b64)
+  body=$(printf %s "{\"iat\":$((now-60)),\"exp\":$((now+540)),\"iss\":\"$APP_ID\"}" | b64)
+  sig=$(printf %s "$head.$body" | openssl dgst -sha256 -sign /etc/gf-runner/app.pem | b64)
+  token=$(curl -fsS -X POST -H "Authorization: Bearer $head.$body.$sig" -H "Accept: application/vnd.github+json" \
+    "https://api.github.com/app/installations/$INSTALLATION_ID/access_tokens" | jq -r .token)
+  name="nuc-$slot-$(date +%Y%m%d%H%M%S)"
+  jit=$(curl -fsS -X POST -H "Authorization: Bearer $token" -H "Accept: application/vnd.github+json" \
+    "https://api.github.com/orgs/$ORG/actions/runners/generate-jitconfig" \
+    -d "{\"name\":\"$name\",\"runner_group_id\":$RUNNER_GROUP_ID,\"labels\":$LABELS,\"work_folder\":\"_work\"}" | jq -r .encoded_jit_config)
+  unset token
+  current=$name
+  podman run --rm --init --name "$name" --cpus 4 --memory 24g --pids-limit 8192 \
+    -v /srv/gf-cache/ccache:/gf-cache/ccache \
+    --userns=keep-id:uid=1001,gid=1001 \
+    --stop-timeout 30 localhost/gf-ci-runner-cache:24.04 --jitconfig "$jit" &
+  wait $! || { drop_runner "$name"; sleep 30; }
+  current=""
+done
