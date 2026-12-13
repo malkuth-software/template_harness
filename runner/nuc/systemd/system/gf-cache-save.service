@@ -8,4 +8,5 @@ Type=oneshot
 User=gfci
 Nice=10
 IOSchedulingClass=idle
-ExecStart=/usr/bin/rsync -a --delete /srv/gf-cache/ /var/lib/gf-cache/
+Environment=XDG_RUNTIME_DIR=/run/user/@GFCI_UID@
+ExecStart=/usr/bin/podman unshare /usr/bin/rsync -a --delete /srv/gf-cache/ /var/lib/gf-cache/
