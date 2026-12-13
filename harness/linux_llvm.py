@@ -351,6 +351,16 @@ def link_commands(prefix: Path, release: str) -> list[list[str]]:
         if program.is_file() and os.access(program, os.X_OK):
             commands.append(['ln', '-sfn', '/usr/lib/llvm-' + major + '/bin/' + program.name,
                              '/usr/local/bin/' + program.name + '-' + major])
+    # The archive keeps its shared runtimes (libc++.so.1, libunwind.so.1) in
+    # lib/<triple>/, which the loader does not search; apt's packages
+    # registered theirs. Without this a program built with -stdlib=libc++
+    # (not the harness's static link) cannot start.
+    runtimes: list[str] = sorted('/usr/lib/llvm-' + major + '/lib/' + directory.name
+                                 for directory in (prefix / 'lib').glob('*-linux-*')
+                                 if directory.is_dir() and any(directory.glob('libc++.so*')))
+    if runtimes:
+        commands.append(['sh', '-c', 'printf "%s\\n" "$@" > /etc/ld.so.conf.d/llvm-' + major + '.conf', 'sh', *runtimes])
+        commands.append(['ldconfig'])
     return commands
 
 

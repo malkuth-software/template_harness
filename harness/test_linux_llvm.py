@@ -153,6 +153,21 @@ class InstallTests(unittest.TestCase):
             links: set[str] = {command[-1] for command in commands[2:]}
             self.assertEqual(links, {'/usr/local/bin/clang-23', '/usr/local/bin/clang++-23', '/usr/local/bin/ld.lld-23'})
             self.assertIn(['ln', '-sfn', '/usr/lib/llvm-23/bin/clang++', '/usr/local/bin/clang++-23'], commands)
+            self.assertNotIn(['ldconfig'], commands)
+
+    def test_l5_shared_runtimes_reach_the_loader(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            prefix: Path = Path(directory) / 'llvm'
+            (prefix / 'bin').mkdir(parents=True)
+            runtime: Path = prefix / 'lib' / 'x86_64-unknown-linux-gnu'
+            runtime.mkdir(parents=True)
+            (runtime / 'libc++.so.1').write_text('')
+            (prefix / 'lib' / 'aarch64-unknown-linux-gnu').mkdir()
+            commands: list[list[str]] = linux_llvm.link_commands(prefix, '23.1.7')
+            registration: list[str] = commands[-2]
+            self.assertEqual(registration[-1], '/usr/lib/llvm-23/lib/x86_64-unknown-linux-gnu')
+            self.assertIn('/etc/ld.so.conf.d/llvm-23.conf', registration[2])
+            self.assertEqual(commands[-1], ['ldconfig'])
 
 
 class PackageTableTests(unittest.TestCase):
