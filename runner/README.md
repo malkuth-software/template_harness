@@ -47,6 +47,13 @@ go to GitHub's cache.
   includes `actions/upload-artifact` and `download-artifact` (the
   `ArtifactService`).
 
+## The live-job registry
+
+`/jobs` on the same port is the NUC's live-job registry (`gf_jobs.py`): what
+each job is, its phases and structured errors, its log tail and its hold, with
+`/jobs/events` as a server-sent event stream and a hand-off endpoint for new
+runs. `nuc/README.md`, "Live jobs", describes it and the tools around it.
+
 ## Storage
 
 - Files live under `--root` (`/srv/gf-cache/actions`):
@@ -67,5 +74,5 @@ go to GitHub's cache.
 the top of the unit show how to install it. The URL-signing secret is read
 from `/etc/gf-runner/cache.secret` (16 bytes or more).
 
-Tests: `python3 -B -m unittest -v test_gf_cache_server`. Run them on the
+Tests: `python3 -B -m unittest -v test_gf_cache_server test_gf_jobs`. Run them on the
 runner box, not on a laptop.

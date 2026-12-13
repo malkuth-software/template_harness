@@ -1,0 +1,161 @@
+#!/usr/bin/python3 -I
+"""gf-job: the NUC's live jobs, from the host (LIVE_JOBS.md).
+
+  gf-job list [--table]          every job the registry knows (JSON)
+  gf-job show ID                 one job: phases, errors, log tail, hold
+  gf-job events [--since N] [--once] [--type T,...]
+                                 the event stream, one JSON object a line
+                                 (--once: what is buffered, then exit; for a
+                                 polling monitor)
+  gf-job shell ID [-- CMD...]    a shell (or CMD) in the held container, in the
+                                 failed step's directory and environment
+  gf-job resume ID [--step] [-m MSG]
+                                 commit the in-place edits (one commit a
+                                 file), rerun the failed phases (--step: the
+                                 whole failed step); ninja and ccache rebuild
+                                 only what changed
+  gf-job adopt ID SHA            take a pushed commit into the held tree, rerun
+                                 from the earliest phase it touches
+  gf-job publish ID              the in-place fixes on the PR head, one commit
+                                 each, small class only: a git bundle on
+                                 stdout (push it from a machine that holds
+                                 push rights: README.md, "Live jobs")
+  gf-job release ID              end the hold; the container goes
+
+A held job runs as the CI user, so gf-job runs as gfci: anyone else is
+re-run through `sudo -n -u gfci` (bootstrap.sh's sudoers rule for the
+operator). Environment for tests: GF_JOBS_URL, GF_CACHE_SECRET_FILE,
+GF_PODMAN (a podman command line).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import http.client
+import json
+import os
+import pwd
+import shlex
+import subprocess
+import sys
+import time
+import urllib.parse
+
+URL = os.environ.get("GF_JOBS_URL", "http://127.0.0.1:8790/jobs").rstrip("/")
+SECRET = os.environ.get("GF_CACHE_SECRET_FILE", "/etc/gf-runner/cache.secret")
+PODMAN = shlex.split(os.environ.get("GF_PODMAN", "podman"))
+CI_USER = os.environ.get("GF_CI_USER", "gfci")
+
+
+def as_ci_user() -> None:
+    if os.environ.get("GF_JOB_NO_SUDO") or pwd.getpwuid(os.getuid()).pw_name == CI_USER:
+        os.environ.setdefault("XDG_RUNTIME_DIR", "/run/user/%d" % os.getuid())
+        return
+    os.execvp("sudo", ["sudo", "-n", "-u", CI_USER, "--", os.path.realpath(__file__)] + sys.argv[1:])
+
+
+def admin() -> str:
+    with open(SECRET, "rb") as f:
+        return hmac.new(f.read().strip(), b"admin", hashlib.sha256).hexdigest()
+
+
+def call(method: str, path: str, body=None, auth: bool = False):
+    u = urllib.parse.urlsplit(URL + path)
+    conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=30)
+    headers = {"Content-Type": "application/json"}
+    if auth:
+        headers["X-GF-Admin"] = admin()
+    conn.request(method, u.path + ("?" + u.query if u.query else ""),
+                 None if body is None else json.dumps(body), headers)
+    r = conn.getresponse()
+    data = r.read().decode()
+    try:
+        obj = json.loads(data) if data else {}
+    except ValueError:
+        obj = {"raw": data}
+    if r.status >= 400:
+        sys.exit("gf-job: %s %s: %s" % (method, path, obj.get("error", obj)))
+    return obj
+
+
+def exec_in(job: str, argv: list[str], tty: bool = False) -> int:
+    cmd = PODMAN + ["exec"] + (["-it"] if tty else ["-i"]) + ["-u", "runner", job] + argv
+    return subprocess.run(cmd).returncode
+
+
+def touch(job: str) -> None:
+    try:
+        call("POST", "/%s/command" % job, {"cmd": "touch"}, auth=True)
+    except SystemExit:
+        pass
+
+
+def table(listing: dict) -> str:
+    rows = ["%-28s %-9s %-30s %-24s %-8s %s" % ("ID", "STATE", "REPO", "JOB", "ERRORS", "HOLD LEFT")]
+    for j in listing["jobs"]:
+        left = "%dm" % (j["hold"]["left_s"] // 60) if j.get("hold") else "-"
+        rows.append("%-28s %-9s %-30s %-24s %-8s %s" % (j["id"], j["state"], (j.get("repo") or "")[:30],
+                                                     (j.get("job") or "")[:24], j["errors"], left))
+    return "\n".join(rows)
+
+
+def events(args: list[str]) -> int:
+    q = {}
+    if "--since" in args:
+        q["since"] = args[args.index("--since") + 1]
+    if "--type" in args:
+        q["type"] = args[args.index("--type") + 1]
+    if "--once" in args:
+        q["once"] = "1"
+    u = urllib.parse.urlsplit(URL + "/events?" + urllib.parse.urlencode(q))
+    conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=None)
+    conn.request("GET", u.path + "?" + u.query)
+    r = conn.getresponse()
+    if "once" in q:
+        sys.stdout.write(r.read().decode())
+        return 0
+    try:
+        for raw in r:
+            line = raw.decode().rstrip("\n")
+            if line.startswith("data: "):
+                print(line[6:], flush=True)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help"):
+        print(__doc__.strip())
+        return 0
+    op, rest = argv[0], argv[1:]
+    if op == "list":
+        listing = call("GET", "")
+        print(table(listing) if "--table" in rest else json.dumps(listing, indent=1))
+        return 0
+    if op == "events":
+        return events(rest)
+    if op == "show":
+        print(json.dumps(call("GET", "/" + rest[0]), indent=1))
+        return 0
+    as_ci_user()
+    if op == "release":
+        print(json.dumps(call("POST", "/%s/command" % rest[0], {"cmd": "release", "reason": "gf-job release"},
+                              auth=True)))
+        return 0
+    job = rest[0]
+    touch(job)
+    if op == "shell":
+        return exec_in(job, ["gf-live", "shell"] + rest[1:], tty=sys.stdin.isatty() and len(rest) == 1)
+    if op == "resume":
+        return exec_in(job, ["gf-live", "resume"] + rest[1:])
+    if op == "adopt":
+        return exec_in(job, ["gf-live", "adopt"] + rest[1:])
+    if op == "publish":
+        return exec_in(job, ["gf-live", "publish"] + rest[1:])
+    sys.exit("gf-job: unknown command %s (gf-job --help)" % op)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

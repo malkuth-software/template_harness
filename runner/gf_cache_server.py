@@ -6,7 +6,8 @@ Twirp CacheService that @actions/cache (cache service v2) speaks, hands out
 signed URLs to its own blob endpoints (enough of the Azure Blob REST API for
 @azure/storage-blob's BlockBlobClient.uploadFile and a plain GET download),
 and passes every other request (the ArtifactService and anything else on the
-results URL) through to GitHub's real results service.
+results URL) through to GitHub's real results service. /jobs is the live-job
+registry (gf_jobs.py, beside this file).
 
 Standard library only.
 """
@@ -34,9 +35,12 @@ import xml.etree.ElementTree as ET
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import gf_jobs
+
 CACHE_SERVICE = "github.actions.results.api.v1.CacheService"
 CACHE_PREFIX = "/twirp/" + CACHE_SERVICE + "/"
 BLOB_PREFIX = "/blob/"
+JOBS_PREFIX = "/jobs"
 AZURE_VERSION = "2025-01-05"
 GIB = 1024 ** 3
 CHUNK = 1024 * 1024
@@ -414,7 +418,8 @@ class Store:
 class Config:
     def __init__(self, root: str, cap: int, secret: bytes, upstream: str,
                  default_branch: str, read_ttl: float = 3600.0, write_ttl: float = 6 * 3600.0,
-                 stale_upload: float = 6 * 3600.0, janitor_interval: float = 300.0):
+                 stale_upload: float = 6 * 3600.0, janitor_interval: float = 300.0,
+                 hold_minutes: float = 20.0, max_held: int = 2):
         self.root = root
         self.cap = cap
         self.secret = secret
@@ -424,6 +429,8 @@ class Config:
         self.write_ttl = write_ttl
         self.stale_upload = stale_upload
         self.janitor_interval = janitor_interval
+        self.hold_minutes = hold_minutes
+        self.max_held = max_held
 
 
 class CacheServer(ThreadingHTTPServer):
@@ -434,6 +441,7 @@ class CacheServer(ThreadingHTTPServer):
     def __init__(self, addr, config: Config):
         self.config = config
         self.store = Store(config.root, config.cap, config.stale_upload)
+        self.jobs = gf_jobs.Registry(config.secret, config.hold_minutes, config.max_held)
         self._stop = threading.Event()
         super().__init__(addr, Handler)
         self._janitor = threading.Thread(target=self._janitor_loop, daemon=True)
@@ -496,7 +504,9 @@ class Handler(BaseHTTPRequestHandler):
         self.status = 0
         try:
             path = urllib.parse.urlsplit(self.path).path
-            if path.startswith(CACHE_PREFIX):
+            if path == JOBS_PREFIX or path.startswith(JOBS_PREFIX + "/"):
+                gf_jobs.handle(self, self.server.jobs, path)
+            elif path.startswith(CACHE_PREFIX):
                 self.handle_twirp(path[len(CACHE_PREFIX):])
             elif path.startswith(BLOB_PREFIX):
                 self.handle_blob()
@@ -1129,11 +1139,16 @@ def main(argv=None) -> int:
                    help="ref every job may also read from (default refs/heads/main)")
     p.add_argument("--stale-upload-hours", type=float, default=6.0,
                    help="drop unfinalized uploads older than this (default 6)")
+    p.add_argument("--hold-minutes", type=float, default=20.0,
+                   help="how long a failed job holds after its last activity (default 20)")
+    p.add_argument("--max-held", type=int, default=2,
+                   help="held jobs the host keeps at once; a failure past it does not hold (default 2)")
     a = p.parse_args(argv)
     config = Config(root=a.root, cap=parse_size(a.cap), secret=read_secret(a.secret_file),
                     upstream=a.upstream, default_branch=a.default_branch,
                     stale_upload=a.stale_upload_hours * 3600,
-                    write_ttl=a.stale_upload_hours * 3600)
+                    write_ttl=a.stale_upload_hours * 3600,
+                    hold_minutes=a.hold_minutes, max_held=a.max_held)
     srv = make_server(a.listen, config)
     log("gf-cache-server listening on %s root=%s cap=%d upstream=%s default_branch=%s" % (
         a.listen, config.root, config.cap, config.upstream, config.default_branch))
