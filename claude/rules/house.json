@@ -281,7 +281,8 @@
         "section": "11",
         "title": "C++ spelling",
         "entry": "Fix the language mode and permitted subset",
-        "rule": "Fix the language mode and permitted subset. STXlib's public functions are function objects (owner, 2026-12-13: STXlib's names win over std's when used unqualified; HOUSE_STYLE.md does not state it yet)."
+        "rule": "Fix the language mode and permitted subset. In STXlib, which extends this section in docs/CODE_STYLE_APPENDIX.md A5, public functions are function objects, so STXlib's names win over std's when used unqualified.",
+    "source": "stxlib docs/CODE_STYLE_APPENDIX.md A5"
       },
       "tier": "clang",
       "paths": ["include/stxlib/*.hpp"],
