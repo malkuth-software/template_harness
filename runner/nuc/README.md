@@ -155,6 +155,13 @@ From the keep-id host with the 5 GB image (before this change) to the slim image
    - the first job's log shows `/opt/gf-toolchain` mounted and no keep-id.
 4. Once a job has passed, reclaim the old store: `sudo -iu gfci podman unshare rm -rf ~/.local/share/containers/storage`.
 
+## Local builds beside CI
+
+The operator's own builds on this host (fold builds, test runs, probes) must never slow a CI job. CI's step timeouts are set for an idle machine: on 2026-12-14 a local build using all eight cores pushed three compile shards past their 18-minute step and an Emscripten job past 19 minutes. Two rules:
+
+- **Start every local build at a low weight:** `systemd-run --user --scope -q -p CPUWeight=20 -p IOWeight=20 podman run ...`. Never pause or hold CI for local work.
+- **The weight inside that scope counts only against the operator's other processes.** The CPU is shared first between `user-<uid>.slice` cgroups, and the operator's slice and gfci's slice both default to 100. So the operator's whole slice needs the low weight too: `sudo systemctl set-property user-<operator uid>.slice CPUWeight=20 IOWeight=20`. That property persists, and once it's set an idle machine still gives local builds every core.
+
 ## Keeping it current
 
 - GitHub refuses runners that are too old. Bump `RUNNER_VERSION` and `RUNNER_SHA256` in `image/Containerfile.runner` from the actions/runner release page. Then rebuild: as gfci, copy `image/` and `live/` to `~/image` and run `gf-images rebuild ~/image`; bootstrap.sh does the same.
