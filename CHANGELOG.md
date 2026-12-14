@@ -85,6 +85,12 @@ and new form. Provisional rows there may change without an entry.
   `macos-15` image, whose default Xcode may move to 26.
 
 ### Added
+- The house rule `HS-function-object` (`claude/rules/house.json`, owner
+  2026-12-13): in STXlib's public headers (`include/stxlib/*.hpp`), every
+  free function of namespace `stxlib` and its nested namespaces other than
+  `detail` is a function object, so STXlib's names win over std's when used
+  unqualified. SushiStyle 0.2.0 reads a rule's new `paths` key, globs
+  relative to the project root that limit which files the rule checks.
 - `[bootstrap] smoke_if_supported`: arguments appended to the smoke command
   only when its script names them. GUI.Forms' project passes `--defer-gates`,
   so the bootstrap smoke build no longer runs GUI.Forms' source gates (CERT
