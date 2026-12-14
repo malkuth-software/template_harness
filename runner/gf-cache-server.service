@@ -17,7 +17,9 @@ ExecStart=/usr/bin/python3 -B %h/.local/lib/gf-cache/gf_cache_server.py \
     --upstream https://results-receiver.actions.githubusercontent.com \
     --default-branch refs/heads/main \
     --hold-minutes 20 \
-    --max-held 2
+    --max-held 2 \
+    --packs-root /var/lib/gf-packs \
+    --packs-listen 0.0.0.0:8791
 Restart=on-failure
 RestartSec=2
 Environment=PYTHONUNBUFFERED=1

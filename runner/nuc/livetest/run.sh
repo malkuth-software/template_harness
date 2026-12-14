@@ -67,7 +67,7 @@ if ! "$pm" image exists localhost/gf-ci:24.04; then
   "$pm" image exists localhost/gf-ci:24.04 || "$pm" tag localhost/gf-slim-ci:24.04 localhost/gf-ci:24.04
 fi
 ctx=$LIVETEST/image
-mkdir -p "$ctx" && cp -r "$nuc/image/." "$nuc/live" "$ctx/"
+mkdir -p "$ctx" && cp -r "$nuc/image/." "$nuc/live" "$nuc/../gf-pack" "$ctx/"
 "$pm" build -q -f "$ctx/Containerfile.runner" -t localhost/gf-ci-runner:24.04 "$ctx" >/dev/null &&
   "$pm" build -q -f "$ctx/Containerfile.runner-cache" -t localhost/gf-ci-runner-cache:24.04 "$ctx" >/dev/null ||
   { fail "image build"; exit 1; }
@@ -145,7 +145,7 @@ run_job() {  # run_job N: let the slot take job N; prints its registry id
 }
 
 echo "== slot"
-GF_SLOT_MINT="$here/mint" GF_SLOT_IMAGE=localhost/gf-livetest:24.04 GF_WORK_ROOT=$LIVETEST/work \
+GF_SLOT_MINT="$here/mint" GF_JIT_LIB="$nuc/../gf-jit.sh" GF_SLOT_IMAGE=localhost/gf-livetest:24.04 GF_WORK_ROOT=$LIVETEST/work \
   GF_TOOLCHAIN_VOLUME=$volume GF_TOOL_CACHE=$LIVETEST/toolcache GF_CCACHE=$LIVETEST/ccache \
   bash "$nuc/gf-runner-slot" 9 > "$LIVETEST/slot.log" 2>&1 &
 slot_pid=$!

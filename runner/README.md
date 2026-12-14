@@ -54,6 +54,14 @@ each job is, its phases and structured errors, its log tail and its hold, with
 `/jobs/events` as a server-sent event stream and a hand-off endpoint for new
 runs. `nuc/README.md`, "Live jobs", describes it and the tools around it.
 
+## Test packs
+
+`/packs` is the test-pack store (`gf_packs.py`, on with `--packs-root`): files
+a job built for a target this host cannot run, put with the job's own token
+(`gf-pack put`) and read by the test host from a second, read-only listener
+(`--packs-listen`, `gf-pack get`). `nuc/README.md`, "Cross targets and the
+test host", describes it.
+
 ## Storage
 
 - Files live under `--root` (`/srv/gf-cache/actions`):
@@ -74,5 +82,5 @@ runs. `nuc/README.md`, "Live jobs", describes it and the tools around it.
 the top of the unit show how to install it. The URL-signing secret is read
 from `/etc/gf-runner/cache.secret` (16 bytes or more).
 
-Tests: `python3 -B -m unittest -v test_gf_cache_server test_gf_jobs`. Run them on the
+Tests: `python3 -B -m unittest -v test_gf_cache_server test_gf_jobs test_gf_packs`. Run them on the
 runner box, not on a laptop.

@@ -7,7 +7,7 @@ signed URLs to its own blob endpoints (enough of the Azure Blob REST API for
 @azure/storage-blob's BlockBlobClient.uploadFile and a plain GET download),
 and passes every other request (the ArtifactService and anything else on the
 results URL) through to GitHub's real results service. /jobs is the live-job
-registry (gf_jobs.py, beside this file).
+registry (gf_jobs.py, beside this file). /packs holds test packs (gf_packs.py).
 
 Standard library only.
 """
@@ -36,6 +36,7 @@ from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import gf_jobs
+import gf_packs
 
 CACHE_SERVICE = "github.actions.results.api.v1.CacheService"
 CACHE_PREFIX = "/twirp/" + CACHE_SERVICE + "/"
@@ -419,7 +420,8 @@ class Config:
     def __init__(self, root: str, cap: int, secret: bytes, upstream: str,
                  default_branch: str, read_ttl: float = 3600.0, write_ttl: float = 6 * 3600.0,
                  stale_upload: float = 6 * 3600.0, janitor_interval: float = 300.0,
-                 hold_minutes: float = 20.0, max_held: int = 2):
+                 hold_minutes: float = 20.0, max_held: int = 2,
+                 packs_root: str = "", packs_cap: int = 8 << 30, packs_hours: float = 24.0):
         self.root = root
         self.cap = cap
         self.secret = secret
@@ -431,6 +433,9 @@ class Config:
         self.janitor_interval = janitor_interval
         self.hold_minutes = hold_minutes
         self.max_held = max_held
+        self.packs_root = packs_root
+        self.packs_cap = packs_cap
+        self.packs_hours = packs_hours
 
 
 class CacheServer(ThreadingHTTPServer):
@@ -442,6 +447,8 @@ class CacheServer(ThreadingHTTPServer):
         self.config = config
         self.store = Store(config.root, config.cap, config.stale_upload)
         self.jobs = gf_jobs.Registry(config.secret, config.hold_minutes, config.max_held)
+        self.packs = (gf_packs.Packs(config.packs_root, config.secret, config.packs_cap,
+                                     config.packs_hours * 3600) if config.packs_root else None)
         self._stop = threading.Event()
         super().__init__(addr, Handler)
         self._janitor = threading.Thread(target=self._janitor_loop, daemon=True)
@@ -506,6 +513,8 @@ class Handler(BaseHTTPRequestHandler):
             path = urllib.parse.urlsplit(self.path).path
             if path == JOBS_PREFIX or path.startswith(JOBS_PREFIX + "/"):
                 gf_jobs.handle(self, self.server.jobs, path)
+            elif self.server.packs and (path == gf_packs.PACKS_PREFIX or path.startswith(gf_packs.PACKS_PREFIX + "/")):
+                gf_packs.handle(self, self.server.packs, path, writable=True)
             elif path.startswith(CACHE_PREFIX):
                 self.handle_twirp(path[len(CACHE_PREFIX):])
             elif path.startswith(BLOB_PREFIX):
@@ -1143,13 +1152,28 @@ def main(argv=None) -> int:
                    help="how long a failed job holds after its last activity (default 20)")
     p.add_argument("--max-held", type=int, default=2,
                    help="held jobs the host keeps at once; a failure past it does not hold (default 2)")
+    p.add_argument("--packs-root", default="",
+                   help="keep test packs here and serve them at /packs (gf_packs.py; default: off)")
+    p.add_argument("--packs-cap", default="8GiB", help="byte cap for test packs (default 8GiB)")
+    p.add_argument("--packs-hours", type=float, default=24.0,
+                   help="drop a pack unread for this long (default 24)")
+    p.add_argument("--packs-listen", default="",
+                   help="host:port of a second, read-only listener for /packs, for the test host")
     a = p.parse_args(argv)
     config = Config(root=a.root, cap=parse_size(a.cap), secret=read_secret(a.secret_file),
                     upstream=a.upstream, default_branch=a.default_branch,
                     stale_upload=a.stale_upload_hours * 3600,
                     write_ttl=a.stale_upload_hours * 3600,
-                    hold_minutes=a.hold_minutes, max_held=a.max_held)
+                    hold_minutes=a.hold_minutes, max_held=a.max_held,
+                    packs_root=a.packs_root, packs_cap=parse_size(a.packs_cap), packs_hours=a.packs_hours)
     srv = make_server(a.listen, config)
+    if a.packs_listen:
+        if not srv.packs:
+            raise SystemExit("--packs-listen needs --packs-root")
+        host, _, port = a.packs_listen.rpartition(":")
+        reader = gf_packs.ReadOnlyServer((host.strip("[]") or "0.0.0.0", int(port)), srv.packs)
+        threading.Thread(target=reader.serve_forever, daemon=True).start()
+        log("gf-cache-server: test packs read-only on %s" % a.packs_listen)
     log("gf-cache-server listening on %s root=%s cap=%d upstream=%s default_branch=%s" % (
         a.listen, config.root, config.cap, config.upstream, config.default_branch))
     try:

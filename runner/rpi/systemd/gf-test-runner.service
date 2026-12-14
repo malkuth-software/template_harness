@@ -1,0 +1,14 @@
+# gfci user unit on the arm64 test host: the one runner slot (gf-test-slot).
+[Unit]
+Description=GUI.Forms arm64 test runner slot (one job per transient unit)
+After=network-online.target
+
+[Service]
+EnvironmentFile=/etc/gf-runner/slot.env
+ExecStart=/usr/local/bin/gf-test-slot
+TimeoutStopSec=60
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

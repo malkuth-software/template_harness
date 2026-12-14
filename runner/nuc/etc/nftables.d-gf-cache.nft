@@ -2,5 +2,10 @@ table inet gf_cache {
   chain input {
     type filter hook input priority -10; policy accept;
     tcp dport 8790 fib saddr type != local drop
+    # The read-only test-pack listener (gf_packs.py): this host, and the test
+    # hosts bootstrap.sh --pack-readers names (the line below, replaced).
+    tcp dport 8791 fib saddr type local accept
+    #PACK_READERS#
+    tcp dport 8791 drop
   }
 }

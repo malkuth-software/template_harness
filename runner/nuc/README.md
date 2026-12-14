@@ -14,6 +14,7 @@ only caches and images, which are rebuilt from here.
   - `/opt/hostedtoolcache`: setup-python's tool cache, `/srv/gf-toolcache`.
 - **Images in RAM:** gfci's podman store (`etc/storage.conf`) is the tmpfs `/srv/gf-images`. `gf-images` keeps the three images on disk as one compressed archive, `/var/lib/gf-images/images.tar.zst`. The gfci user unit `gf-image-load` loads it at boot, and every rebuild rewrites it.
 - **Local Actions cache and live-job registry:** `../gf_cache_server.py` (see `../README.md`) serves `actions/cache` from `/srv/gf-cache`, a 16 GB tmpfs. The same server keeps the job registry at `/jobs` (`../gf_jobs.py`). The tmpfs is restored from and saved to `/var/lib/gf-cache` at boot, every 10 minutes and at shutdown, inside gfci's user namespace so the jobs' files keep their owner. Port 8790 is reachable only from the host and its containers (`etc/nftables.d-gf-cache.nft`).
+- **The test-pack store:** `../gf_packs.py` in the same server keeps what this host cross-compiled for a test host that runs it (`/packs`, written by jobs with their own token), in `/var/lib/gf-packs`, and serves it read-only on port 8791 to this host and the addresses `bootstrap.sh --pack-readers` names ("Cross targets and the test host").
 - **Host settings:** `vm.mmap_rnd_bits=28` for ThreadSanitizer, and Weston (`etc/weston.ini`, the touch bench's minimal shell).
 
 ## The job image
@@ -28,7 +29,7 @@ only caches and images, which are rebuilt from here.
 
 ## The toolchain volume
 
-`toolchain-volume.sh DEST TEMPLATE_HARNESS GUI_FORMS` populates a volume inside a throw-away Ubuntu 24.04 builder container, at the path jobs mount it at: the pinned LLVM (`harness/linux_llvm.py`, trimmed), GCC 13's runtime pieces, binutils names, the arm64 glibc and the musl sysroots, the GUI.Forms Linux runtimes and the Windows own runtimes. The volume is keyed by toolchain.lock (`/srv/gf-toolchain/<first 16 digits of its SHA-256>`, with `VOLUME.json` its manifest); a new lock is a new volume, and `current` names the one the slots mount. Re-run its `windows` step when gui_forms' own-runtime key moves.
+`toolchain-volume.sh DEST TEMPLATE_HARNESS GUI_FORMS` populates a volume inside a throw-away Ubuntu 24.04 builder container, at the path jobs mount it at: the pinned LLVM (`harness/linux_llvm.py`, trimmed), GCC 13's runtime pieces, binutils names, the arm64 glibc and the musl sysroots, the GUI.Forms Linux runtimes and the Windows own runtimes. Its `targets` step builds each cross target's full sysroot (`targets/<name>.conf` and `.packages`, `target-sysroot.sh`), keyed by those files, as `targets/<name>`. The volume is keyed by toolchain.lock (`/srv/gf-toolchain/<first 16 digits of its SHA-256>`, with `VOLUME.json` its manifest); a new lock is a new volume, and `current` names the one the slots mount. Re-run its `windows` step when gui_forms' own-runtime key moves.
 
 ## Live jobs
 
@@ -161,6 +162,18 @@ The operator's own builds on this host (fold builds, test runs, probes) must nev
 
 - **Start every local build at a low weight:** `systemd-run --user --scope -q -p CPUWeight=20 -p IOWeight=20 podman run ...`. Never pause or hold CI for local work.
 - **The weight inside that scope counts only against the operator's other processes.** The CPU is shared first between `user-<uid>.slice` cgroups, and the operator's slice and gfci's slice both default to 100. So the operator's whole slice needs the low weight too: `sudo systemctl set-property user-<operator uid>.slice CPUWeight=20 IOWeight=20`. That property persists, and once it's set an idle machine still gives local builds every core.
+
+## Cross targets and the test host
+
+linux-arm64 is compiled here and tested on the arm64 test host, a Raspberry Pi 4 one LAN hop away that compiles nothing (`../rpi/README.md`).
+
+- **The target's parts,** each named by the target alone, so another target is added the same way:
+  - the sysroot: `targets/linux-arm64.conf` (Debian architecture, triple, archive) and `targets/linux-arm64.packages` (the toolkit's development packages); `target-sysroot.sh` resolves them and their dependencies through multiarch apt from Ubuntu 24.04's signed archive and unpacks them, with no emulation and no maintainer script, into the volume's `targets/linux-arm64-<key>/sysroot` (`SYSROOT.json` lists every package);
+  - the toolchain file: `../../harness/cmake/llvm-linux-arm64.cmake`, beside the Windows presets, over `llvm-linux-target.cmake` (the triple, the sysroot, pkg-config inside it);
+  - the link: the pinned x64 clang and lld, the sysroot's GCC 13 crt objects and libgcc, and the harness's static libc++ for the target (the volume's `runtimes/llvm-23.1.7-linux-aarch64-glibc`).
+- **The jobs** (gui_forms native.yml): `native-linux-arm64-cross` runs here. It takes the x64 build-time tools from this run's linux-x64 test cache, cross-compiles, installs and checks the SDK, builds the reference examples and the subdirectory consumer, packs the test cache and the run pack (`ci_build.py --cross-pack`), and puts the pack in the store with `gf-pack put`. `native-linux-arm64-test` runs on the test host: `gf-pack get`, then `ci_build.py --run-pack`.
+- **The store** keeps a pack until a day after its last read, 8 GiB at most. Packs are immutable, and every read names the SHA-256 the client checks.
+- **Firewall:** port 8790 stays local; 8791 (read-only) is open to this host and to `--pack-readers`.
 
 ## Keeping it current
 

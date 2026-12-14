@@ -5,7 +5,10 @@ Run on the runner box: python3 -B -m unittest -v test_live
 """
 
 import importlib.util
+import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -196,6 +199,42 @@ jobs:
     steps:
       - run: echo after
 """
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
+class TestForeignPullRequestClass(unittest.TestCase):
+    """The job-started hook refuses every pull-request event whose head is
+    another repository's, whatever the event's name, and lets the rest run."""
+
+    REPO = "org/demo"
+
+    def start(self, event_name, event):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "event.json")
+            if event is not None:
+                with open(path, "w") as f:
+                    json.dump(event, f)
+            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "GITHUB_EVENT_NAME": event_name,
+                   "GITHUB_EVENT_PATH": path, "GITHUB_REPOSITORY": self.REPO}
+            return subprocess.run(["bash", os.path.join(HERE, "live", "job-started.sh")], env=env,
+                                  capture_output=True, text=True).returncode
+
+    @staticmethod
+    def pull(head):
+        return {"pull_request": {"number": 5, "head": {"repo": {"full_name": head}}}}
+
+    def test_every_pull_request_event_from_a_fork_is_refused(self):
+        for name in ("pull_request", "pull_request_target", "pull_request_review", "pull_request_review_comment"):
+            with self.subTest(event=name):
+                self.assertEqual(self.start(name, self.pull("fork/demo")), 1)
+                self.assertEqual(self.start(name, {"pull_request": {"head": {}}}), 1)
+                self.assertEqual(self.start(name, None), 1)
+
+    def test_own_pull_requests_and_other_events_run(self):
+        self.assertEqual(self.start("pull_request", self.pull(self.REPO)), 0)
+        for name in ("push", "workflow_dispatch", "schedule", "merge_group"):
+            with self.subTest(event=name):
+                self.assertEqual(self.start(name, {}), 0)
 
 
 class TestRouteClass(unittest.TestCase):

@@ -15,7 +15,8 @@
 # GUI_FORMS         a gui_forms checkout: tools/own_runtime.py builds the
 #                   Windows runtimes, keyed by stx.lock and its own recipe.
 # STEP              any of: llvm gcc sysroot-arm64 configs compat runtimes
-#                   musl windows manifest (default: all, in that order).
+#                   musl windows targets manifest (default: all, in that
+#                   order).
 #
 # Environment: PODMAN (default podman), JOBS (default 4), CPUS (default 4).
 # The volume is keyed by toolchain.lock: VOLUME.json records the lock's
@@ -47,6 +48,12 @@
 #                                  STXlib's own runtime and libc++ for the
 #                                  MSVC ABI, keyed by own_runtime.py key;
 #                                  windows/<arch> names the current one
+#   targets/<name>-<key>/sysroot/  a cross target's full sysroot (targets/<name>.conf
+#                                  and .packages, target-sysroot.sh): Ubuntu 24.04
+#                                  for the target with the toolkit's development
+#                                  packages, keyed by those three files; SYSROOT.json
+#                                  beside it lists every package; targets/<name>
+#                                  names the current one
 #   macos/                         reserved: nothing built yet
 #   VOLUME.json                    what is here, from what, and sizes
 set -euo pipefail
@@ -63,7 +70,7 @@ JOBS=${JOBS:-4}
 LLVM_VERSION=23.1.7
 LLVM_SOURCE_SHA256=dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c
 BUILDER=localhost/gf-volume-builder:24.04
-ALL_STEPS="llvm gcc sysroot-arm64 configs compat runtimes musl windows manifest"
+ALL_STEPS="llvm gcc sysroot-arm64 configs compat runtimes musl windows targets manifest"
 
 # ---------------------------------------------------------------- host side
 if [ "$inside" = 0 ]; then
@@ -104,7 +111,8 @@ if [ "$inside" = 0 ]; then
     esac
     exec $podman run --rm --cpus "${CPUS:-4}" --network host \
         -v "$dest:$MOUNT" -v "$harness:/src/template_harness:ro" -v "$forms:/src/gui_forms:ro" \
-        -v "$here/toolchain-volume.sh:/toolchain-volume.sh:ro" -e JOBS="$JOBS" \
+        -v "$here/toolchain-volume.sh:/toolchain-volume.sh:ro" -v "$here/target-sysroot.sh:/target-sysroot.sh:ro" \
+        -v "$here/targets:/targets:ro" -e JOBS="$JOBS" \
         "$BUILDER" bash /toolchain-volume.sh --inside $steps
 fi
 
@@ -379,6 +387,28 @@ step_windows() {
         > "$MOUNT/macos/README"
 }
 
+# Each cross target's sysroot (targets/<name>.conf), keyed by its definition
+# and the script that builds it: a changed package list is a new directory,
+# and targets/<name> moves to it once it is complete.
+step_targets() {
+    log "targets: cross sysroots (targets/*.conf, target-sysroot.sh)"
+    local conf name key out
+    mkdir -p "$MOUNT/targets"
+    for conf in /targets/*.conf; do
+        name=$(basename "$conf" .conf)
+        key=$(cat "$conf" "/targets/$name.packages" /target-sysroot.sh | sha256sum | cut -c1-16)
+        out="$MOUNT/targets/$name-$key"
+        if [ -f "$out/SYSROOT.json" ]; then
+            echo "$name kept ($name-$key)"
+        else
+            rm -rf "$out"
+            mkdir -p "$out"
+            bash /target-sysroot.sh "$conf" "/targets/$name.packages" "$out/sysroot"
+        fi
+        ln -sfn "$name-$key" "$MOUNT/targets/$name"
+    done
+}
+
 step_manifest() {
     log "manifest: VOLUME.json"
     python3 - "$MOUNT" "$TH" <<'PY'
@@ -395,7 +425,8 @@ def size(path):
     return total
 parts = {}
 for part in ['llvm', 'gcc', 'bin', 'sysroots/aarch64-linux-gnu', 'sysroots/x86_64-linux-musl',
-             'sysroots/aarch64-linux-musl', 'clang-resource', 'runtimes', 'windows/x64', 'windows/arm64', 'macos']:
+             'sysroots/aarch64-linux-musl', 'clang-resource', 'runtimes', 'windows/x64', 'windows/arm64',
+             'targets', 'macos']:
     if (mount / part).exists():
         parts[part] = size(mount / part)
 for runtime in sorted((mount / 'runtimes').glob('*')):
@@ -431,6 +462,7 @@ for step in "$@"; do
         runtimes) step_runtimes ;;
         musl) step_musl ;;
         windows) step_windows ;;
+        targets) step_targets ;;
         manifest) step_manifest ;;
         *) echo "unknown step $step (steps: $ALL_STEPS)" >&2; exit 2 ;;
     esac
