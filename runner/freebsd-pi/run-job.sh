@@ -49,7 +49,7 @@ remote_ssh() { ssh "${ssh_options[@]}" "$host" "$@"; }
 remote_ssh true || { echo "run-job: $host not reached" >&2; exit 3; }
 remote_ssh "uname -mrs; df -h /data | tail -1"
 echo "== copying $(du -sh "$job" | cut -f1) to $host:$remote"
-tar -C "$job" -cf - . | remote_ssh "rm -rf '$remote' && mkdir -p '$remote' && tar -xf - -C '$remote'"
+tar -C "$job" -cf - . | remote_ssh "rm -rf '$remote' && mkdir -p '$remote' && LC_ALL=C tar -xf - -C '$remote'"
 remote_ssh "/sbin/stxtest check '$remote'" || { echo "run-job: the run list is refused" >&2; exit 2; }
 echo "== running (--jobs $jobs, budget ${budget}s)"
 rc=0
@@ -59,7 +59,7 @@ if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
     remote_ssh "/bin/pkill -KILL -f '$remote'" || true
 fi
 mkdir -p "$out"
-remote_ssh "tar -C '$remote' -cf - results" | tar -xf - -C "$out" || echo "run-job: no results fetched" >&2
+remote_ssh "LC_ALL=C tar -C '$remote' -cf - results" | tar -xf - -C "$out" || echo "run-job: no results fetched" >&2
 remote_ssh "rm -rf '$remote'" || true
 if [ -f "$out/results/results.tsv" ]; then
     awk -F'\t' '$2 == "failed" || $2 == "timeout" || $2 == "not-started" {print $1}' "$out/results/results.tsv" |
