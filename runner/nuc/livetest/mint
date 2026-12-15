@@ -1,0 +1,8 @@
+#!/bin/sh
+# Test mint for gf-runner-slot: hands out job numbers 1, 2, ... each once
+# its go-N file exists (run.sh creates them when it wants the next job).
+d=${LIVETEST:?}/mint
+n=$(( $(cat "$d/count" 2>/dev/null || echo 0) + 1 ))
+until [ -e "$d/go-$n" ]; do sleep 1; done
+echo "$n" > "$d/count"
+echo "$n"

@@ -1,0 +1,20 @@
+[Unit]
+Description=GUI.Forms CI cache: restore from disk at boot, save at shutdown
+Requires=srv-gf\x2dcache.mount
+After=srv-gf\x2dcache.mount local-fs.target user@@GFCI_UID@.service
+Wants=user@@GFCI_UID@.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=gfci
+# In gfci's user namespace (podman unshare), so the files job containers wrote
+# (ccache: their runner, uid 1001 inside, a subuid outside) keep their owner
+# both ways; a plain rsync as gfci would restore them as gfci's, and the jobs
+# could no longer write the shared cache.
+Environment=XDG_RUNTIME_DIR=/run/user/@GFCI_UID@
+ExecStart=/usr/bin/podman unshare /usr/bin/rsync -a --delete /var/lib/gf-cache/ /srv/gf-cache/
+ExecStop=/usr/bin/podman unshare /usr/bin/rsync -a --delete /srv/gf-cache/ /var/lib/gf-cache/
+
+[Install]
+WantedBy=multi-user.target

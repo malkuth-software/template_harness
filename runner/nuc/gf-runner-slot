@@ -1,0 +1,114 @@
+#!/bin/bash
+# One runner slot: mint a just-in-time runner config with the GitHub App, run
+# exactly one job in a fresh container, repeat. The App key never enters a job.
+# /etc/gf-runner/app.env: APP_ID INSTALLATION_ID ORG RUNNER_GROUP_ID LABELS
+# /etc/gf-runner/app.pem: the App private key (0400, gfci).
+#
+# Live jobs (LIVE_JOBS.md): a job that fails and is granted a hold keeps its
+# container after its runner exits. The slot does not wait for it: once the
+# registry says the container holds, the slot mints the next runner, so held
+# jobs are extra to the slots and the queue keeps moving. The registry's
+# --max-held is the host limit (a failure past it does not hold).
+#
+# Each container gets, with no user-namespace remapping (no --userns=keep-id,
+# which copies every image layer per mapping; the writable mounts belong to
+# the container's runner, uid 1001 inside, through `podman unshare chown`):
+#   /home/runner/actions-runner/_work  a per-job directory on disk (GF_WORK_ROOT):
+#                                      not in the RAM image store, and not
+#                                      charged to the container's memory limit
+#   /gf-cache/ccache                   the shared compiler cache (RAM, persisted)
+#   /opt/gf-toolchain                  the toolchain volume, read-only
+#   /opt/hostedtoolcache               setup-python's tool cache, persistent
+#   /etc/gf-testhost                   when /etc/gf-runner/testhost exists: the
+#                                      FreeBSD test hosts' ssh key, known_hosts
+#                                      and config (../freebsd-pi/README.md),
+#                                      a per-job copy owned by the runner,
+#                                      read-only
+# and its live-job identity: GF_JOB_ID (the container name) and GF_JOB_TOKEN,
+# HMAC(cache.secret, "job\n" + id), which lets it write its own registry entry.
+#
+# Test hooks (never set by the unit): GF_SLOT_MINT names a command that prints
+# an encoded jit config, GF_SLOT_ONCE=1 runs one job and exits.
+set -euo pipefail
+current=""
+image=${GF_SLOT_IMAGE:-localhost/gf-ci-runner-cache:24.04}
+work_root=${GF_WORK_ROOT:-/var/lib/gf-work}
+toolchain=${GF_TOOLCHAIN_VOLUME:-/srv/gf-toolchain/current}
+toolcache=${GF_TOOL_CACHE:-/srv/gf-toolcache}
+testhost=${GF_TESTHOST_DIR:-/etc/gf-runner/testhost}
+ccache=${GF_CCACHE:-/srv/gf-cache/ccache}
+secret_file=${GF_CACHE_SECRET_FILE:-/etc/gf-runner/cache.secret}
+jobs_url=${GF_JOBS_URL:-http://127.0.0.1:8790/jobs}
+podman=(${GF_PODMAN:-podman})
+# On stop, end the running container cleanly (an idle runner ignores SIGTERM).
+trap '[ -n "$current" ] && "${podman[@]}" stop -t 10 "$current" >/dev/null 2>&1; exit 0' TERM INT
+slot=${1:?slot}
+[ -n "${GF_SLOT_MINT:-}" ] || . /etc/gf-runner/app.env
+. "${GF_JIT_LIB:-/usr/local/lib/gf-runner/gf-jit.sh}"
+job_token() { printf 'job\n%s' "$1" | openssl dgst -sha256 -hmac "$(cat "$secret_file")" -r | cut -d' ' -f1; }
+job_state() { curl -fsS -m 2 "$jobs_url/$1" 2>/dev/null | jq -r '.state // empty' 2>/dev/null || true; }
+
+# The images load into RAM at boot (gf-image-load.service), the cache server
+# starts with the user manager: wait for both.
+until "${podman[@]}" image exists "$image"; do sleep 5; done
+until curl -fs -o /dev/null -m 2 "$jobs_url" || [ -n "${GF_SLOT_MINT:-}" ]; do sleep 5; done
+mkdir -p "$work_root"
+# Work directories a crash left behind (no container of that name).
+for dir in "$work_root"/nuc-"$slot"-*; do
+  [ -d "$dir" ] || continue
+  "${podman[@]}" container exists "${dir##*/}" || "${podman[@]}" unshare rm -rf "$dir"
+done
+while :; do
+  name="nuc-$slot-$(date +%Y%m%d%H%M%S)"
+  jit=$(mint "$name")
+  work="$work_root/$name"
+  mkdir -p "$work"
+  "${podman[@]}" unshare chown 1001:1001 "$work"
+  testhost_mount=()
+  if [ -d "$testhost" ]; then
+    # The runner (uid 1001 inside) must read the key; the host's copy stays gfci's.
+    mkdir -p "$work.testhost"
+    cp -R "$testhost"/. "$work.testhost/"
+    "${podman[@]}" unshare chown -R 1001:1001 "$work.testhost"
+    "${podman[@]}" unshare chmod -R go-rwx "$work.testhost"
+    testhost_mount=(-v "$work.testhost:/etc/gf-testhost:ro")
+  fi
+  current=$name
+  status=$(mktemp)
+  (
+    rc=0
+    "${podman[@]}" run --rm --init --name "$name" --cpus 4 --memory 24g --pids-limit 8192 \
+      -e GF_JOB_ID="$name" -e GF_JOB_TOKEN="$(job_token "$name")" \
+      -v "$work:/home/runner/actions-runner/_work" \
+      -v "$ccache:/gf-cache/ccache" \
+      -v "$toolchain:/opt/gf-toolchain:ro" \
+      -v "$toolcache:/opt/hostedtoolcache" "${testhost_mount[@]}" \
+      --stop-timeout 30 "$image" --jitconfig "$jit" || rc=$?
+    echo "$rc" > "$status"
+    [ ! -e "$status.held" ] || rm -f "$status" "$status.held"
+    "${podman[@]}" unshare rm -rf "$work" "$work.testhost" || true
+  ) &
+  pid=$!
+  unset jit
+  held=0
+  while kill -0 "$pid" 2>/dev/null; do
+    case $(job_state "$name") in
+      holding|resuming|adopting) held=1; break ;;
+    esac
+    sleep 3
+  done
+  if [ "$held" = 1 ]; then
+    echo "slot $slot: $name holds after a failure; the next runner starts beside it"
+    touch "$status.held"
+    current=""
+  else
+    wait "$pid" || true
+    rc=$(cat "$status" 2>/dev/null || echo 1)
+    rm -f "$status"
+    [ "$rc" = 0 ] || { drop_runner "$name"; sleep 30; }
+    current=""
+  fi
+  [ -z "${GF_SLOT_ONCE:-}" ] || break
+done
+# GF_SLOT_ONCE: let a held container finish before the test reads its end.
+wait || true

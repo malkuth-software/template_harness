@@ -8,7 +8,9 @@ build_macos_runtimes.py or build_linux_runtimes.py) is fixed by:
   - the recipe: the runtimes build's configuration options, below, and
     RECIPE_REVISION, raised by hand when anything else the build scripts do
     changes the payload (what is installed, the licences copied);
-  - the target: macOS 14.0 arm64, or one Linux architecture and C library;
+  - the target: macOS 14.0 arm64, one Linux architecture and C library, or
+    one FreeBSD architecture (cross-built against the pinned FreeBSD sysroot,
+    build_freebsd_runtimes.py; the sysroot's pin is part of the recipe);
   - the compiler: clang of that same release (require_compiler refuses any
     other), so the release is the compiler's identity here.
 
@@ -85,6 +87,35 @@ def linux_options(library: str) -> list[str]:
     return result
 
 
+# The FreeBSD runtimes (owner, 2026-12-15: GUI.Forms links libc++ 23 on FreeBSD too, never the
+# base's libc++ 21): cross-built on the Linux build host, by FreeBSD processor name.
+FREEBSD_PROCESSORS: dict[str, str] = {'arm64': 'aarch64', 'x64': 'x86_64'}
+
+
+def freebsd_directory(arch: str) -> str:
+    """The FreeBSD runtime's directory name: llvm-<release>-freebsd-<processor> (arch x64 or arm64)."""
+    if arch not in FREEBSD_PROCESSORS:
+        raise ValueError('a FreeBSD runtime is for x64 or arm64, not ' + arch)
+    return 'llvm-' + VERSION + '-freebsd-' + FREEBSD_PROCESSORS[arch]
+
+
+def freebsd_options(arch: str) -> list[str]:
+    """The FreeBSD build's options: the Linux static recipe (position independent, static only,
+    libc++abi), for FreeBSD. The target triple and sysroot are the build's paths
+    (build_freebsd_runtimes.configure_arguments); the release they name is in the recipe."""
+    if arch not in FREEBSD_PROCESSORS:
+        raise ValueError('a FreeBSD runtime is for x64 or arm64, not ' + arch)
+    result: list[str] = list(COMMON_OPTIONS) + [
+        '-DCMAKE_SYSTEM_NAME=FreeBSD', '-DCMAKE_SYSTEM_PROCESSOR=' + FREEBSD_PROCESSORS[arch],
+        '-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY',
+        # lib/libc++.a, as the Linux payload has it (linux_runtime_manifest.payload_hashes).
+        '-DLLVM_ENABLE_PER_TARGET_RUNTIME_DIR=OFF',
+        '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
+        '-DLIBCXX_ENABLE_SHARED=OFF', '-DLIBCXXABI_ENABLE_SHARED=OFF', '-DLIBUNWIND_ENABLE_SHARED=OFF',
+        '-DLIBCXX_CXX_ABI=libcxxabi']
+    return result
+
+
 def host_directory() -> str:
     """This host's runtime directory name under .build/toolchain/."""
     if platform.system() == 'Darwin':
@@ -103,6 +134,12 @@ def recipe(directory: str) -> dict[str, object]:
         common.update({'system': 'macos', 'architecture': MACOS_ARCHITECTURE,
                        'deployment_target': MACOS_DEPLOYMENT_TARGET, 'options': macos_options()})
         return common
+    arch: str
+    for arch in FREEBSD_PROCESSORS:
+        if directory == freebsd_directory(arch):
+            common.update({'system': 'freebsd', 'architecture': FREEBSD_PROCESSORS[arch],
+                           'freebsd_sysroot': freebsd_sysroot_pin(arch), 'options': freebsd_options(arch)})
+            return common
     match: re.Match[str] | None = re.fullmatch(r'llvm-' + re.escape(VERSION) + r'-linux-([A-Za-z0-9_]+)-(glibc|musl)',
                                                directory)
     if match is None:
@@ -110,6 +147,15 @@ def recipe(directory: str) -> dict[str, object]:
     common.update({'system': 'linux', 'architecture': match.group(1), 'c_library': match.group(2),
                    'options': linux_options(match.group(2))})
     return common
+
+
+def freebsd_sysroot_pin(arch: str) -> dict[str, object]:
+    """The pinned FreeBSD sysroot a runtime is built against (toolchain.lock [freebsd_sysroot."<arch>"]):
+    its release, build and digest, so a new sysroot pin names a new runtime."""
+    import freebsd_sysroot  # Python 3.11 (tomllib); only FreeBSD recipes read it
+    pin = freebsd_sysroot.load_pin(freebsd_sysroot.HERE / 'toolchain.lock', arch)
+    result: dict[str, object] = {'release': pin.release, 'build': pin.build, 'sha256': pin.sha256}
+    return result
 
 
 def digest(directory: str) -> str:
