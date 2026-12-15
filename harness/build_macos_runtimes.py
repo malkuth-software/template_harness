@@ -34,8 +34,38 @@ import macos_sdk
 import runtime_recipe
 
 
+# The sanitizer runtime each variant's dylibs link, beside the builtins (runtime_recipe.SANITIZERS).
+SANITIZER_DYLIBS: dict[str, str] = {'thread': 'libclang_rt.tsan_osx_dynamic.dylib'}
+
+
 def run(arguments: list[str]) -> None:
     subprocess.run(arguments, check=True)
+
+
+def compiler_rt_options(sanitizer: str | None) -> list[str]:
+    """For a sanitized variant, the compiler-rt builtins library the runtimes' CMake would look up, given.
+
+    On Apple, libc++ and libc++abi link the sanitizer's dylib from the directory of the compiler-rt
+    builtins library (libcxx/src and libcxxabi/src CMakeLists.txt: "Cannot find compiler-rt directory
+    on OS X required for LLVM_USE_SANITIZER"). LLVM's find_compiler_rt_library
+    (cmake/Modules/HandleCompilerRT.cmake) fails to find it with clang 23.1.7: clang names the Darwin
+    builtins libclang_rt.osx.a, the finder takes "osx" for the component, rewrites it with its Apple
+    suffix rule to "osx_osx" and looks for libclang_rt.osx_osx.a, which does not exist. Seeding the
+    cache entry the finder reads first (COMPILER_RT_LIBRARY_builtins_<target>, the target empty as the
+    recipe sets none) skips that rewrite. The path is this machine's compiler's, not part of the recipe.
+    """
+    if sanitizer is None:
+        return []
+    printed: str = subprocess.check_output(['clang++', '--rtlib=compiler-rt', '-print-libgcc-file-name'],
+                                           text=True).strip()
+    builtins: Path = Path(printed)
+    if not builtins.is_file():
+        raise RuntimeError('clang++ names the compiler-rt builtins ' + printed + ', which does not exist')
+    dylib: Path = builtins.parent / SANITIZER_DYLIBS[sanitizer]
+    if not dylib.is_file():
+        raise RuntimeError('the compiler has no ' + dylib.name + ' beside its builtins in ' + str(builtins.parent))
+    result: list[str] = ['-DCOMPILER_RT_LIBRARY_builtins_=' + builtins.as_posix()]
+    return result
 
 
 def main() -> None:
@@ -72,7 +102,8 @@ def main() -> None:
     build: Path = work / ('build' if sanitizer is None else 'build-' + sanitizer)
     sysroot: str = str(macos_sdk.pinned_sdk())
     run(['cmake', '-S', str(source / 'runtimes'), '-B', str(build), '-DCMAKE_OSX_SYSROOT=' + sysroot,
-         '-DCMAKE_INSTALL_PREFIX=' + str(prefix)] + runtime_recipe.macos_options(sanitizer))
+         '-DCMAKE_INSTALL_PREFIX=' + str(prefix)] + runtime_recipe.macos_options(sanitizer)
+        + compiler_rt_options(sanitizer))
     run(['cmake', '--build', str(build), '--parallel', str(args.jobs)])
     run(['cmake', '--install', str(build)])
     licenses: Path = prefix / 'share/licenses/llvm-runtimes'
