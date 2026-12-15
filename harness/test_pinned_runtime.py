@@ -116,6 +116,29 @@ class RecipeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runtime_recipe.recipe('llvm-21.0.0-linux-x86_64-glibc')
 
+    def test_r1_a_sanitized_variant_is_its_own_recipe(self) -> None:
+        # Every plain runtime keeps the recipe (and digest) it had before variants, and every variant
+        # differs from its plain runtime only by the sanitizer and its options.
+        plain: str
+        for plain in (LINUX, 'llvm-23.1.7-linux-aarch64-musl', runtime_recipe.MACOS_DIRECTORY):
+            plain_recipe: dict[str, object] = runtime_recipe.recipe(plain)
+            self.assertNotIn('sanitizer', plain_recipe)
+            self.assertEqual(runtime_recipe.split_sanitizer(plain), (plain, None))
+            sanitizer: str
+            for sanitizer in runtime_recipe.SANITIZERS:
+                variant: str = runtime_recipe.sanitized_directory(plain, sanitizer)
+                self.assertEqual(runtime_recipe.split_sanitizer(variant), (plain, sanitizer))
+                self.assertEqual(runtime_recipe.is_macos_directory(variant),
+                                 plain == runtime_recipe.MACOS_DIRECTORY)
+                variant_recipe: dict[str, object] = runtime_recipe.recipe(variant)
+                self.assertEqual(variant_recipe['sanitizer'], sanitizer)
+                self.assertEqual(variant_recipe['options'],
+                                 plain_recipe['options'] + runtime_recipe.sanitizer_options(sanitizer))
+                self.assertNotEqual(runtime_recipe.digest(variant), runtime_recipe.digest(plain))
+        self.assertIn('-DLLVM_USE_SANITIZER=Thread', runtime_recipe.sanitizer_options('thread'))
+        with self.assertRaises(ValueError):
+            runtime_recipe.sanitizer_options('memory')
+
     def test_r1_the_compiler_release_is_read_from_any_vendor(self) -> None:
         self.assertEqual(runtime_recipe.compiler_release('Homebrew clang version 23.1.7\nTarget: arm64'), '23.1.7')
         self.assertEqual(runtime_recipe.compiler_release('Ubuntu clang version 23.1.7 (++20261201)'), '23.1.7')
@@ -128,8 +151,11 @@ class RecipeTests(unittest.TestCase):
         arguments: list[str] = build_linux_runtimes.configure_arguments(Path('/s'), Path('/b'), Path('/p'), 'musl')
         self.assertEqual(arguments[6:], runtime_recipe.linux_options('musl'))
         self.assertEqual(arguments[:6], ['cmake', '-S', '/s/runtimes', '-B', '/b', '-DCMAKE_INSTALL_PREFIX=/p'])
+        sanitized: list[str] = build_linux_runtimes.configure_arguments(Path('/s'), Path('/b'), Path('/p'), 'glibc',
+                                                                        'thread')
+        self.assertEqual(sanitized[6:], runtime_recipe.linux_options('glibc', 'thread'))
         text: str = (Path(runtime_recipe.__file__).parent / 'build_macos_runtimes.py').read_text(encoding='utf-8')
-        self.assertIn('runtime_recipe.macos_options()', text)
+        self.assertIn('runtime_recipe.macos_options(sanitizer)', text)
         self.assertNotIn("'-DLIBCXX", text, 'the macOS options live in runtime_recipe.py only')
 
 
