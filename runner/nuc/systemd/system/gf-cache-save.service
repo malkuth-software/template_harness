@@ -1,0 +1,12 @@
+[Unit]
+Description=GUI.Forms CI cache: save RAM copy to disk
+Requires=gf-cache-persist.service
+After=gf-cache-persist.service
+
+[Service]
+Type=oneshot
+User=gfci
+Nice=10
+IOSchedulingClass=idle
+Environment=XDG_RUNTIME_DIR=/run/user/@GFCI_UID@
+ExecStart=/usr/bin/podman unshare /usr/bin/rsync -a --delete /srv/gf-cache/ /var/lib/gf-cache/

@@ -1,0 +1,9 @@
+[Unit]
+Description=Save the GUI.Forms CI cache to disk every 10 minutes
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=10min
+
+[Install]
+WantedBy=timers.target
