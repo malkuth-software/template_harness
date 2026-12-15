@@ -52,6 +52,9 @@
 #                                  STXlib's own runtime and libc++ for the
 #                                  MSVC ABI, keyed by own_runtime.py key;
 #                                  windows/<arch> names the current one
+#   runtimes/llvm-23.1.7-freebsd-<processor>/   the FreeBSD targets' static libc++,
+#                                  libc++abi and libunwind (step freebsd,
+#                                  harness/build_freebsd_runtimes.py)
 #   targets/freebsd-<arch>/sysroot/  FreeBSD 15.2's base for the FreeBSD cross
 #                                  targets (x64, arm64; harness/freebsd_sysroot.py,
 #                                  read by harness/cmake/llvm-freebsd-target.cmake
@@ -397,7 +400,7 @@ step_windows() {
 # (harness/freebsd_sysroot.py checks size and SHA-256 and unpacks only lib,
 # usr/include and usr/lib, links kept inside). A stamped sysroot is kept.
 step_freebsd() {
-    log "freebsd: FreeBSD sysroots (toolchain.lock [freebsd_sysroot.*])"
+    log "freebsd: FreeBSD sysroots (toolchain.lock [freebsd_sysroot.*]) and their libc++ 23 runtimes"
     local arch asset
     if [ ! -d /freebsd-archives ]; then
         echo "freebsd skipped: FREEBSD_ARCHIVES not given"
@@ -408,6 +411,23 @@ step_freebsd() {
         asset=${asset##*/}
         python3 "$TH/harness/freebsd_sysroot.py" path --arch "$arch" --root "$MOUNT/targets" \
             --archive "/freebsd-archives/$asset"
+    done
+    # libc++ 23 for each FreeBSD target (harness/build_freebsd_runtimes.py: the
+    # Linux recipe's static archives, cross-built against the sysroot above); a
+    # runtime whose manifest names the current recipe digest is kept.
+    local source directory digest out
+    source=$(llvm_source)
+    for arch in arm64 x64; do
+        directory=$(python3 -c "import sys; sys.path.insert(0, '$TH/harness'); import runtime_recipe; print(runtime_recipe.freebsd_directory('$arch'))")
+        digest=$(python3 "$TH/harness/runtime_recipe.py" digest --directory "$directory")
+        out="$MOUNT/runtimes/$directory"
+        if [ -f "$out/runtime-manifest.json" ] && grep -q "\"recipe_digest\": \"$digest\"" "$out/runtime-manifest.json"; then
+            echo "freebsd: $directory current ($digest)"
+            continue
+        fi
+        GF_TOOLCHAIN=$MOUNT python3 "$TH/harness/build_freebsd_runtimes.py" --arch "$arch" --source "$source" \
+            --work "$WORK" --prefix "$out" --sysroot "$MOUNT/targets/freebsd-$arch/sysroot" --jobs "$JOBS" \
+            > "$WORK/rt-freebsd-$arch.log" 2>&1 || { tail -40 "$WORK/rt-freebsd-$arch.log" >&2; return 1; }
     done
 }
 
