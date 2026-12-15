@@ -10,7 +10,21 @@ build_macos_runtimes.py or build_linux_runtimes.py) is fixed by:
     changes the payload (what is installed, the licences copied);
   - the target: macOS 14.0 arm64, or one Linux architecture and C library;
   - the compiler: clang of that same release (require_compiler refuses any
-    other), so the release is the compiler's identity here.
+    other), so the release is the compiler's identity here;
+  - the sanitizer, for a sanitized variant: a runtime whose libc++ and
+    libc++abi are built with -fsanitize=<name> (LLVM_USE_SANITIZER), named
+    by a suffix on the plain runtime's directory (SANITIZER_SUFFIXES).
+
+A sanitized variant exists because a program links its C++ runtime
+statically. ThreadSanitizer intercepts the C++ runtime's entry points only
+when they are imported from a shared library; linked in from an archive,
+libc++abi's __cxa_guard_acquire and __cxa_guard_release are neither
+intercepted nor instrumented, so TSan cannot see a function-local static's
+guard publish it and reports its first concurrent reads as a data race (every
+guarded static in the program). The thread variant's libc++abi is itself
+instrumented, so the guard's atomics are visible. AddressSanitizer needs no
+variant: its interceptors are malloc, free and the C library's, which stay
+imported, and the sanitized trees link the plain runtime.
 
 digest() hashes exactly these, so a change to anything else (the scripts'
 comments or structure, the harness around them, the linker the harness pins
@@ -23,7 +37,8 @@ exceed (pinned_runtime.py install).
 
 Usage:
   python3 harness/runtime_recipe.py digest [--directory NAME]   prints the recipe digest
-  python3 harness/runtime_recipe.py directory                   prints this host's runtime directory name
+  python3 harness/runtime_recipe.py directory [--sanitizer thread]
+                                                               prints this host's runtime directory name
 Standard library only.
 """
 from __future__ import annotations
@@ -46,6 +61,9 @@ RECIPE_REVISION: int = 1
 MACOS_DEPLOYMENT_TARGET: str = '14.0'
 MACOS_ARCHITECTURE: str = 'arm64'
 MACOS_DIRECTORY: str = 'llvm-' + VERSION + '-macos14'
+# The sanitized variants: LLVM_USE_SANITIZER's value, and the suffix on the plain runtime's directory name.
+SANITIZERS: dict[str, str] = {'thread': 'Thread'}
+SANITIZER_SUFFIXES: dict[str, str] = {'thread': '-tsan'}
 
 # The options every runtimes build takes (no paths: those are the build's own).
 COMMON_OPTIONS: tuple[str, ...] = (
@@ -64,17 +82,54 @@ COMMON_OPTIONS: tuple[str, ...] = (
     '-DLIBCXXABI_USE_LLVM_UNWINDER=ON')
 
 
-def macos_options() -> list[str]:
+def sanitizer_options(sanitizer: str | None) -> list[str]:
+    """The options a sanitized variant adds (none for the plain runtime): libc++ and libc++abi built with it."""
+    if sanitizer is None:
+        return []
+    if sanitizer not in SANITIZERS:
+        raise ValueError('no runtime variant for the sanitizer ' + sanitizer)
+    result: list[str] = ['-DLLVM_USE_SANITIZER=' + SANITIZERS[sanitizer]]
+    return result
+
+
+def sanitized_directory(directory: str, sanitizer: str | None) -> str:
+    """The directory name of directory's variant for sanitizer (directory itself for None)."""
+    if sanitizer is None:
+        return directory
+    if sanitizer not in SANITIZER_SUFFIXES:
+        raise ValueError('no runtime variant for the sanitizer ' + sanitizer)
+    result: str = directory + SANITIZER_SUFFIXES[sanitizer]
+    return result
+
+
+def split_sanitizer(directory: str) -> tuple[str, str | None]:
+    """The plain runtime's directory name and the sanitizer of a variant's name (None for a plain runtime)."""
+    name: str
+    suffix: str
+    for name, suffix in SANITIZER_SUFFIXES.items():
+        if directory.endswith(suffix):
+            result: tuple[str, str | None] = (directory[:-len(suffix)], name)
+            return result
+    return directory, None
+
+
+def is_macos_directory(directory: str) -> bool:
+    """Whether directory names the macOS runtime or one of its sanitized variants."""
+    result: bool = split_sanitizer(directory)[0] == MACOS_DIRECTORY
+    return result
+
+
+def macos_options(sanitizer: str | None = None) -> list[str]:
     """The macOS 14 arm64 build's options: the archives beside the dylibs (which keep their exports)."""
     result: list[str] = list(COMMON_OPTIONS) + [
         '-DCMAKE_OSX_ARCHITECTURES=' + MACOS_ARCHITECTURE, '-DCMAKE_OSX_DEPLOYMENT_TARGET=' + MACOS_DEPLOYMENT_TARGET,
         '-DCMAKE_INSTALL_NAME_DIR=@rpath', '-DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=ON',
         '-DLIBCXX_ENABLE_SHARED=ON', '-DLIBCXXABI_ENABLE_SHARED=ON', '-DLIBUNWIND_ENABLE_SHARED=ON',
-        '-DLIBCXX_ENABLE_VENDOR_AVAILABILITY_ANNOTATIONS=OFF']
+        '-DLIBCXX_ENABLE_VENDOR_AVAILABILITY_ANNOTATIONS=OFF'] + sanitizer_options(sanitizer)
     return result
 
 
-def linux_options(library: str) -> list[str]:
+def linux_options(library: str, sanitizer: str | None = None) -> list[str]:
     """The Linux build's options for a C library: static and position independent only."""
     result: list[str] = list(COMMON_OPTIONS) + [
         '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
@@ -82,15 +137,16 @@ def linux_options(library: str) -> list[str]:
         '-DLIBCXX_CXX_ABI=libcxxabi']
     if library == 'musl':
         result.append('-DLIBCXX_HAS_MUSL_LIBC=ON')
+    result.extend(sanitizer_options(sanitizer))
     return result
 
 
-def host_directory() -> str:
-    """This host's runtime directory name under .build/toolchain/."""
-    if platform.system() == 'Darwin':
-        return MACOS_DIRECTORY
-    result: str = linux_runtime_manifest.runtime_directory_name(linux_runtime_manifest.c_library(),
-                                                                platform.machine())
+def host_directory(sanitizer: str | None = None) -> str:
+    """This host's runtime directory name under .build/toolchain/, or its sanitized variant's."""
+    plain: str = MACOS_DIRECTORY
+    if platform.system() != 'Darwin':
+        plain = linux_runtime_manifest.runtime_directory_name(linux_runtime_manifest.c_library(), platform.machine())
+    result: str = sanitized_directory(plain, sanitizer)
     return result
 
 
@@ -99,16 +155,22 @@ def recipe(directory: str) -> dict[str, object]:
     common: dict[str, object] = {'revision': RECIPE_REVISION, 'llvm_version': VERSION,
                                  'source_sha256': SOURCE_SHA256, 'compiler_release': VERSION,
                                  'directory': directory}
-    if directory == MACOS_DIRECTORY:
+    plain: str
+    sanitizer: str | None
+    plain, sanitizer = split_sanitizer(directory)
+    # A plain runtime's recipe has no sanitizer field, so its digest is the one it had before variants.
+    if sanitizer is not None:
+        common['sanitizer'] = sanitizer
+    if plain == MACOS_DIRECTORY:
         common.update({'system': 'macos', 'architecture': MACOS_ARCHITECTURE,
-                       'deployment_target': MACOS_DEPLOYMENT_TARGET, 'options': macos_options()})
+                       'deployment_target': MACOS_DEPLOYMENT_TARGET, 'options': macos_options(sanitizer)})
         return common
     match: re.Match[str] | None = re.fullmatch(r'llvm-' + re.escape(VERSION) + r'-linux-([A-Za-z0-9_]+)-(glibc|musl)',
-                                               directory)
+                                               plain)
     if match is None:
         raise ValueError('no runtime is named ' + directory)
     common.update({'system': 'linux', 'architecture': match.group(1), 'c_library': match.group(2),
-                   'options': linux_options(match.group(2))})
+                   'options': linux_options(match.group(2), sanitizer)})
     return common
 
 
@@ -162,8 +224,10 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description='The LLVM runtimes\' recipe digest.')
     parser.add_argument('action', choices=('digest', 'directory'))
     parser.add_argument('--directory', default=None, help='the runtime directory name (default: this host\'s)')
+    parser.add_argument('--sanitizer', choices=tuple(SANITIZERS), default=None,
+                        help='with directory and no --directory, the sanitized variant\'s name')
     arguments = parser.parse_args(argv)
-    directory: str = arguments.directory or host_directory()
+    directory: str = arguments.directory or host_directory(arguments.sanitizer)
     if arguments.action == 'directory':
         print(directory)
         return 0
