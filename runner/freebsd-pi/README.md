@@ -13,8 +13,9 @@ Both are STXlib's own FreeBSD core (STXlib `appliance/`, C2): read-only A/B
 root slots, the supervisor, key-only SSH as root, DHCP, a hardware watchdog
 on the Pi, guarded network changes and `stxctl` for configuration (STXlib
 `appliance/C2_DESIGN.md`, "Remote operation" and "Test host"). No GitHub
-runner runs on either; no X server either, so GUI.Forms' display tests stay
-off them (`--exclude-label display`).
+runner runs on either, and neither has an X server: a FreeBSD build without
+X11 in its sysroot configures no X11 host and none of the tests that need
+one, and `run_list.py --exclude-label` leaves out any other labelled set.
 
 ## A job
 
@@ -23,7 +24,7 @@ The NUC job compiles in its container with the FreeBSD toolchain files
 sysroots the toolchain volume holds (`harness/freebsd_sysroot.py`, step
 `freebsd` of `../nuc/toolchain-volume.sh`), then:
 
-    python3 runner/freebsd-pi/run_list.py --build build --job job --exclude-label display
+    python3 runner/freebsd-pi/run_list.py --build build --job job
     bash runner/freebsd-pi/run-job.sh --host stx-pi4 --job job --out out --jobs 4 --budget 1500
 
 `run_list.py` writes `job/run.tsv` (the format STXlib's
