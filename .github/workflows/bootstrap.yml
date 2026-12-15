@@ -109,15 +109,20 @@ permissions:
 concurrency:
   group: bootstrap-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+# Runners: a Linux x64 job runs on the self-hosted NUC (the label in the org
+# variable LINUX_X64_RUNNER) for a same-repository event, and on GitHub's
+# ubuntu-24.04 for a fork's pull request or while the variable is unset.
+# The CI freeze (org variable CI_FREEZE=1) skips the jobs that never run on the NUC.
 jobs:
   plan:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 10
     outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
-      count: ${{ steps.plan.outputs.count }}
-      runtimes: ${{ steps.plan.outputs.runtimes }}
-      runtime_count: ${{ steps.plan.outputs.runtime_count }}
+      # The freeze step's rows when it ran, the plan's otherwise.
+      matrix: ${{ steps.freeze.outputs.matrix || steps.plan.outputs.matrix }}
+      count: ${{ steps.freeze.outputs.count || steps.plan.outputs.count }}
+      runtimes: ${{ steps.freeze.outputs.runtimes || steps.plan.outputs.runtimes }}
+      runtime_count: ${{ steps.freeze.outputs.runtime_count || steps.plan.outputs.runtime_count }}
     steps:
       # The whole history, so the plan can compare the base with this commit.
       - uses: actions/checkout@v4
@@ -143,6 +148,24 @@ jobs:
           # shellcheck disable=SC2086
           python3 -B harness/bootstrap_proof.py matrix --projects projects --output "$GITHUB_OUTPUT" \
             --summary "$GITHUB_STEP_SUMMARY" "$@" --only $ONLY
+      # The CI freeze (org variable CI_FREEZE=1) keeps the Linux x64 rows
+      # only, the ones that run on the self-hosted NUC (the jobs' runs-on).
+      - name: Keep the NUC's rows in a CI freeze
+        id: freeze
+        if: vars.CI_FREEZE == '1'
+        env:
+          MATRIX: ${{ steps.plan.outputs.matrix }}
+          RUNTIMES: ${{ steps.plan.outputs.runtimes }}
+        run: |
+          keep='.include |= map(select(.runner == "ubuntu-24.04"))'
+          matrix=$(jq -c "$keep" <<< "$MATRIX")
+          runtimes=$(jq -c "$keep" <<< "$RUNTIMES")
+          {
+            echo "matrix=$matrix"
+            echo "count=$(jq '.include | length' <<< "$matrix")"
+            echo "runtimes=$runtimes"
+            echo "runtime_count=$(jq '.include | length' <<< "$runtimes")"
+          } >> "$GITHUB_OUTPUT"
   # The C++ runtime each macOS and Linux proof job restores, one job per
   # platform and harness whose runtime scripts a product's bootstrap runs
   # (the plan's runtimes). The key is the content of those scripts (and, on
@@ -155,7 +178,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.runtimes) }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner == 'ubuntu-24.04' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || matrix.runner }}
     timeout-minutes: 20
     defaults:
       run:
@@ -303,7 +326,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner == 'ubuntu-24.04' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || matrix.runner }}
     # The CI budget's limit (docs/ci.md): a job over 50 minutes is a problem.
     # With the warm compiler cache (or the product's published one) and the
     # cached macOS runtime, a job took 14 to 44 minutes in the 40 runs to

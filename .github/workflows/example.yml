@@ -28,6 +28,9 @@ permissions:
 concurrency:
   group: example-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+# Runners: a Linux x64 job runs on the self-hosted NUC (the label in the org
+# variable LINUX_X64_RUNNER) for a same-repository event, and on GitHub's
+# ubuntu-24.04 for a fork's pull request or while the variable is unset.
 jobs:
   # The push to main repeats nothing the merged pull request's run did (owner,
   # 2026-11-30: "it runs once on the actual merge and once on the pr. so it is
@@ -40,7 +43,7 @@ jobs:
   # (harness-native.yml main-cache). Any other event, and any failed lookup,
   # runs in full; the pull request's run stays the gate before a merge.
   coverage:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -85,7 +88,7 @@ jobs:
   python-tests:
     needs: coverage
     if: ${{ !cancelled() && needs.coverage.outputs.covered != 'true' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
