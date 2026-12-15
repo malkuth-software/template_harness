@@ -42,7 +42,7 @@ ssh_options=(-o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o 
 if [ -f /etc/gf-testhost/config ]; then
     ssh_options+=(-F /etc/gf-testhost/config)
 fi
-name="job-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-$(basename "$job" | tr -c 'A-Za-z0-9._-\n' '_')"
+name="job-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-$(basename "$job" | tr -c 'A-Za-z0-9._\n-' '_')"
 remote=/data/stxtest/$name
 remote_ssh() { ssh "${ssh_options[@]}" "$host" "$@"; }
 
