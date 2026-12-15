@@ -67,7 +67,7 @@ if ! "$pm" image exists localhost/gf-ci:24.04; then
   "$pm" image exists localhost/gf-ci:24.04 || "$pm" tag localhost/gf-slim-ci:24.04 localhost/gf-ci:24.04
 fi
 ctx=$LIVETEST/image
-mkdir -p "$ctx" && cp -r "$nuc/image/." "$nuc/live" "$nuc/../gf-pack" "$ctx/"
+mkdir -p "$ctx" && cp -r "$nuc/image/." "$nuc/live" "$ctx/"
 "$pm" build -q -f "$ctx/Containerfile.runner" -t localhost/gf-ci-runner:24.04 "$ctx" >/dev/null &&
   "$pm" build -q -f "$ctx/Containerfile.runner-cache" -t localhost/gf-ci-runner-cache:24.04 "$ctx" >/dev/null ||
   { fail "image build"; exit 1; }

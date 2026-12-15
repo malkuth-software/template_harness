@@ -56,6 +56,8 @@ COPY --from=locale /usr/lib/locale/en_US.utf8 /usr/lib/locale/en_US.utf8
 #                   apt-get install is a no-op); dbus-x11 is the session bus provider, so
 #                   apt does not choose dbus-user-session, which brings systemd
 #   runner          libicu74 (.NET; also pulled by libxml2), libkrb5-3, liblttng-ust1t64
+#   test hosts      openssh-client: the FreeBSD test hosts (the Pi 4, the amd64 VM) run
+#                   what a job copies to them over ssh (../freebsd-pi/run-job.sh)
 # Hardware a panel elsewhere needs comes in with weston and xwayland and stays:
 # Mesa's DRI/Gallium drivers (libgl1-mesa-dri, mesa-libgallium, libllvm20),
 # libgbm1, EGL/GLX, libdrm and its per-GPU libraries, libinput with its udev
@@ -91,7 +93,7 @@ RUN --mount=type=bind,from=cmake-deb,source=/cmake.deb,target=/tmp/cmake.deb \
       libogg-dev libvorbis-dev generate-ninja \
       xvfb xauth weston xwayland xcompmgr xdg-utils dbus dbus-x11 at-spi2-core python3-gi gir1.2-atspi-2.0 \
       libgl1-mesa-dri libegl-mesa0 libgbm1 libinput10 libinput-bin libudev1 \
-      libicu74 libkrb5-3 zlib1g liblttng-ust1t64 \
+      libicu74 libkrb5-3 zlib1g liblttng-ust1t64 openssh-client \
  && apt-get autoremove -y \
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /var/cache/debconf/*-old /var/lib/dpkg/*-old \

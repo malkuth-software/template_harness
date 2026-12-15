@@ -15,10 +15,14 @@
 # GUI_FORMS         a gui_forms checkout: tools/own_runtime.py builds the
 #                   Windows runtimes, keyed by stx.lock and its own recipe.
 # STEP              any of: llvm gcc sysroot-arm64 configs compat runtimes
-#                   musl windows targets manifest (default: all, in that
+#                   musl windows freebsd manifest (default: all, in that
 #                   order).
 #
-# Environment: PODMAN (default podman), JOBS (default 4), CPUS (default 4).
+# Environment: PODMAN (default podman), JOBS (default 4), CPUS (default 4),
+# FREEBSD_ARCHIVES (the freebsd step: a directory holding the files
+# toolchain.lock's [freebsd_sysroot.*] tables pin, copied from their source
+# first: `scp "$(python3 harness/freebsd_sysroot.py source --arch arm64)" DIR/`
+# and the same for x64; the step is skipped without it).
 # The volume is keyed by toolchain.lock: VOLUME.json records the lock's
 # SHA-256, and a new lock is a new volume (the slot script mounts
 # /srv/gf-toolchain/<key>). Layout under /opt/gf-toolchain:
@@ -48,12 +52,11 @@
 #                                  STXlib's own runtime and libc++ for the
 #                                  MSVC ABI, keyed by own_runtime.py key;
 #                                  windows/<arch> names the current one
-#   targets/<name>-<key>/sysroot/  a cross target's full sysroot (targets/<name>.conf
-#                                  and .packages, target-sysroot.sh): Ubuntu 24.04
-#                                  for the target with the toolkit's development
-#                                  packages, keyed by those three files; SYSROOT.json
-#                                  beside it lists every package; targets/<name>
-#                                  names the current one
+#   targets/freebsd-<arch>/sysroot/  FreeBSD 15.2's base for the FreeBSD cross
+#                                  targets (x64, arm64; harness/freebsd_sysroot.py,
+#                                  read by harness/cmake/llvm-freebsd-target.cmake
+#                                  as $GF_TOOLCHAIN/targets/freebsd-<arch>/sysroot),
+#                                  stamped with the pin
 #   macos/                         reserved: nothing built yet
 #   VOLUME.json                    what is here, from what, and sizes
 set -euo pipefail
@@ -70,7 +73,7 @@ JOBS=${JOBS:-4}
 LLVM_VERSION=23.1.7
 LLVM_SOURCE_SHA256=dad1251bcc0b96000c6dc68097b571b7de9794cb77c30c0adbd35d297de6923c
 BUILDER=localhost/gf-volume-builder:24.04
-ALL_STEPS="llvm gcc sysroot-arm64 configs compat runtimes musl windows targets manifest"
+ALL_STEPS="llvm gcc sysroot-arm64 configs compat runtimes musl windows freebsd manifest"
 
 # ---------------------------------------------------------------- host side
 if [ "$inside" = 0 ]; then
@@ -109,10 +112,13 @@ if [ "$inside" = 0 ]; then
             fi
         done ;;
     esac
+    archives=()
+    if [ -n "${FREEBSD_ARCHIVES:-}" ]; then
+        archives=(-v "$(realpath "$FREEBSD_ARCHIVES"):/freebsd-archives:ro")
+    fi
     exec $podman run --rm --cpus "${CPUS:-4}" --network host \
         -v "$dest:$MOUNT" -v "$harness:/src/template_harness:ro" -v "$forms:/src/gui_forms:ro" \
-        -v "$here/toolchain-volume.sh:/toolchain-volume.sh:ro" -v "$here/target-sysroot.sh:/target-sysroot.sh:ro" \
-        -v "$here/targets:/targets:ro" -e JOBS="$JOBS" \
+        -v "$here/toolchain-volume.sh:/toolchain-volume.sh:ro" "${archives[@]}" -e JOBS="$JOBS" \
         "$BUILDER" bash /toolchain-volume.sh --inside $steps
 fi
 
@@ -387,25 +393,21 @@ step_windows() {
         > "$MOUNT/macos/README"
 }
 
-# Each cross target's sysroot (targets/<name>.conf), keyed by its definition
-# and the script that builds it: a changed package list is a new directory,
-# and targets/<name> moves to it once it is complete.
-step_targets() {
-    log "targets: cross sysroots (targets/*.conf, target-sysroot.sh)"
-    local conf name key out
-    mkdir -p "$MOUNT/targets"
-    for conf in /targets/*.conf; do
-        name=$(basename "$conf" .conf)
-        key=$(cat "$conf" "/targets/$name.packages" /target-sysroot.sh | sha256sum | cut -c1-16)
-        out="$MOUNT/targets/$name-$key"
-        if [ -f "$out/SYSROOT.json" ]; then
-            echo "$name kept ($name-$key)"
-        else
-            rm -rf "$out"
-            mkdir -p "$out"
-            bash /target-sysroot.sh "$conf" "/targets/$name.packages" "$out/sysroot"
-        fi
-        ln -sfn "$name-$key" "$MOUNT/targets/$name"
+# FreeBSD 15.2's base for each FreeBSD cross target, from the pinned files
+# (harness/freebsd_sysroot.py checks size and SHA-256 and unpacks only lib,
+# usr/include and usr/lib, links kept inside). A stamped sysroot is kept.
+step_freebsd() {
+    log "freebsd: FreeBSD sysroots (toolchain.lock [freebsd_sysroot.*])"
+    local arch asset
+    if [ ! -d /freebsd-archives ]; then
+        echo "freebsd skipped: FREEBSD_ARCHIVES not given"
+        return 0
+    fi
+    for arch in arm64 x64; do
+        asset=$(python3 "$TH/harness/freebsd_sysroot.py" source --arch "$arch")
+        asset=${asset##*/}
+        python3 "$TH/harness/freebsd_sysroot.py" path --arch "$arch" --root "$MOUNT/targets" \
+            --archive "/freebsd-archives/$asset"
     done
 }
 
@@ -426,7 +428,7 @@ def size(path):
 parts = {}
 for part in ['llvm', 'gcc', 'bin', 'sysroots/aarch64-linux-gnu', 'sysroots/x86_64-linux-musl',
              'sysroots/aarch64-linux-musl', 'clang-resource', 'runtimes', 'windows/x64', 'windows/arm64',
-             'targets', 'macos']:
+             'targets/freebsd-arm64', 'targets/freebsd-x64', 'macos']:
     if (mount / part).exists():
         parts[part] = size(mount / part)
 for runtime in sorted((mount / 'runtimes').glob('*')):
@@ -462,7 +464,7 @@ for step in "$@"; do
         runtimes) step_runtimes ;;
         musl) step_musl ;;
         windows) step_windows ;;
-        targets) step_targets ;;
+        freebsd) step_freebsd ;;
         manifest) step_manifest ;;
         *) echo "unknown step $step (steps: $ALL_STEPS)" >&2; exit 2 ;;
     esac

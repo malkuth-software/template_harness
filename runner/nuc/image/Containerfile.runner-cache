@@ -7,10 +7,9 @@ COPY patch_runner.py /tmp/patch_runner.py
 RUN python3 /tmp/patch_runner.py /home/runner/actions-runner/bin/Runner.Worker.dll
 USER root
 COPY live/ /usr/local/lib/gf-live/
-COPY gf-pack /usr/local/bin/gf-pack
 RUN rm -f /tmp/patch_runner.py \
  && chmod 0755 /usr/local/lib/gf-live/gf_live.py /usr/local/lib/gf-live/entry /usr/local/lib/gf-live/job-*.sh \
- && chmod 0644 /usr/local/lib/gf-live/bash-env.sh && chmod 0755 /usr/local/bin/gf-pack \
+ && chmod 0644 /usr/local/lib/gf-live/bash-env.sh \
  && mkdir -p /usr/local/lib/gf-live/bin \
  && for tool in ninja cmake ctest; do ln -s ../gf_live.py /usr/local/lib/gf-live/bin/$tool; done \
  && for tool in gf-live gf-report gf-hold; do ln -s /usr/local/lib/gf-live/gf_live.py /usr/local/bin/$tool; done \
@@ -29,7 +28,6 @@ ENV ACTIONS_RESULTS_URL=http://host.containers.internal:8790/ \
     CCACHE_REMOTE_STORAGE=file:/gf-cache/ccache \
     CCACHE_BASEDIR=/home/runner/actions-runner/_work \
     GF_JOBS_URL=http://host.containers.internal:8790/jobs \
-    GF_PACKS_URL=http://host.containers.internal:8790/packs \
     GF_LIVE_STATE=/home/runner/.gf-live \
     BASH_ENV=/usr/local/lib/gf-live/bash-env.sh \
     ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/lib/gf-live/job-started.sh \

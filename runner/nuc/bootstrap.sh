@@ -5,7 +5,6 @@
 # template_harness:
 #
 #   sh runner/nuc/bootstrap.sh [--slots N] [--operator USER] [--gui-forms DIR]
-#                              [--pack-readers ADDRESSES]
 #
 # It installs the host packages, creates the CI user `gfci`, and installs:
 #   - the RAM cache (/srv/gf-cache, persisted to /var/lib/gf-cache);
@@ -20,10 +19,7 @@
 #     /srv/gf-toolchain/current (toolchain-volume.sh; it needs a gui_forms
 #     checkout: --gui-forms, else a shallow clone of main), the tool cache
 #     /srv/gf-toolcache and the job work root /var/lib/gf-work;
-#   - the runner slot units;
-#   - the test-pack store /var/lib/gf-packs, served read-only on port 8791 to
-#     this host and to --pack-readers (the test hosts' addresses, comma
-#     separated, for example the arm64 test host's; none by default).
+#   - the runner slot units.
 #
 # It enables the runner slots only when /etc/gf-runner/app.env and app.pem
 # exist. Those hold the GitHub App's identity and private key, which are never
@@ -37,13 +33,11 @@ harness=$(cd "$here/../.." && pwd)
 slots=2
 operator=${SUDO_USER:-$(id -un)}
 forms=""
-readers=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --slots) slots=$2; shift 2 ;;
     --operator) operator=$2; shift 2 ;;
     --gui-forms) forms=$(cd "$2" && pwd); shift 2 ;;
-    --pack-readers) readers=$2; shift 2 ;;
     *) echo "bootstrap: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -65,8 +59,7 @@ uid=$(id -u gfci); gid=$(id -g gfci)
 until [ -d "/run/user/$uid" ]; do sleep 1; done
 
 say "RAM cache and RAM image store, persistence, firewall, sysctl"
-sudo install -d -o gfci -g gfci -m 0750 /var/lib/gf-cache /srv/gf-cache /var/lib/gf-images /var/lib/gf-work \
-  /var/lib/gf-packs
+sudo install -d -o gfci -g gfci -m 0750 /var/lib/gf-cache /srv/gf-cache /var/lib/gf-images /var/lib/gf-work
 sudo install -d -o gfci -g gfci -m 0755 /srv/gf-toolchain /srv/gf-toolcache
 sudo install -d -m 0755 /srv/gf-images
 for mount in "srv-gf\\x2dcache.mount" "srv-gf\\x2dimages.mount"; do
@@ -76,21 +69,12 @@ done
 for unit in gf-cache-persist.service gf-cache-save.service gf-cache-save.timer gf-cache-nft.service; do
   sed -e "s/@GFCI_UID@/$uid/g" "$here/systemd/system/$unit" | sudo tee "/etc/systemd/system/$unit" >/dev/null
 done
-if [ -n "$readers" ]; then
-  printf '%s' "$readers" | grep -Eq '^[0-9./]+(,[0-9./]+)*$' || { echo "bootstrap: --pack-readers: IPv4 addresses, comma separated" >&2; exit 2; }
-  pack_rule="ip saddr { ${readers//,/, } } tcp dport 8791 accept"
-else
-  pack_rule="# no test host reads packs (--pack-readers)"
-fi
-sed -e "s|#PACK_READERS#|$pack_rule|" "$here/etc/nftables.d-gf-cache.nft" |
-  sudo tee /etc/nftables.d-gf-cache.nft >/dev/null
-sudo nft delete table inet gf_cache 2>/dev/null || true
+sudo install -m 0644 "$here/etc/nftables.d-gf-cache.nft" /etc/nftables.d-gf-cache.nft
 sudo install -m 0644 "$here/etc/60-gf-tsan.conf" /etc/sysctl.d/60-gf-tsan.conf
 sudo sysctl -q -p /etc/sysctl.d/60-gf-tsan.conf
 sudo systemctl daemon-reload
 sudo systemctl enable --now "srv-gf\\x2dcache.mount" "srv-gf\\x2dimages.mount" \
   gf-cache-persist.service gf-cache-save.timer gf-cache-nft.service
-sudo systemctl restart gf-cache-nft.service
 sudo -u gfci mkdir -p /srv/gf-cache/actions /srv/gf-cache/ccache /srv/gf-images/storage
 sudo install -d -o gfci -g gfci /home/gfci/.config/containers
 sudo install -o gfci -g gfci -m 0644 "$here/etc/storage.conf" /home/gfci/.config/containers/storage.conf
@@ -106,7 +90,7 @@ sudo install -d -o gfci -g gfci -m 0750 /etc/gf-runner
 
 say "cache server, live-job registry, tools and units"
 sudo install -d -o gfci -g gfci /home/gfci/.local/lib/gf-cache /home/gfci/.config/systemd/user
-for f in gf_cache_server.py gf_jobs.py gf_packs.py; do
+for f in gf_cache_server.py gf_jobs.py; do
   sudo install -o gfci -g gfci -m 0644 "$harness/runner/$f" /home/gfci/.local/lib/gf-cache/
 done
 sudo install -o gfci -g gfci -m 0644 "$harness/runner/gf-cache-server.service" /home/gfci/.config/systemd/user/
@@ -129,30 +113,26 @@ sudo systemctl --user -M gfci@ restart gf-cache-server.service
 say "job images (built in the RAM store, archived to disk; a while the first time)"
 sudo rm -rf /home/gfci/image
 sudo install -d -o gfci -g gfci /home/gfci/image
-sudo cp -r "$here/image/." "$here/live" "$harness/runner/gf-pack" /home/gfci/image/
+sudo cp -r "$here/image/." "$here/live" /home/gfci/image/
 sudo chown -R gfci:gfci /home/gfci/image
 as_gfci gf-images rebuild /home/gfci/image
 
 say "toolchain volume"
 key=$(sha256sum "$harness/harness/toolchain.lock" | cut -c1-16)
 volume=/srv/gf-toolchain/$key
-# The sources the builder reads, fresh each run: a volume that exists still
-# gets the steps keyed by their own inputs (the cross targets' sysroots).
-sudo install -d -o gfci -g gfci /home/gfci/toolchain-src
-sudo rm -rf /home/gfci/toolchain-src/template_harness
-sudo cp -r "$harness" /home/gfci/toolchain-src/template_harness
-if [ -n "$forms" ]; then
-  sudo rm -rf /home/gfci/toolchain-src/gui_forms
-  sudo cp -r "$forms" /home/gfci/toolchain-src/gui_forms
-elif [ ! -d /home/gfci/toolchain-src/gui_forms ]; then
-  sudo git clone -q --depth 1 https://github.com/malkuth-software/gui_forms.git /home/gfci/toolchain-src/gui_forms
-fi
-sudo chown -R gfci:gfci /home/gfci/toolchain-src
-tv=/home/gfci/toolchain-src/template_harness/runner/nuc/toolchain-volume.sh
 if ! sudo test -f "$volume/VOLUME.json"; then
-  as_gfci "$tv" "$volume" /home/gfci/toolchain-src/template_harness /home/gfci/toolchain-src/gui_forms
-else
-  as_gfci "$tv" "$volume" /home/gfci/toolchain-src/template_harness /home/gfci/toolchain-src/gui_forms targets manifest
+  sudo rm -rf /home/gfci/toolchain-src
+  sudo install -d -o gfci -g gfci /home/gfci/toolchain-src
+  sudo cp -r "$harness" /home/gfci/toolchain-src/template_harness
+  if [ -n "$forms" ]; then
+    sudo cp -r "$forms" /home/gfci/toolchain-src/gui_forms
+  else
+    sudo git clone -q --depth 1 https://github.com/malkuth-software/gui_forms.git /home/gfci/toolchain-src/gui_forms
+  fi
+  sudo chown -R gfci:gfci /home/gfci/toolchain-src
+  sudo install -m 0755 "$here/toolchain-volume.sh" /home/gfci/toolchain-src/toolchain-volume.sh
+  as_gfci /home/gfci/toolchain-src/toolchain-volume.sh "$volume" \
+    /home/gfci/toolchain-src/template_harness /home/gfci/toolchain-src/gui_forms
 fi
 sudo -u gfci ln -sfn "$key" /srv/gf-toolchain/current
 

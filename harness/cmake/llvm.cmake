@@ -1,6 +1,7 @@
 # Pass to the provider AND consumer: -DCMAKE_TOOLCHAIN_FILE=.../llvm.cmake.
 # CC/CXX names intentionally match ccache's content-checked compiler identity.
-# On macOS and Linux the libc++ runtime prefix comes from <prefix>_LLVM_RUNTIME,
+# On macOS and Linux the libc++ runtime prefix comes from <prefix>_LLVM_RUNTIME
+# (a FreeBSD target uses its sysroot's own libc++, llvm-freebsd-target.cmake),
 # where <prefix> is the environment's HARNESS_ENV_PREFIX (the project file's
 # env_prefix: GUI_FORMS_LLVM_RUNTIME for GUI.Forms), else HARNESS_LLVM_RUNTIME.
 # An environment variable, not a cache entry, so try_compile sees it too.
@@ -88,7 +89,18 @@ if(NOT DEFINED CMAKE_PROJECT_INCLUDE)
     set(CMAKE_PROJECT_INCLUDE "${CMAKE_CURRENT_LIST_DIR}/llvm-check-linker.cmake")
 endif()
 
-if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+    # A FreeBSD target (llvm-freebsd-target.cmake), from any host: the C++
+    # runtime is the FreeBSD system's own, libc++ over libcxxrt in the
+    # sysroot, which every FreeBSD has in /usr/lib and /lib; no harness
+    # runtime is read. Shared, as the base links it.
+    set(CMAKE_CXX_FLAGS_INIT "-stdlib=libc++")
+    set(_harness_link "${_harness_use_lld}")
+    set(HARNESS_STATIC_CXX_RUNTIME OFF CACHE BOOL "The C++ runtime is linked statically (harness/cmake/llvm.cmake)" FORCE)
+    set(CMAKE_EXE_LINKER_FLAGS_INIT "${_harness_link}")
+    set(CMAKE_SHARED_LINKER_FLAGS_INIT "${_harness_link}")
+    set(CMAKE_MODULE_LINKER_FLAGS_INIT "${_harness_link}")
+elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     # The SDK is pinned to macOS 15 (owner ruling, 2026-12-04): the newest
     # SDK (26 on a current Xcode) gives apps the macOS 26 window design.
     # llvm-macos-sdk.cmake takes the newest MacOSX15.x.sdk in the Command
