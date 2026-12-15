@@ -62,9 +62,11 @@ say "RAM cache and RAM image store, persistence, firewall, sysctl"
 sudo install -d -o gfci -g gfci -m 0750 /var/lib/gf-cache /srv/gf-cache /var/lib/gf-images /var/lib/gf-work
 sudo install -d -o gfci -g gfci -m 0755 /srv/gf-toolchain /srv/gf-toolcache
 sudo install -d -m 0755 /srv/gf-images
-for mount in "srv-gf\\x2dcache.mount" "srv-gf\\x2dimages.mount"; do
-  sed -e "s/uid=[0-9]*,gid=[0-9]*/uid=$uid,gid=$gid/" "$here/systemd/system/$mount" |
-    sudo tee "/etc/systemd/system/$mount" >/dev/null
+# The mount units are kept as srv-gf-<name>.mount (a backslash is no path on
+# a Windows checkout); systemd names a mount by its escaped path.
+for name in cache images; do
+  sed -e "s/uid=[0-9]*,gid=[0-9]*/uid=$uid,gid=$gid/" "$here/systemd/system/srv-gf-$name.mount" |
+    sudo tee "/etc/systemd/system/srv-gf\\x2d$name.mount" >/dev/null
 done
 for unit in gf-cache-persist.service gf-cache-save.service gf-cache-save.timer gf-cache-nft.service; do
   sed -e "s/@GFCI_UID@/$uid/g" "$here/systemd/system/$unit" | sudo tee "/etc/systemd/system/$unit" >/dev/null
