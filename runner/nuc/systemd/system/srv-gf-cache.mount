@@ -1,0 +1,11 @@
+[Unit]
+Description=GUI.Forms CI cache, in RAM
+
+[Mount]
+What=tmpfs
+Where=/srv/gf-cache
+Type=tmpfs
+Options=size=16G,mode=0750,uid=1001,gid=1001,noatime
+
+[Install]
+WantedBy=multi-user.target

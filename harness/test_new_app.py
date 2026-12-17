@@ -36,7 +36,7 @@ SUSHICOMMS: Path = harness_testing.REPOSITORY / 'claude' / 'plugins' / 'sushicom
 APP_FILES: tuple[str, ...] = (
     'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md', '.gitignore', '.gitattributes', 'CLAUDE.md', 'AGENTS.md', 'harness.lock',
     'CMakeLists.txt', 'ci_build.py', 'fetch_sdk.py', 'test_fetch_sdk.py', 'gui_forms.lock',
-    'src/greeter.cpp', 'src/greeter.hpp', 'src/main.cpp', 'tests/greeter_tests.cpp',
+    'src/greeter.cpp', 'src/greeter.hpp', 'src/main.cpp', 'tests/greeter_tests.cpp', 'assets/app-icon.svg',
     '.claude/settings.json', '.claude/agents/paint_box-coder.md', '.claude/agents/paint_box-integrator.md',
     '.claude/agents/paint_box-tedium.md', '.github/workflows/ci.yml',
     '.sushi/sushistyle.json', '.sushi/sushirice.json', '.sushi/sushibuild.json', '.sushi/sushicomms.json',
@@ -67,9 +67,23 @@ def plan_values() -> dict[str, str]:
         names=names, workspace=Path('/nonexistent'), harness=harness_testing.REPOSITORY, remote=remote, dry_run=True,
         restore=False, smoke=False, skip_workspace=True, build_host='', build_host_workspace='', claude='',
         options={'license': 'proprietary', 'licensor': 'Test Holder', 'build_wrapper': 'm4ws', 'workers_dir': '', 'projects_dir': '',
-                 'notes_dir': ''})
+                 'notes_dir': '', 'vendor': '', 'identifier': ''})
     values: dict[str, str] = new_app.values_for(plan, HARNESS_COMMIT)
     return values
+
+
+class IdentityValueTests(unittest.TestCase):
+    """The app template's GUI.Forms application identity values."""
+
+    def test_defaults(self) -> None:
+        values: dict[str, str] = plan_values()
+        self.assertEqual(values['vendor'], 'Test Holder')
+        self.assertRegex(values['identifier'], new_app.IDENTIFIER_PATTERN)
+        self.assertTrue(values['identifier'].endswith('.' + APP))
+
+    def test_owner_becomes_a_segment(self) -> None:
+        self.assertEqual(new_app.application_identifier('Some-Owner', 'paint_box'), 'io.github.some-owner.paint_box')
+        self.assertEqual(new_app.application_identifier('9lives', 'app'), 'io.github.x9lives.app')
 
 
 class NamesTests(unittest.TestCase):

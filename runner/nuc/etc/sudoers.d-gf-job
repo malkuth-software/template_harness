@@ -1,0 +1,3 @@
+# /etc/sudoers.d/gf-job: the operator reaches held jobs (podman exec in the CI
+# user's containers) through gf-job alone. OPERATOR is set by bootstrap.sh.
+OPERATOR ALL=(gfci) NOPASSWD: /usr/local/bin/gf-job

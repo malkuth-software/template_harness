@@ -403,7 +403,19 @@ def log(project_root, message):
 
 # ---------------------------------------------------------------- check
 
+def rule_applies(rule, path, project_root):
+    """A rule with `paths` (globs relative to the project root, `/`-separated) checks only the files
+    they match; one without checks every file. Fixtures (test-rules) are checked whatever the paths."""
+    patterns = rule.get("paths")
+    if not patterns:
+        return True
+    base = project_root if project_root is not None else os.getcwd()
+    relative = os.path.relpath(os.path.abspath(path), base).replace(os.sep, "/")
+    return any(fnmatch.fnmatch(relative, pattern) for pattern in patterns)
+
+
 def check_file(path, config, project_root, rules, gate, show_unverified=False):
+    rules = [rule for rule in rules if rule_applies(rule, path, project_root)]
     with open(path, encoding="utf-8", errors="replace") as handle:
         source_text = handle.read()
     lines = source_text.splitlines()

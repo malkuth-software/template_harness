@@ -1,0 +1,36 @@
+# The runner image, hooked to the NUC's host services (runner/gf_cache_server.py):
+# the local Actions cache, the shared ccache, and the live-job agent
+# (live/, LIVE_JOBS.md: shims, step capture, the hold, the hand-off).
+#   podman build -f Containerfile.runner-cache -t localhost/gf-ci-runner-cache:24.04 .
+FROM localhost/gf-ci-runner:24.04
+COPY patch_runner.py /tmp/patch_runner.py
+RUN python3 /tmp/patch_runner.py /home/runner/actions-runner/bin/Runner.Worker.dll
+USER root
+COPY live/ /usr/local/lib/gf-live/
+RUN rm -f /tmp/patch_runner.py \
+ && chmod 0755 /usr/local/lib/gf-live/gf_live.py /usr/local/lib/gf-live/entry /usr/local/lib/gf-live/job-*.sh \
+ && chmod 0644 /usr/local/lib/gf-live/bash-env.sh \
+ && mkdir -p /usr/local/lib/gf-live/bin \
+ && for tool in ninja cmake ctest; do ln -s ../gf_live.py /usr/local/lib/gf-live/bin/$tool; done \
+ && for tool in gf-live gf-report gf-hold; do ln -s /usr/local/lib/gf-live/gf_live.py /usr/local/bin/$tool; done \
+ && install -d -o runner -g runner -m 0700 /home/runner/.gf-live
+USER runner
+# CCACHE_REMOTE_STORAGE and CCACHE_BASEDIR: one shared store whatever CCACHE_DIR
+# a workflow sets. The image does not set CCACHE_DIR to the shared store as
+# well: a job without its own keeps ccache's default local directory, and
+# every job reads and writes the shared store through the remote-storage layer.
+# The live-job agent: its shims go first on PATH; BASH_ENV keeps each step's
+# script; the runner's job hooks register and end the job; the entrypoint
+# keeps a held container after its runner exits.
+ENV ACTIONS_RESULTS_URL=http://host.containers.internal:8790/ \
+    ACTIONS_CACHE_SERVICE_V2=True \
+    CCACHE_MAXSIZE=8G \
+    CCACHE_REMOTE_STORAGE=file:/gf-cache/ccache \
+    CCACHE_BASEDIR=/home/runner/actions-runner/_work \
+    GF_JOBS_URL=http://host.containers.internal:8790/jobs \
+    GF_LIVE_STATE=/home/runner/.gf-live \
+    BASH_ENV=/usr/local/lib/gf-live/bash-env.sh \
+    ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/lib/gf-live/job-started.sh \
+    ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/lib/gf-live/job-completed.sh \
+    PATH=/usr/local/lib/gf-live/bin:/usr/lib/llvm-23/bin:/opt/gf-toolchain/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ENTRYPOINT ["/usr/local/lib/gf-live/entry", "./run.sh"]

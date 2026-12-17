@@ -77,6 +77,7 @@ MAIN: str = 'main'
 # The ref new_app fetches the harness's main into, in --harness.
 FETCHED_MAIN: str = 'refs/new_app/harness-main'
 NAME_PATTERN: re.Pattern[str] = re.compile(r'[a-z][a-z0-9]*(?:_[a-z0-9]+)*')
+IDENTIFIER_PATTERN: re.Pattern[str] = re.compile(r'[A-Za-z][A-Za-z0-9_-]*(\.[A-Za-z0-9_][A-Za-z0-9_-]*)+')
 NAME_MAX: int = 40
 # Repositories and directories of the workspace, and the harness's own example.
 RESERVED_NAMES: frozenset[str] = frozenset({
@@ -417,8 +418,22 @@ def values_for(plan: Plan, harness_commit: str) -> dict[str, str]:
         'workers_dir': plan.options['workers_dir'] or workspace_word + '/' + names.app + '_workers',
         'projects_dir': plan.options['projects_dir'] or workspace_word + '/projects',
         'notes_dir': plan.options['notes_dir'] or workspace_word + '/notes',
+        # GUI.Forms application identity (the app's CMakeLists.txt): the
+        # vendor shown in VERSIONINFO, Info.plist and the business card, and
+        # the reverse-DNS identifier.
+        'vendor': plan.options.get('vendor', '') or plan.options['licensor'] or names.title,
+        'identifier': plan.options.get('identifier', '') or application_identifier(plan.remote.owner, names.app),
     }
     return values
+
+
+def application_identifier(owner: str, app: str) -> str:
+    """The default reverse-DNS application identifier: io.github.<owner>.<app>, owner lowercased."""
+    segment: str = re.sub(r'[^a-z0-9_-]', '-', owner.lower()).strip('-') or 'example'
+    if not segment[0].isalpha():
+        segment = 'x' + segment
+    identifier: str = 'io.github.' + segment + '.' + app
+    return identifier
 
 
 def heading(number: int, text: str) -> None:
@@ -757,6 +772,10 @@ def main(argv: list[str] | None = None) -> int:
                         help="the app's licence: proprietary (default, all rights reserved), mit, "
                              'polyform-noncommercial, or none (no LICENSE file)')
     parser.add_argument('--licensor', default='', help='the copyright holder (default: your git user.name)')
+    parser.add_argument('--vendor', default='',
+                        help="the vendor in the app's identity (default: the copyright holder, else the title)")
+    parser.add_argument('--identifier', default='',
+                        help="the app's reverse-DNS identifier (default: io.github.<owner>.<name>)")
     parser.add_argument('--build-wrapper', default='m4ws', help="the build host wrapper agents build through")
     parser.add_argument('--workers-dir', default='', help='where worker clones live (default <workspace>/APP_workers)')
     parser.add_argument('--projects-dir', default='', help='the projects clone as agents name it')
@@ -766,6 +785,10 @@ def main(argv: list[str] | None = None) -> int:
         if args.license != 'none' and not (args.licensor or default_licensor()):
             raise NewAppError('no copyright holder: pass --licensor NAME (or set git user.name)')
         names: Names = derive_names(args.name, args.title, args.namespace)
+        if args.identifier and IDENTIFIER_PATTERN.fullmatch(args.identifier) is None:
+            raise NewAppError('--identifier is reverse-DNS (com.example.ledger); got ' + repr(args.identifier))
+        if '"' in args.vendor or '\\' in args.vendor or '\n' in args.vendor:
+            raise NewAppError('--vendor may not contain quotes, backslashes or newlines')
         harness: Path = args.harness.resolve()
         if not (harness / '.git').exists():
             raise NewAppError('--harness ' + str(harness) + ' is not a git clone')
@@ -775,7 +798,8 @@ def main(argv: list[str] | None = None) -> int:
             restore=not args.no_restore, smoke=args.smoke, skip_workspace=args.skip_workspace,
             build_host=args.build_host, build_host_workspace=args.build_host_workspace, claude=args.claude,
             options={'license': args.license, 'licensor': args.licensor or default_licensor(), 'build_wrapper': args.build_wrapper, 'workers_dir': args.workers_dir,
-                     'projects_dir': args.projects_dir, 'notes_dir': args.notes_dir})
+                     'projects_dir': args.projects_dir, 'notes_dir': args.notes_dir,
+                     'vendor': args.vendor, 'identifier': args.identifier})
         status: int = run(plan)
     except (NewAppError, ValueError) as error:
         print('new_app: ' + str(error), file=sys.stderr)

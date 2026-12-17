@@ -1,0 +1,20 @@
+#!/bin/bash
+# The NUC job container's entrypoint: run GitHub's runner for its one job.
+# If the job failed and gf-hold was granted a hold, the container then
+# outlives the runner (whose job, and token, are over) and serves the hold
+# (gf-live wait) until release, a hand-off or the timeout. A stop from the
+# slot (SIGTERM) ends either at once.
+stopping=0
+"$@" &
+pid=$!
+trap 'stopping=1; kill -TERM "$pid" 2>/dev/null' TERM INT
+rc=0
+while kill -0 "$pid" 2>/dev/null; do
+    wait "$pid"
+    rc=$?
+done
+trap - TERM INT
+if [ "$stopping" = 0 ] && [ -f "${GF_LIVE_STATE:-/home/runner/.gf-live}/hold.json" ]; then
+    /usr/local/bin/gf-live wait
+fi
+exit "$rc"

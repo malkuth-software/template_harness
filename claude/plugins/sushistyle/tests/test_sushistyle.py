@@ -54,6 +54,20 @@ class AllowComments(unittest.TestCase):
         self.assertTrue(sushistyle.is_allowed(self.finding(1), "/p/third_party/a.cpp", ["auto x;"], config, "/p"))
 
 
+class RulePaths(unittest.TestCase):
+    RULE = {"id": "HS-function-object", "severity": "error", "message": "m", "paths": ["include/stxlib/*.hpp"]}
+
+    def test_a_rule_without_paths_checks_every_file(self):
+        self.assertTrue(sushistyle.rule_applies(RULE_AUTO, "/p/src/a.cpp", "/p"))
+
+    def test_a_matching_path_is_checked(self):
+        self.assertTrue(sushistyle.rule_applies(self.RULE, "/p/include/stxlib/search.hpp", "/p"))
+
+    def test_another_path_is_not(self):
+        self.assertFalse(sushistyle.rule_applies(self.RULE, "/p/src/core/search.cpp", "/p"))
+        self.assertFalse(sushistyle.rule_applies(self.RULE, "/p/include/gui_forms/forms.hpp", "/p"))
+
+
 class RegexTier(unittest.TestCase):
     def test_skips_comment_lines(self):
         lines = ["// std::views::filter is banned", "auto v = xs | std::views::filter(f);"]

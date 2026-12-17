@@ -9,6 +9,12 @@ archives when present). They are hermetic: built with hidden visibility, so a
 shared library that links them (a C ABI library) exports none of their
 symbols. The dylibs stay for consumers that still link dynamically.
 
+--sanitizer thread builds the ThreadSanitizer variant (runtime_recipe.py:
+libc++ and libc++abi instrumented, so TSan sees libc++abi's static guards)
+into its own build directory; give it its own --prefix, outside
+.build/toolchain/ (where a workspace keeps exactly one plain runtime), by
+convention .build/sanitizer-runtimes/llvm-<version>-macos14-tsan.
+
 The configuration is runtime_recipe.py's (macos_options), which also names
 the runtime's recipe digest; a change to what this script installs beyond
 those options raises runtime_recipe.RECIPE_REVISION.
@@ -28,8 +34,38 @@ import macos_sdk
 import runtime_recipe
 
 
+# The sanitizer runtime each variant's dylibs link, beside the builtins (runtime_recipe.SANITIZERS).
+SANITIZER_DYLIBS: dict[str, str] = {'thread': 'libclang_rt.tsan_osx_dynamic.dylib'}
+
+
 def run(arguments: list[str]) -> None:
     subprocess.run(arguments, check=True)
+
+
+def compiler_rt_options(sanitizer: str | None) -> list[str]:
+    """For a sanitized variant, the compiler-rt builtins library the runtimes' CMake would look up, given.
+
+    On Apple, libc++ and libc++abi link the sanitizer's dylib from the directory of the compiler-rt
+    builtins library (libcxx/src and libcxxabi/src CMakeLists.txt: "Cannot find compiler-rt directory
+    on OS X required for LLVM_USE_SANITIZER"). LLVM's find_compiler_rt_library
+    (cmake/Modules/HandleCompilerRT.cmake) fails to find it with clang 23.1.7: clang names the Darwin
+    builtins libclang_rt.osx.a, the finder takes "osx" for the component, rewrites it with its Apple
+    suffix rule to "osx_osx" and looks for libclang_rt.osx_osx.a, which does not exist. Seeding the
+    cache entry the finder reads first (COMPILER_RT_LIBRARY_builtins_<target>, the target empty as the
+    recipe sets none) skips that rewrite. The path is this machine's compiler's, not part of the recipe.
+    """
+    if sanitizer is None:
+        return []
+    printed: str = subprocess.check_output(['clang++', '--rtlib=compiler-rt', '-print-libgcc-file-name'],
+                                           text=True).strip()
+    builtins: Path = Path(printed)
+    if not builtins.is_file():
+        raise RuntimeError('clang++ names the compiler-rt builtins ' + printed + ', which does not exist')
+    dylib: Path = builtins.parent / SANITIZER_DYLIBS[sanitizer]
+    if not dylib.is_file():
+        raise RuntimeError('the compiler has no ' + dylib.name + ' beside its builtins in ' + str(builtins.parent))
+    result: list[str] = ['-DCOMPILER_RT_LIBRARY_builtins_=' + builtins.as_posix()]
+    return result
 
 
 def main() -> None:
@@ -37,7 +73,10 @@ def main() -> None:
     parser.add_argument('--work', type=Path, required=True)
     parser.add_argument('--prefix', type=Path, required=True)
     parser.add_argument('--jobs', type=int, default=4)
+    parser.add_argument('--sanitizer', choices=tuple(runtime_recipe.SANITIZERS), default=None,
+                        help='build the sanitized variant (runtime_recipe.py) instead of the plain runtime')
     args: argparse.Namespace = parser.parse_args()
+    sanitizer: str | None = args.sanitizer
     # The recipe's compiler (runtime_recipe.py): clang of the runtimes' own release.
     runtime_recipe.require_compiler()
     work: Path = args.work.resolve()
@@ -60,10 +99,11 @@ def main() -> None:
             entries.append(source.name + '/' + component)
     if len(entries) > 5:
         run(entries)
-    build: Path = work / 'build'
+    build: Path = work / ('build' if sanitizer is None else 'build-' + sanitizer)
     sysroot: str = str(macos_sdk.pinned_sdk())
     run(['cmake', '-S', str(source / 'runtimes'), '-B', str(build), '-DCMAKE_OSX_SYSROOT=' + sysroot,
-         '-DCMAKE_INSTALL_PREFIX=' + str(prefix)] + runtime_recipe.macos_options())
+         '-DCMAKE_INSTALL_PREFIX=' + str(prefix)] + runtime_recipe.macos_options(sanitizer)
+        + compiler_rt_options(sanitizer))
     run(['cmake', '--build', str(build), '--parallel', str(args.jobs)])
     run(['cmake', '--install', str(build)])
     licenses: Path = prefix / 'share/licenses/llvm-runtimes'
