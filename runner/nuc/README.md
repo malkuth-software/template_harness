@@ -7,6 +7,7 @@ only caches and images, which are rebuilt from here.
 ## What it runs
 
 - **Runner slots:** `gf-runner@N` user units of the CI user `gfci`. Each slot runs `gf-runner-slot`: it mints a just-in-time registration through a GitHub App, runs exactly one job in a fresh rootless podman container from `gf-ci-runner-cache:24.04`, and repeats. A container that fails to start deletes its registration. A job that fails and holds (see "Live jobs") keeps its container, and the slot starts the next runner beside it. Each slot pins its containers (`--cpuset-cpus`) to an equal share of whole physical cores, derived from the slot count (`bootstrap.sh --slots`, kept in `/etc/gf-runner/slots`) and `lscpu`'s core topology; on the NUC, slot 1 takes CPUs 0,1,4,5 and slot 2 takes 2,3,6,7. Rootless pinning needs the cpuset controller in gfci's user manager: bootstrap.sh installs `etc/user-service-delegate.conf` as a `user@.service` drop-in (`Delegate=cpu cpuset io memory pids`) and checks the controller is there.
+- **The small slot:** `gf-runner@small`, enabled when `app.env` sets `LABELS_SMALL`, takes the short jobs (gates, change detection, lookups, receipts, prunes, publication) under labels of its own, so they never queue behind a long compile. It runs on the cores the equal split leaves over, else on the last core, which it shares with the last numbered slot at CPU shares of 128 against their default 1024. Its memory is `SMALL_MEMORY` (default 4g); a numbered slot's job has 24 GB.
 - **Containers** run without user-namespace remapping (no `--userns=keep-id`, which copies every image layer per mapping). The writable mounts belong to the container's runner, uid 1001 inside and a subuid outside, through `podman unshare chown`:
   - `/home/runner/actions-runner/_work`: a per-job directory under `/var/lib/gf-work`, on disk (not in the RAM image store, and not charged to the container's memory limit), removed when the container ends;
   - `/gf-cache/ccache`: the shared compiler cache, `/srv/gf-cache/ccache`;
@@ -92,6 +93,18 @@ for 20 minutes, in-place fixes may be published only for the small class).
 
 ### Routing
 
+A long job names `vars.LINUX_X64_RUNNER` (the numbered slots' label); a short job names
+`vars.LINUX_X64_SMALL_RUNNER` first, so it goes to the small slot and falls back to the
+numbered slots, then to GitHub, as the variables are cleared. A label is chosen when the job
+is queued: with the small slot down, its jobs wait for it until the variable is cleared.
+
+```yaml
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.LINUX_X64_SMALL_RUNNER || vars.LINUX_X64_RUNNER) || 'ubuntu-24.04' }}
+```
+
+Short means minutes on one core and a few GB. A job that compiles is long.
+
+
 `route_live.py apply WORKFLOW...` edits every NUC-routed job, meaning every `runs-on` that names `vars.LINUX_X64_RUNNER`:
 
 - It adds the hand-off as the first step:
@@ -155,7 +168,7 @@ Limits:
 
 From the keep-id host with the 5 GB image (before this change) to the slim image, the RAM store and live jobs:
 
-1. Stop the slots once no job is running: `sudo systemctl --user -M gfci@ stop gf-runner@1 gf-runner@2`, then remove any offline just-in-time runners that remain.
+1. Stop the slots once no job is running: `sudo systemctl --user -M gfci@ stop 'gf-runner@*'`, then remove any offline just-in-time runners that remain.
 2. Run `bash runner/nuc/bootstrap.sh --operator <you>` from this branch's checkout. It brings up the RAM store and a fresh image store (gfci's old images stay on disk, unused), installs the new tools and units, builds and archives the slim images, populates the toolchain volume and starts the slots.
 3. Check:
    - `sudo -iu gfci podman images` lists the three tags under `/srv/gf-images`;

@@ -6,6 +6,8 @@
 #
 #   sh runner/nuc/bootstrap.sh [--slots N] [--operator USER] [--gui-forms DIR]
 #
+# The small slot (gf-runner@small) is enabled when app.env sets LABELS_SMALL.
+#
 # It installs the host packages, creates the CI user `gfci`, and installs:
 #   - the cpuset controller delegated to user managers (user@.service drop-in),
 #     so the slots can pin containers with --cpuset-cpus;
@@ -168,6 +170,11 @@ if sudo test -f /etc/gf-runner/app.env && sudo test -f /etc/gf-runner/app.pem; t
     index=$((index + 1))
   done
   say "enabled $slots runner slots"
+  small_labels=$(sudo sh -c '. /etc/gf-runner/app.env; echo "${LABELS_SMALL:-}"')
+  if [ -n "$small_labels" ]; then
+    sudo systemctl --user -M gfci@ enable --now gf-runner@small.service
+    say "enabled the small slot ($small_labels)"
+  fi
 else
   say "slots NOT enabled: put app.env and app.pem in /etc/gf-runner (README.md), then run this again"
 fi

@@ -356,6 +356,21 @@ class TestSlotCpusetClass(unittest.TestCase):
                     sizes.add(len(mine))
                 self.assertEqual(len(sizes), 1, (name, count))
 
+    def test_the_small_slot(self):
+        t = self.TOPOLOGIES
+        # The NUC: no core left over, so the last core, shared with slot 2.
+        self.assertEqual(self.cpuset(t["nuc, siblings n and n+4"], "small", 2), [3, 7])
+        self.assertEqual(self.cpuset(t["siblings adjacent"], "small", 2), [6, 7])
+        # Six cores in two slots leave none; in four slots, two cores over go to it alone.
+        self.assertEqual(self.cpuset(t["no hyperthreads"], "small", 2), [5])
+        self.assertEqual(self.cpuset(t["no hyperthreads"], "small", 4), [4, 5])
+        # Eight cores on two sockets in three slots: the two cores over, every thread of each.
+        two = t["two sockets, core ids repeat"]
+        small = self.cpuset(two, "small", 3)
+        numbered = set().union(*(self.cpuset(two, slot, 3) for slot in (1, 2, 3)))
+        self.assertEqual(len(small), 4)
+        self.assertFalse(set(small) & numbered)
+
     def test_a_slot_outside_the_count_is_not_pinned(self):
         nuc = self.TOPOLOGIES["nuc, siblings n and n+4"]
         self.assertIsNone(self.cpuset(nuc, 3, 2))
