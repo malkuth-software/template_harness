@@ -35,7 +35,8 @@
 # into GF_SLOTS runs. The NUC (4 cores, 8 threads, siblings n and n+4) gives
 # slot 1 CPUs 0,1,4,5 and slot 2 CPUs 2,3,6,7. A slot outside 1..GF_SLOTS, or a
 # host with fewer cores than slots, runs unpinned with --cpus at its share of
-# nproc, and says so. GF_SLOT_CPUSET names the set outright.
+# nproc, and says so. GF_SLOT_CPUSET names the set outright. Rootless pinning needs
+# cpuset delegated to gfci's user manager (bootstrap.sh's user@.service drop-in).
 #
 # Test hooks (never set by the unit): GF_SLOT_MINT names a command that prints
 # an encoded jit config, GF_SLOT_ONCE=1 runs one job and exits.

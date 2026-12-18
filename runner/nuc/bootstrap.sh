@@ -7,6 +7,8 @@
 #   sh runner/nuc/bootstrap.sh [--slots N] [--operator USER] [--gui-forms DIR]
 #
 # It installs the host packages, creates the CI user `gfci`, and installs:
+#   - the cpuset controller delegated to user managers (user@.service drop-in),
+#     so the slots can pin containers with --cpuset-cpus;
 #   - the RAM cache (/srv/gf-cache, persisted to /var/lib/gf-cache);
 #   - the RAM image store (/srv/gf-images, gfci's podman graphroot), loaded at
 #     boot from /var/lib/gf-images/images.tar.zst (gf-images);
@@ -54,9 +56,23 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommen
 say "CI user gfci"
 id gfci >/dev/null 2>&1 || sudo useradd -m -s /bin/bash gfci
 grep -q '^gfci:' /etc/subuid || sudo usermod --add-subuids 200000-265535 --add-subgids 200000-265535 gfci
+# cpuset for the user managers (etc/user-service-delegate.conf), installed before
+# gfci's manager first starts; a running manager without it restarts once.
+sudo install -d -m 0755 /etc/systemd/system/user@.service.d
+if ! cmp -s "$here/etc/user-service-delegate.conf" /etc/systemd/system/user@.service.d/gf-delegate.conf; then
+  sudo install -m 0644 "$here/etc/user-service-delegate.conf" /etc/systemd/system/user@.service.d/gf-delegate.conf
+  sudo systemctl daemon-reload
+fi
 sudo loginctl enable-linger gfci
 uid=$(id -u gfci); gid=$(id -g gfci)
 until [ -d "/run/user/$uid" ]; do sleep 1; done
+controllers="/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service/cgroup.controllers"
+if ! grep -qw cpuset "$controllers" 2>/dev/null; then
+  say "restarting gfci's user manager for the cpuset controller"
+  sudo systemctl restart "user@$uid.service"
+  until [ -d "/run/user/$uid" ]; do sleep 1; done
+  grep -qw cpuset "$controllers" || { echo "bootstrap: gfci's user manager has no cpuset controller ($controllers)" >&2; exit 1; }
+fi
 
 say "RAM cache and RAM image store, persistence, firewall, sysctl"
 sudo install -d -o gfci -g gfci -m 0750 /var/lib/gf-cache /srv/gf-cache /var/lib/gf-images /var/lib/gf-work
