@@ -303,5 +303,66 @@ class TestRouteClass(unittest.TestCase):
         print("routed jobs checked:", count)
 
 
+class TestSlotCpusetClass(unittest.TestCase):
+    """gf-runner-slot's CPU shares over core topologies: every slot gets whole cores (all their hardware
+    threads), the shares are equal and disjoint, and a slot outside the count gets none."""
+
+    def cpuset(self, topology, slot, count):
+        """topology: (cpu, socket, core) rows as lscpu -p prints them; the slot's CPUs, or None."""
+        script = open(os.path.join(HERE, "gf-runner-slot")).read()
+        start = script.index("slot_cpuset() {")
+        function = script[start:script.index("\n}\n", start) + 3]
+        with tempfile.TemporaryDirectory() as directory:
+            lscpu = os.path.join(directory, "lscpu")
+            with open(lscpu, "w") as out:
+                out.write("#!/bin/sh\necho '# CPU,Socket,Core'\n")
+                for row in topology:
+                    out.write("echo '%d,%d,%d'\n" % row)
+            os.chmod(lscpu, 0o755)
+            env = dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"])
+            done = subprocess.run(["bash", "-c", function + 'slot_cpuset "$1" "$2"', "-", str(slot), str(count)],
+                                  capture_output=True, text=True, env=env)
+        if done.returncode != 0:
+            return None
+        return [int(cpu) for cpu in done.stdout.strip().split(",")]
+
+    TOPOLOGIES = {
+        "nuc, siblings n and n+4": [(cpu, 0, cpu % 4) for cpu in range(8)],
+        "siblings adjacent": [(cpu, 0, cpu // 2) for cpu in range(8)],
+        "no hyperthreads": [(cpu, 0, cpu) for cpu in range(6)],
+        "two sockets, core ids repeat": [(cpu, cpu // 8, (cpu % 8) % 4) for cpu in range(16)],
+    }
+
+    def test_the_nuc_split(self):
+        nuc = self.TOPOLOGIES["nuc, siblings n and n+4"]
+        self.assertEqual(self.cpuset(nuc, 1, 2), [0, 1, 4, 5])
+        self.assertEqual(self.cpuset(nuc, 2, 2), [2, 3, 6, 7])
+
+    def test_shares_are_whole_equal_and_disjoint(self):
+        for name, topology in self.TOPOLOGIES.items():
+            core_of = {cpu: (socket, core) for cpu, socket, core in topology}
+            cores = len(set(core_of.values()))
+            for count in range(1, cores + 1):
+                taken = set()
+                sizes = set()
+                for slot in range(1, count + 1):
+                    cpus = self.cpuset(topology, slot, count)
+                    self.assertIsNotNone(cpus, (name, slot, count))
+                    mine = {core_of[cpu] for cpu in cpus}
+                    whole = {cpu for cpu, socket, core in topology if (socket, core) in mine}
+                    self.assertEqual(set(cpus), whole, (name, slot, count))
+                    self.assertFalse(taken & set(cpus), (name, slot, count))
+                    taken |= set(cpus)
+                    sizes.add(len(mine))
+                self.assertEqual(len(sizes), 1, (name, count))
+
+    def test_a_slot_outside_the_count_is_not_pinned(self):
+        nuc = self.TOPOLOGIES["nuc, siblings n and n+4"]
+        self.assertIsNone(self.cpuset(nuc, 3, 2))
+        self.assertIsNone(self.cpuset(nuc, 0, 2))
+        self.assertIsNone(self.cpuset(nuc, 1, 5))
+
+
+
 if __name__ == "__main__":
     unittest.main()

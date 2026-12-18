@@ -27,6 +27,16 @@
 # and its live-job identity: GF_JOB_ID (the container name) and GF_JOB_TOKEN,
 # HMAC(cache.secret, "job\n" + id), which lets it write its own registry entry.
 #
+# CPUs: each slot's containers are pinned (--cpuset-cpus) to an equal share of
+# the physical cores with all their hardware threads, so jobs on two slots never
+# share a core and nproc inside shows the share. The share comes from the slot
+# count (GF_SLOTS, else /etc/gf-runner/slots, which bootstrap.sh --slots writes,
+# else 2) and lscpu's core topology: the cores in order of their first CPU, split
+# into GF_SLOTS runs. The NUC (4 cores, 8 threads, siblings n and n+4) gives
+# slot 1 CPUs 0,1,4,5 and slot 2 CPUs 2,3,6,7. A slot outside 1..GF_SLOTS, or a
+# host with fewer cores than slots, runs unpinned with --cpus at its share of
+# nproc, and says so. GF_SLOT_CPUSET names the set outright.
+#
 # Test hooks (never set by the unit): GF_SLOT_MINT names a command that prints
 # an encoded jit config, GF_SLOT_ONCE=1 runs one job and exits.
 set -euo pipefail
@@ -43,6 +53,32 @@ podman=(${GF_PODMAN:-podman})
 # On stop, end the running container cleanly (an idle runner ignores SIGTERM).
 trap '[ -n "$current" ] && "${podman[@]}" stop -t 10 "$current" >/dev/null 2>&1; exit 0' TERM INT
 slot=${1:?slot}
+slots=${GF_SLOTS:-$(cat /etc/gf-runner/slots 2>/dev/null || echo 2)}
+# slot_cpuset SLOT COUNT: the CPUs of slot SLOT of COUNT (comma list), or exit 1.
+slot_cpuset() {
+  lscpu -p=CPU,SOCKET,CORE | awk -F, -v slot="$1" -v count="$2" '
+    BEGIN { n = 0; m = 0 }
+    /^#/ { next }
+    { key = $2 ":" $3; if (!(key in seen)) { seen[key] = 1; cores[n++] = key } core_of[m] = key; cpu[m] = $1; m++ }
+    END {
+      per = int(n / count)
+      if (count < 1 || per < 1 || slot < 1 || slot > count) exit 1
+      for (i = (slot - 1) * per; i < slot * per; i++) mine[cores[i]] = 1
+      out = ""
+      for (j = 0; j < m; j++) if (core_of[j] in mine) out = out (out == "" ? "" : ",") cpu[j]
+      print out
+    }'
+}
+if [ -n "${GF_SLOT_CPUSET:-}" ]; then
+  cpu_args=(--cpuset-cpus "$GF_SLOT_CPUSET")
+elif cpuset=$(slot_cpuset "$slot" "$slots") && [ -n "$cpuset" ]; then
+  cpu_args=(--cpuset-cpus "$cpuset")
+else
+  share=$(( $(nproc) / (slots > 0 ? slots : 1) ))
+  cpu_args=(--cpus "$(( share > 0 ? share : 1 ))")
+  echo "slot $slot: not one of $slots slots on this core topology; running unpinned with ${cpu_args[*]}"
+fi
+echo "slot $slot of $slots: ${cpu_args[*]}"
 [ -n "${GF_SLOT_MINT:-}" ] || . /etc/gf-runner/app.env
 . "${GF_JIT_LIB:-/usr/local/lib/gf-runner/gf-jit.sh}"
 job_token() { printf 'job\n%s' "$1" | openssl dgst -sha256 -hmac "$(cat "$secret_file")" -r | cut -d' ' -f1; }
@@ -77,7 +113,7 @@ while :; do
   status=$(mktemp)
   (
     rc=0
-    "${podman[@]}" run --rm --init --name "$name" --cpus 4 --memory 24g --pids-limit 8192 \
+    "${podman[@]}" run --rm --init --name "$name" "${cpu_args[@]}" --memory 24g --pids-limit 8192 \
       -e GF_JOB_ID="$name" -e GF_JOB_TOKEN="$(job_token "$name")" \
       -v "$work:/home/runner/actions-runner/_work" \
       -v "$ccache:/gf-cache/ccache" \

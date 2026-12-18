@@ -6,7 +6,7 @@ only caches and images, which are rebuilt from here.
 
 ## What it runs
 
-- **Runner slots:** `gf-runner@N` user units of the CI user `gfci`. Each slot runs `gf-runner-slot`: it mints a just-in-time registration through a GitHub App, runs exactly one job in a fresh rootless podman container from `gf-ci-runner-cache:24.04`, and repeats. A container that fails to start deletes its registration. A job that fails and holds (see "Live jobs") keeps its container, and the slot starts the next runner beside it.
+- **Runner slots:** `gf-runner@N` user units of the CI user `gfci`. Each slot runs `gf-runner-slot`: it mints a just-in-time registration through a GitHub App, runs exactly one job in a fresh rootless podman container from `gf-ci-runner-cache:24.04`, and repeats. A container that fails to start deletes its registration. A job that fails and holds (see "Live jobs") keeps its container, and the slot starts the next runner beside it. Each slot pins its containers (`--cpuset-cpus`) to an equal share of whole physical cores, derived from the slot count (`bootstrap.sh --slots`, kept in `/etc/gf-runner/slots`) and `lscpu`'s core topology; on the NUC, slot 1 takes CPUs 0,1,4,5 and slot 2 takes 2,3,6,7.
 - **Containers** run without user-namespace remapping (no `--userns=keep-id`, which copies every image layer per mapping). The writable mounts belong to the container's runner, uid 1001 inside and a subuid outside, through `podman unshare chown`:
   - `/home/runner/actions-runner/_work`: a per-job directory under `/var/lib/gf-work`, on disk (not in the RAM image store, and not charged to the container's memory limit), removed when the container ends;
   - `/gf-cache/ccache`: the shared compiler cache, `/srv/gf-cache/ccache`;

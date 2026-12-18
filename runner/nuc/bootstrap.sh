@@ -91,6 +91,8 @@ as_gfci podman unshare chown -R 1001:1001 /srv/gf-cache/ccache /srv/gf-toolcache
 
 say "runner identity directory"
 sudo install -d -o gfci -g gfci -m 0750 /etc/gf-runner
+# The slot count; each slot derives its CPU share from it (gf-runner-slot).
+echo "$slots" | sudo -u gfci tee /etc/gf-runner/slots >/dev/null
 [ -f /etc/gf-runner/cache.secret ] ||
   sudo -u gfci sh -c 'umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n" > /etc/gf-runner/cache.secret'
 
