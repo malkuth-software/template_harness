@@ -150,7 +150,7 @@ coordination files). What it needed:
     differ).
 - **Fetch third-party sources once,** at their pins, and link them into
   every workspace. Fetch everything the install step reads, not only what
-  the compiler reads (GUI.Forms' install copies miniaudio's `LICENSE`).
+  the compiler reads (an install may copy a dependency's `LICENSE`).
 
 ## 7. Agents
 

@@ -548,7 +548,7 @@ python3 template_harness/harness/lockstep.py status
 ```
 
 `--seed` copies the untracked sources that a build reads
-(`third_party/harfbuzz`, `freetype`, `libunibreak` and `miniaudio`) from
+(`third_party/harfbuzz`, `freetype` and `libunibreak`) from
 trees that already have them, so the first build downloads nothing.
 GUI.Forms' fetch scripts still fetch any pinned revision that the seeds do
 not have.

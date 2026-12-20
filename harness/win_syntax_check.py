@@ -53,7 +53,6 @@ test that it is defined).
 from __future__ import annotations
 
 import argparse
-import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import json
@@ -1177,32 +1176,6 @@ def tracked_names(repositories: list[Path]) -> set[str]:
     return names
 
 
-def miniaudio_pin(gui_forms: Path) -> str | None:
-    """The SHA-256 of miniaudio.h (LF line ends) that GUI.Forms' cmake/Audio.cmake pins."""
-    found: re.Match[str] | None = re.search(r'_gui_audio_hash STREQUAL "([0-9a-f]{64})"',
-                                            read_text(gui_forms / 'cmake/Audio.cmake'))
-    return found.group(1) if found else None
-
-
-def local_miniaudio(gui_forms: Path, build_root: Path | None) -> Path | None:
-    """A miniaudio tree here at GUI.Forms' pin, never downloaded: the
-    checkout's third_party/miniaudio (as a source SDK and CI hold it), else the
-    Mac build's FetchContent copy. Checked against the pinned header digest."""
-    pin: str | None = miniaudio_pin(gui_forms)
-    candidates: list[Path] = [gui_forms / 'third_party/miniaudio']
-    if build_root is not None:
-        candidates.append(build_root / '_deps/gui_forms_miniaudio-src')
-    candidate: Path
-    for candidate in candidates:
-        header: Path = candidate / 'miniaudio.h'
-        if not header.is_file():
-            continue
-        digest: str = hashlib.sha256(read_text(header).replace('\r\n', '\n').encode('utf-8')).hexdigest()
-        if pin is None or digest == pin:
-            return candidate
-    return None
-
-
 def read_text(path: Path) -> str:
     try:
         return path.read_text(encoding='utf-8', errors='replace')
@@ -1564,13 +1537,6 @@ def check(arguments: argparse.Namespace) -> int:
             pattern, _, local = rule_text.partition('=')
             locations[f'user:{index}'] = [Path(local).resolve().as_posix()]
             rules.append(Rule(pattern, f'user:{index}'))
-        # miniaudio is fetched, not tracked: a local copy at the pin, after --map.
-        if gui_forms is not None:
-            build_root: Path | None = arguments.generated.resolve().parent if arguments.generated else None
-            miniaudio: Path | None = local_miniaudio(gui_forms, build_root)
-            if miniaudio is not None and miniaudio != gui_forms / 'third_party/miniaudio':
-                locations['miniaudio'] = [miniaudio.as_posix()]
-                rules.append(Rule(r'.*/third_party/miniaudio', 'miniaudio'))
         windows = True
         if arguments.log is not None:
             log_text: str = read_text(arguments.log)
