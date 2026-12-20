@@ -62,11 +62,13 @@ jobs:
         include:
           - runner: windows-2022
             platform: windows-x64
-            shell: 'msys2 {0}'
+            shell: bash
           - runner: macos-15
             platform: macos-arm64
             shell: bash
-          - runner: ubuntu-24.04
+          # Linux x86-64 on the runner LINUX_X64_RUNNER names (a self-hosted label) for pushes and
+          # same-repository pull requests; GitHub's ubuntu-24.04 when unset or from a fork.
+          - runner: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || 'ubuntu-24.04' }}
             platform: linux-x64
             shell: bash
           - runner: ubuntu-24.04-arm

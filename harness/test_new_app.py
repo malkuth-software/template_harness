@@ -12,6 +12,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -167,6 +168,19 @@ class TemplateTests(unittest.TestCase):
         workflow: str = (app / '.github/workflows/ci.yml').read_text(encoding='utf-8')
         self.assertEqual(workflow.count('@' + HARNESS_COMMIT), 3)
         self.assertIn('${{ matrix.runner }}', workflow)
+        self.assertNotIn('msys2', workflow)
+        self.assertIn("vars.LINUX_X64_RUNNER || 'ubuntu-24.04'", workflow)
+        # GUI.Forms ids are dot-separated lowercase dash segments, checked at compile time; an id made from the
+        # snake_case name (paint_box.root) does not compile, so every id in the app takes the dashed name.
+        segment: str = r'[a-z0-9]+(?:-[a-z0-9]+)*'
+        valid: re.Pattern[str] = re.compile(segment + r'(?:\.' + segment + r')*')
+        identifiers: list[str] = []
+        for path in sorted(app.rglob('*.cpp')) + sorted(app.rglob('*.hpp')):
+            identifier: str
+            for identifier in re.findall(r'StableId\("([^"]*)"\)', path.read_text(encoding='utf-8')):
+                identifiers.append(identifier)
+                self.assertTrue(valid.fullmatch(identifier), identifier + ' in ' + str(path))
+        self.assertIn('paint-box.root', identifiers)
         self.assertIn('namespace paint_box {', (app / 'src/greeter.hpp').read_text(encoding='utf-8'))
         self.assertIn('options.title = "Paint Box";', (app / 'src/main.cpp').read_text(encoding='utf-8'))
         self.assertIn("/ 'paint-box'", (app / 'ci_build.py').read_text(encoding='utf-8'))
