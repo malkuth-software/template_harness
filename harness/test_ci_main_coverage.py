@@ -309,6 +309,9 @@ def first_line(step: str) -> str:
 
 
 SKIP: str = "if: ${{ !cancelled() && needs.coverage.outputs.covered != 'true' }}"
+# harness-native.yml's jobs run in a CI freeze (org variable CI_FREEZE=1)
+# only on ubuntu-24.04, the runner the self-hosted NUC takes.
+FROZEN_OUT: str = "(vars.CI_FREEZE != '1' || inputs.runner == 'ubuntu-24.04')"
 OBJECTS_SAVE_KEY: str = ('${{ steps.project.outputs.name }}-objects-v1-${{ inputs.platform }}-'
                          '${{ steps.compiler.outputs.identity }}-')
 INSTALLS_KEY: str = ('${{ steps.project.outputs.name }}-installs-v1-${{ inputs.platform }}-'
@@ -405,7 +408,8 @@ class WorkflowTests(unittest.TestCase):
         main_cache: str = job_text(self.native, 'main-cache')
         runtime: str = job_text(self.native, 'runtime')
         build: str = job_text(self.native, 'build')
-        self.assertIn("    if: inputs.main_cache_run != ''\n", main_cache)
+        # Each job's condition ends with the CI freeze's term (FROZEN_OUT).
+        self.assertIn("    if: inputs.main_cache_run != '' && " + FROZEN_OUT + "\n", main_cache)
         # A called job asking for more than a caller grants fails every caller's run at start.
         self.assertNotIn('    permissions:', main_cache)
         self.assertNotIn('    permissions:', runtime)
@@ -414,7 +418,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("needs.main-cache.outputs.handed != 'true'", runtime)
         self.assertIn('    needs: [main-cache, runtime]\n', build)
         self.assertIn("    if: ${{ !cancelled() && needs.main-cache.outputs.handed != 'true' && "
-                      "needs.runtime.result != 'failure' }}\n", build)
+                      "needs.runtime.result != 'failure' && " + FROZEN_OUT + " }}\n", build)
 
     def test_only_the_runtime_job_builds_the_runtime(self) -> None:
         runtime: str = job_text(self.native, 'runtime')
