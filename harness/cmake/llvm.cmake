@@ -89,7 +89,23 @@ if(NOT DEFINED CMAKE_PROJECT_INCLUDE)
     set(CMAKE_PROJECT_INCLUDE "${CMAKE_CURRENT_LIST_DIR}/llvm-check-linker.cmake")
 endif()
 
-if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
+    # A Haiku target (llvm-haiku-x64.cmake): the C++ runtime is the
+    # system's own, libstdc++ from Haiku's gcc package, which libbe and the
+    # other kits are built against; no harness runtime is read. Shared, as
+    # Haiku links it.
+    # Haiku links every program as a shared object (clang's Haiku driver
+    # passes -shared for an executable), so every object, an executable's
+    # too, is compiled -fPIC (and a position-independent target's -fPIE is
+    # -fPIC there: template_harness harness/cmake/llvm-haiku-rules.cmake).
+    set(CMAKE_C_FLAGS_INIT "-fPIC")
+    set(CMAKE_CXX_FLAGS_INIT "-fPIC -stdlib=libstdc++")
+    set(_harness_link "${_harness_use_lld}")
+    set(HARNESS_STATIC_CXX_RUNTIME OFF CACHE BOOL "The C++ runtime is linked statically (harness/cmake/llvm.cmake)" FORCE)
+    set(CMAKE_EXE_LINKER_FLAGS_INIT "${_harness_link}")
+    set(CMAKE_SHARED_LINKER_FLAGS_INIT "${_harness_link}")
+    set(CMAKE_MODULE_LINKER_FLAGS_INIT "${_harness_link}")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
     # A FreeBSD target (llvm-freebsd-target.cmake), from any host: the C++
     # runtime is the FreeBSD system's own, libc++ over libcxxrt in the
     # sysroot, which every FreeBSD has in /usr/lib and /lib; no harness
