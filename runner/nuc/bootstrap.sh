@@ -6,7 +6,11 @@
 #
 #   sh runner/nuc/bootstrap.sh [--slots N] [--operator USER] [--gui-forms DIR]
 #
+# The small slot (gf-runner@small) is enabled when app.env sets LABELS_SMALL.
+#
 # It installs the host packages, creates the CI user `gfci`, and installs:
+#   - the cpuset controller delegated to user managers (user@.service drop-in),
+#     so the slots can pin containers with --cpuset-cpus;
 #   - the RAM cache (/srv/gf-cache, persisted to /var/lib/gf-cache);
 #   - the RAM image store (/srv/gf-images, gfci's podman graphroot), loaded at
 #     boot from /var/lib/gf-images/images.tar.zst (gf-images);
@@ -54,9 +58,23 @@ sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommen
 say "CI user gfci"
 id gfci >/dev/null 2>&1 || sudo useradd -m -s /bin/bash gfci
 grep -q '^gfci:' /etc/subuid || sudo usermod --add-subuids 200000-265535 --add-subgids 200000-265535 gfci
+# cpuset for the user managers (etc/user-service-delegate.conf), installed before
+# gfci's manager first starts; a running manager without it restarts once.
+sudo install -d -m 0755 /etc/systemd/system/user@.service.d
+if ! cmp -s "$here/etc/user-service-delegate.conf" /etc/systemd/system/user@.service.d/gf-delegate.conf; then
+  sudo install -m 0644 "$here/etc/user-service-delegate.conf" /etc/systemd/system/user@.service.d/gf-delegate.conf
+  sudo systemctl daemon-reload
+fi
 sudo loginctl enable-linger gfci
 uid=$(id -u gfci); gid=$(id -g gfci)
 until [ -d "/run/user/$uid" ]; do sleep 1; done
+controllers="/sys/fs/cgroup/user.slice/user-$uid.slice/user@$uid.service/cgroup.controllers"
+if ! grep -qw cpuset "$controllers" 2>/dev/null; then
+  say "restarting gfci's user manager for the cpuset controller"
+  sudo systemctl restart "user@$uid.service"
+  until [ -d "/run/user/$uid" ]; do sleep 1; done
+  grep -qw cpuset "$controllers" || { echo "bootstrap: gfci's user manager has no cpuset controller ($controllers)" >&2; exit 1; }
+fi
 
 say "RAM cache and RAM image store, persistence, firewall, sysctl"
 sudo install -d -o gfci -g gfci -m 0750 /var/lib/gf-cache /srv/gf-cache /var/lib/gf-images /var/lib/gf-work
@@ -91,6 +109,8 @@ as_gfci podman unshare chown -R 1001:1001 /srv/gf-cache/ccache /srv/gf-toolcache
 
 say "runner identity directory"
 sudo install -d -o gfci -g gfci -m 0750 /etc/gf-runner
+# The slot count; each slot derives its CPU share from it (gf-runner-slot).
+echo "$slots" | sudo -u gfci tee /etc/gf-runner/slots >/dev/null
 [ -f /etc/gf-runner/cache.secret ] ||
   sudo -u gfci sh -c 'umask 077; head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n" > /etc/gf-runner/cache.secret'
 
@@ -150,6 +170,11 @@ if sudo test -f /etc/gf-runner/app.env && sudo test -f /etc/gf-runner/app.pem; t
     index=$((index + 1))
   done
   say "enabled $slots runner slots"
+  small_labels=$(sudo sh -c '. /etc/gf-runner/app.env; echo "${LABELS_SMALL:-}"')
+  if [ -n "$small_labels" ]; then
+    sudo systemctl --user -M gfci@ enable --now gf-runner@small.service
+    say "enabled the small slot ($small_labels)"
+  fi
 else
   say "slots NOT enabled: put app.env and app.pem in /etc/gf-runner (README.md), then run this again"
 fi
