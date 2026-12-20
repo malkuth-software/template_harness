@@ -168,7 +168,12 @@ def freebsd_options(arch: str) -> list[str]:
         '-DLLVM_ENABLE_PER_TARGET_RUNTIME_DIR=OFF',
         '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
         '-DLIBCXX_ENABLE_SHARED=OFF', '-DLIBCXXABI_ENABLE_SHARED=OFF', '-DLIBUNWIND_ENABLE_SHARED=OFF',
-        '-DLIBCXX_CXX_ABI=libcxxabi']
+        '-DLIBCXX_CXX_ABI=libcxxabi',
+        # FreeBSD's libc has clock_gettime and dladdr: without these the
+        # sysroot's librt and libdl stubs pass the runtimes' library checks and
+        # the archives name rt and dl as dependent libraries, which lld turns
+        # into DT_NEEDED entries a stripped base (the Pi appliance) lacks.
+        '-DLIBCXX_HAS_RT_LIB=NO', '-DLIBUNWIND_HAS_DL_LIB=NO', '-DLIBCXXABI_HAS_DL_LIB=NO']
     return result
 
 
