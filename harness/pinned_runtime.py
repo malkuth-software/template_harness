@@ -174,7 +174,7 @@ def fetch_asset(pin: RuntimePin, root: Path, gh: str, url: str) -> Path:
 
 def payload_of(directory: str, prefix: Path) -> dict[str, str]:
     """The payload hashes of a runtime prefix, by its manifest module."""
-    if directory == runtime_recipe.MACOS_DIRECTORY:
+    if runtime_recipe.is_macos_directory(directory):
         return macos_runtime_manifest.payload_hashes(prefix)
     return linux_runtime_manifest.payload_hashes(prefix)
 
@@ -218,7 +218,7 @@ def install(pin: RuntimePin, prefix: Path, root: Path, gh: str, url: str) -> Pat
 
 def asset_name(directory: str) -> str:
     """The release asset of a runtime: its directory name, with the macOS architecture added."""
-    if directory == runtime_recipe.MACOS_DIRECTORY:
+    if runtime_recipe.is_macos_directory(directory):
         return directory + '-' + runtime_recipe.MACOS_ARCHITECTURE + '.tar.xz'
     return directory + '.tar.xz'
 

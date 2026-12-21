@@ -15,7 +15,6 @@ edges (test_watchdog_tests.cpp with the precompile header, fail_fast_tests.cpp
 without), Ninja's progress lines included.
 """
 from __future__ import annotations
-import hashlib
 import io
 import json
 import os
@@ -743,14 +742,14 @@ class EnvironmentGapTests(unittest.TestCase):
             check.Job(f'/s/{index}.cpp', self.failing('gallery_form_pages_form.hpp'), '_WIN32',
                       missing_directories=['/no/such/gui_forms_forms'])
             for index in range(3)]
-        jobs.append(check.Job('/s/audio.cpp', self.failing('miniaudio.h'), '_WIN32',
-                              missing_directories=['/no/such/third_party/miniaudio']))
+        jobs.append(check.Job('/s/text.cpp', self.failing('hb.h'), '_WIN32',
+                              missing_directories=['/no/such/third_party/harfbuzz']))
         with unittest.mock.patch('sys.stdout', new_callable=io.StringIO) as printed:
             status: int = check.run_jobs(jobs, self.root / 'w', 2, 10, {'tracked.hpp'})
         self.assertEqual(status, 2)
         text: str = printed.getvalue()
         self.assertIn('generated or fetched header missing: gallery_form_pages_form.hpp (3 files)', text)
-        self.assertIn('generated or fetched header missing: miniaudio.h (1 files)', text)
+        self.assertIn('generated or fetched header missing: hb.h (1 files)', text)
         self.assertNotIn('Findings', text)
         self.assertIn('0 of 4 files on their own lines failed', text)
 
@@ -763,7 +762,7 @@ class EnvironmentGapTests(unittest.TestCase):
         self.assertEqual(check.run_jobs([tracked, mapped], self.root / 'w', 2, 10, {'tracked.hpp'}), 1)
 
     def test_real_findings_win_over_notes(self) -> None:
-        gap: check.Job = check.Job('/s/a.cpp', self.failing('miniaudio.h'), '_WIN32', missing_directories=['/x'])
+        gap: check.Job = check.Job('/s/a.cpp', self.failing('hb.h'), '_WIN32', missing_directories=['/x'])
         real: check.Job = check.Job('/s/b.cpp', ['false'], '_WIN32')
         self.assertEqual(check.run_jobs([gap, real], self.root / 'w', 2, 10, set()), 1)
 
@@ -774,21 +773,6 @@ class EnvironmentGapTests(unittest.TestCase):
                          ['/mac/build/gui_forms_forms'])
         self.assertEqual(paths.map('D:/a/gui_forms/gui_forms/.build/native-windows-x64/gui-forms/generated/x'),
                          ['/mac/build/generated/x'])
-
-    def test_local_miniaudio_needs_the_pinned_header(self) -> None:
-        gui_forms: Path = self.root / 'gui_forms'
-        build: Path = self.root / 'build'
-        fetched: Path = build / '_deps/gui_forms_miniaudio-src'
-        fetched.mkdir(parents=True)
-        (gui_forms / 'cmake').mkdir(parents=True)
-        header: str = '// miniaudio\r\nint x;\r\n'
-        digest: str = hashlib.sha256(header.replace('\r\n', '\n').encode('utf-8')).hexdigest()
-        (gui_forms / 'cmake/Audio.cmake').write_text(f'if(NOT _gui_audio_hash STREQUAL "{digest}")\n', encoding='utf-8')
-        (fetched / 'miniaudio.h').write_bytes(header.encode('utf-8'))
-        self.assertEqual(check.local_miniaudio(gui_forms, build), fetched)
-        self.assertIsNone(check.local_miniaudio(gui_forms, None))
-        (fetched / 'miniaudio.h').write_text('// another version\n', encoding='utf-8')
-        self.assertIsNone(check.local_miniaudio(gui_forms, build))
 
 
 if __name__ == '__main__':

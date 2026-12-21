@@ -164,14 +164,18 @@ on:
         default: ''
 permissions:
   contents: read
+# Runners: Linux x64 (runner ubuntu-24.04) runs on the self-hosted NUC, the
+# label in the org variable LINUX_X64_RUNNER, for a same-repository event; a
+# fork's pull request, or an unset variable, keeps GitHub's ubuntu-24.04.
+# The CI freeze (org variable CI_FREEZE=1) skips every other runner's jobs.
 jobs:
   # A covered push to main: the pull request's compiler cache goes into main's
   # scope under the key build saves (its prefix from the pull request's keys,
   # then this commit), when main's scope already holds the installs that run
   # used. handed=true skips build; anything else leaves build to run.
   main-cache:
-    if: inputs.main_cache_run != ''
-    runs-on: ${{ inputs.runner }}
+    if: inputs.main_cache_run != '' && (vars.CI_FREEZE != '1' || inputs.runner == 'ubuntu-24.04')
+    runs-on: ${{ inputs.runner == 'ubuntu-24.04' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || inputs.runner }}
     timeout-minutes: 15
     # No permissions block: a called job may not ask for more than its caller
     # grants, and a product calling without these inputs grants no actions:
@@ -278,8 +282,9 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.main-cache.outputs.handed != 'true'
       && ((startsWith(inputs.platform, 'macos-') && inputs.macos_runtimes)
-      || (startsWith(inputs.platform, 'linux-') && inputs.linux_runtimes)) }}
-    runs-on: ${{ inputs.runner }}
+      || (startsWith(inputs.platform, 'linux-') && inputs.linux_runtimes))
+      && (vars.CI_FREEZE != '1' || inputs.runner == 'ubuntu-24.04') }}
+    runs-on: ${{ inputs.runner == 'ubuntu-24.04' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || inputs.runner }}
     timeout-minutes: 20
     outputs:
       key: ${{ steps.name.outputs.key }}
@@ -460,8 +465,8 @@ jobs:
           key: ${{ steps.name.outputs.key }}
   build:
     needs: [main-cache, runtime]
-    if: ${{ !cancelled() && needs.main-cache.outputs.handed != 'true' && needs.runtime.result != 'failure' }}
-    runs-on: ${{ inputs.runner }}
+    if: ${{ !cancelled() && needs.main-cache.outputs.handed != 'true' && needs.runtime.result != 'failure' && (vars.CI_FREEZE != '1' || inputs.runner == 'ubuntu-24.04') }}
+    runs-on: ${{ inputs.runner == 'ubuntu-24.04' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || inputs.runner }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     env:
       # macOS builds use the macOS 15 SDK (owner ruling, 2026-12-04); the image's

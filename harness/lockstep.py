@@ -31,7 +31,7 @@ init      clones the repository (--repository, default
           detached, and creates the cache directories. --reference borrows
           objects from a local clone while cloning (--dissociate, so nothing
           stays shared). --seed copies the untracked third-party sources a
-          build reads (third_party/harfbuzz, freetype, libunibreak, miniaudio)
+          build reads (third_party/harfbuzz, freetype and libunibreak)
           from a GUI.Forms checkout or source SDK that has them, so the first
           build fetches nothing; GUI.Forms' fetch scripts still fetch a
           revision the clone pins and the seed lacks. Re-running init on an
@@ -119,7 +119,7 @@ LOCK_NAME: str = '.lockstep.lock'
 RECORD_SCHEMA: int = 1
 TARGETS: tuple[str, ...] = ('windows-x64', 'windows-arm64', 'macos-arm64', 'linux-x64', 'linux-arm64')
 # The untracked sources a build reads, which init can copy from a seed.
-SEEDED_SOURCES: tuple[str, ...] = ('harfbuzz', 'freetype', 'libunibreak', 'miniaudio')
+SEEDED_SOURCES: tuple[str, ...] = ('harfbuzz', 'freetype', 'libunibreak')
 # The fields that decide whether an install is the one wanted.
 RECORD_KEY: tuple[str, ...] = ('commit', 'target', 'toolchain_identity', 'features')
 # build_sdk.py's feature set: every optional component, so one install serves every product.

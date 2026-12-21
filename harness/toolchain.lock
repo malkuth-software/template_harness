@@ -99,6 +99,38 @@ bytes = 1103662193
 [linux_llvm.bindings]
 commit = "6532c21545b74e8dbc62183785d397da73e2442e"
 
+# [freebsd_sysroot."<arch>"] pin the FreeBSD base every FreeBSD cross build
+# compiles and links against (harness/freebsd_sysroot.py,
+# harness/cmake/llvm-freebsd-target.cmake; owner, 2026-12-15: FreeBSD as a
+# GUI.Forms and STXlib target, the Raspberry Pi 4 the first BSD host). The
+# sources are STXlib's appliance artefacts on the M4, never FreeBSD's
+# release images: the arm64 sysroot tarball the appliance build made, with
+# its .sha256 beside it, and the amd64 base.txz its image build checked
+# against the release MANIFEST (appliance/amd64/MANIFEST, "base.txz <sha256>
+# ..."). The build host copies the file from source over ssh; nothing is
+# fetched from the network. release: the FreeBSD release the triple names
+# (x86_64-unknown-freebsd15.2); build: the release build the files are;
+# members: the top-level paths unpacked from the archive.
+[freebsd_sysroot."arm64"]
+release = "15.2"
+build = "15.2-BETA1"
+triple = "aarch64-unknown-freebsd15.2"
+source = "m4mini:/Volumes/Storage/stxlib_workers/appliance/sysroot/15.2-BETA1-aarch64-dyn.tar.gz"
+asset = "15.2-BETA1-aarch64-dyn.tar.gz"
+sha256 = "5b15608ded068975bdf9f0cb40959fa15ad608f7b2f35ec5d1601c141420a9af"
+bytes = 147793920
+members = ["lib", "usr/include", "usr/lib"]
+
+[freebsd_sysroot."x64"]
+release = "15.2"
+build = "15.2-BETA1"
+triple = "x86_64-unknown-freebsd15.2"
+source = "m4mini:/Volumes/Storage/stxlib_workers/appliance/amd64/base.txz"
+asset = "base.txz"
+sha256 = "e009d0ed7ad4aa293f0397ee6c80f7096c0b3f53b276821f9ffddc9bb29cb846"
+bytes = 166373148
+members = ["lib", "usr/include", "usr/lib"]
+
 # [toolchain."<host>"] pin our own LLVM package per host: llvm-23.1.7-gf1,
 # built from llvmorg-23.1.7 plus the series in malkuth-software/toolchain-cache
 # llvm/23.1.7/ (owner, 2026-12-06: built packages CI imports from the

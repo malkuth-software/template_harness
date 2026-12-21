@@ -23,6 +23,11 @@ harness/linux_llvm.py).
    environment's, else the one the SDK carries (llvm-runtime/).
 3. The tree is built, and ctest runs its tests (the form's test, and the
    start test when the SDK has a native host; on Linux it needs DISPLAY).
+   With the native host comes {{app}}_application_identity, which checks
+   the app's identity where the build put it: on Windows the executable's
+   icon group 1, VERSIONINFO and manifest (llvm-readobj --coff-resources),
+   on macOS the bundle's Info.plist and the .icns it names, on Linux the
+   .desktop file and icon sizes the install takes.
 
 --gui-forms-prefix DIR replaces step 1: the build uses the GUI.Forms
 installed at DIR, such as the local lockstep build's
