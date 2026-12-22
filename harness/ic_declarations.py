@@ -1424,7 +1424,13 @@ def result_lines(clause: Node, limit: int) -> list[str]:
 
 
 def const_parameter(type_name: str) -> str:
-    """A predicate parameter's type: const, once (a declared `const T*` already is)."""
+    """A predicate parameter's type: const, once (a declared `const T*` already is).
+
+    A pointer to a pointer gains it on the inner pointer: `T**` converts to
+    `T* const*`, never to `const T**`.
+    """
+    if type_name.endswith('**'):
+        return type_name[:-1] + ' const*'
     if type_name.startswith('const '):
         return type_name
     return 'const ' + type_name
