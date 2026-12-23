@@ -673,6 +673,9 @@ the application. A Debian package's dependencies come from the program and
 the target's sysroot, so any host can work them out. The build stops when the
 tapeout is missing, and it fails when
 Ninja's log names a source of GUI.Forms, stx or STXlib.
+For macOS it also reads every finished program's imports, with
+`--no-package` too: it fails on a system symbol that STXlib's table lacks,
+and on one newer than the minimum system that is not a weak import.
 
 **A macOS application** is compiled, linked, packaged and signed on any
 building host. The entry holds STXlib's generated declarations of Apple's

@@ -16,6 +16,7 @@ from unittest import mock
 
 import harness_testing
 import tapeout
+import macos_worker
 import tapeout_app
 from tapeout_store import (CONTENT_NAME, RECORD_NAME, Client, Store, StoreError, pack, problems_of, read_record,
                            split_location, write_record)
@@ -686,6 +687,33 @@ class MacosTests(Scratch):
             with self.subTest(fields=fields), self.assertRaisesRegex(tapeout.TapeoutError, message):
                 self.check(**fields)
 
+    def test_a_program_imports_only_known_symbols_of_the_minimum_system(self) -> None:
+        known: dict[str, str] = {'_stat': '/usr/lib/libSystem.B.dylib', '_new_wait': '/usr/lib/libSystem.B.dylib'}
+        lines: dict[str, str] = {
+            '                 (undefined) external _stat (from libSystem)': '',
+            '                 (undefined) weak external _new_wait (from libSystem)': '',
+            '                 (undefined) external _new_wait (from libSystem)': '_new_wait is newer than',
+            '                 (undefined) external _mystery (from libSystem)': '_mystery is not in the table',
+            '0000000100000000 (__TEXT,__text) external _main': ''}
+        line: str
+        problem: str
+        for line, problem in lines.items():
+            with self.subTest(line=line):
+                found: list[str] = tapeout_app.macos_import_problems(line + '\n', known, {'_new_wait'})
+                self.assertEqual(len(found), 1 if problem else 0)
+                self.assertTrue(not problem or found[0].startswith(problem))
+
+    def test_only_finished_programs_are_read(self) -> None:
+        head: bytes = macos_worker.MACH_O_64 + bytes(8)
+        name: str
+        data: bytes
+        for name, data in (('A.app/Contents/MacOS/A', head + tapeout_app.MH_EXECUTE), ('tool', head + tapeout_app.MH_EXECUTE),
+                           ('a.o', head + b'\x01\x00\x00\x00'), ('CMakeFiles/probe', head + tapeout_app.MH_EXECUTE),
+                           ('notes.txt', b'text')):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_bytes(data)
+        self.assertEqual([path.name for path in tapeout_app.macos_programs(self.root)], ['A', 'tool'])
+
     def test_an_entry_holds_all_the_toolchain_file_of_a_build_names(self) -> None:
         work: Path = self.root / 'work'
         content: Path = self.root / 'content'
@@ -704,7 +732,7 @@ class MacosTests(Scratch):
         tapeout.assemble_sdk(mock.Mock(), spec, work, content)
         stxlib: Path = content / 'toolchain/stxlib'
         self.assertTrue((stxlib / 'src/hosted/macos/api/include/stxmac/system.h').is_file())
-        self.assertFalse((stxlib / 'src/hosted/macos/api/facts.json').exists())
+        self.assertTrue((stxlib / 'src/hosted/macos/api/facts.json').is_file())
         text: str = tapeout_app.toolchain_text('macos-arm64', content, Path('/llvm/bin'), None)
         self.assertIn(f'include([==[{(stxlib / "cmake/macos-from-linux.cmake").as_posix()}]==])', text)
         self.assertIn(f'set(STXMAC_RUNTIMES_PREFIX [==[{(content / "runtime").as_posix()}]==])', text)

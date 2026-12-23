@@ -65,7 +65,7 @@ CONFIG_VARIABLE: str = 'HARNESS_TAPEOUT_CONFIG'
 CONFIG_SCHEMA: int = 1
 # Raised when this file changes what an entry holds or how it is built, in a
 # way the source trees do not show.
-RECIPE: int = 1
+RECIPE: int = 2
 FEATURES: str = 'all'
 TARGETS: tuple[str, ...] = ('linux-x64', 'linux-arm64', 'macos-arm64', 'windows-x64', 'windows-arm64')
 PARTS: tuple[str, ...] = ('sdk', 'tools')
@@ -95,6 +95,7 @@ KEPT_VARIABLES: tuple[str, ...] = ('HARNESS_TOOLCHAIN_CACHE', 'HARNESS_MACOS_SDK
 MACOS_FILES: tuple[tuple[str, str], ...] = (('.', 'LICENSE*'), ('cmake', 'macos-from-linux*.cmake'),
                                             ('tools/macos_api', 'link_by_name.py'),
                                             ('src/hosted/macos/api', 'install_names.json'),
+                                            ('src/hosted/macos/api', 'facts.json'),
                                             ('src/hosted/macos/api', 'GENERATION.json'))
 MACOS_FOLDERS: tuple[str, ...] = ('src/hosted/macos/api/include', 'src/hosted/macos/api/frameworks')
 CONFIGURED_SUFFIXES: tuple[str, ...] = ('.cmake', '.pc', '.json', '.toml')

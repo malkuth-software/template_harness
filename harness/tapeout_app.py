@@ -39,6 +39,7 @@ import sys
 from typing import Any
 
 import macos_package
+from macos_worker import MACH_O_64
 import tapeout
 from tapeout import TapeoutError
 from tapeout_store import StoreError, read_record
@@ -56,6 +57,8 @@ FETCHED_TOOLKIT: tuple[str, ...] = ('gui_forms', 'stx')
 # Names this folder to the applications' scripts: their in-house build finds this module through it, and their
 # macOS packagers the audit beside it.
 FOLDER_VARIABLE: str = 'HARNESS_TAPEOUT_TOOLS'
+# A Mach-O file's type (bytes 12 to 15): a program.
+MH_EXECUTE: bytes = b'\x02\x00\x00\x00'
 # An ELF file's machine (e_machine, bytes 18 and 19), its library folder and its Debian architecture.
 ELF_MACHINES: dict[str, int] = {'linux-x64': 0x3E, 'linux-arm64': 0xB7}
 LIBRARY_FOLDERS: dict[str, tuple[str, ...]] = {
@@ -275,6 +278,62 @@ def check_macos(build: Path, content: Path, record: dict[str, Any], compiler: di
             break
     if problems:
         raise TapeoutError('this build does not match its SDK: ' + '; '.join(problems))
+
+
+def macos_programs(build: Path) -> list[Path]:
+    """Every 64-bit Mach-O program of a build, configure's own probes aside."""
+    result: list[Path] = []
+    path: Path
+    for path in sorted(build.rglob('*')):
+        if 'CMakeFiles' in path.parts or '_deps' in path.parts or path.is_symlink() or not path.is_file():
+            continue
+        with path.open('rb') as stream:
+            head: bytes = stream.read(16)
+        if head[:4] == MACH_O_64 and head[12:16] == MH_EXECUTE:
+            result.append(path)
+    return result
+
+
+def macos_import_problems(listing: str, known: dict[str, str], newer: set[str]) -> list[str]:
+    """What `llvm-nm -u -m` lists that a program may not import: a name STXlib's table of system symbols lacks, and
+    one newer than the minimum system that is not weak, for want of which the program would not start there."""
+    result: list[str] = []
+    line: str
+    for line in listing.splitlines():
+        head: str
+        mark: str
+        rest: str
+        head, mark, rest = line.partition(' external ')
+        if not mark or '(undefined)' not in head:
+            continue
+        name: str = rest.split(' ')[0]
+        if name not in known:
+            result.append(f'{name} is not in the table')
+        elif name in newer and ' weak' not in head:
+            result.append(f'{name} is newer than the minimum system and not weak')
+    return result
+
+
+def check_macos_imports(build: Path, content: Path, arch: str, nm: Path) -> int:
+    """Hold every finished program's imports to the entry's table; the number of programs read. It finds a wrong or
+    too new name, not a known name bound by mistake: that one is a system function the minimum system has."""
+    api: Path = content / tapeout.TOOLCHAIN_NAME / 'stxlib/src/hosted/macos/api'
+    table: dict[str, str] = json.loads((api / 'install_names.json').read_text(encoding='utf-8'))['symbols'][arch]
+    newer: set[str] = set(json.loads((api / 'facts.json').read_text(encoding='utf-8'))[arch]['weak'])
+    programs: list[Path] = macos_programs(build)
+    if not programs:
+        raise TapeoutError(f'{build} holds no macOS program')
+    problems: list[str] = []
+    program: Path
+    for program in programs:
+        listing: str = subprocess.run([str(nm), '-u', '-m', str(program)], check=True, capture_output=True,
+                                      text=True).stdout
+        found: list[str] = macos_import_problems(listing, table, newer)
+        if found:
+            problems.append(f'{program.name}: ' + ', '.join(found[:20]))
+    if problems:
+        raise TapeoutError('system symbols a program may not import: ' + '; '.join(problems))
+    return len(programs)
 
 
 # --- what a Linux package needs ---------------------------------------------------------------
@@ -497,6 +556,9 @@ def build(app: App, arguments: argparse.Namespace) -> None:
                app.root, environment)
     count: int = check_compiled(built.build)
     print(f'{app.name}: {count} of its own sources compiled, none of GUI.Forms, stx or STXlib', flush=True)
+    if built.system == 'macos':
+        read: int = check_macos_imports(built.build, content, built.arch, built.llvm_bin / 'llvm-nm')
+        print(f'{app.name}: the system symbols of {read} programs are in the table and on the minimum system', flush=True)
     if arguments.no_package:
         return
     if built.output.exists():
