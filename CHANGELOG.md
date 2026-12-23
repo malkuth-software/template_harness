@@ -7,6 +7,13 @@ and new form. Provisional rows there may change without an entry.
 ## Unreleased
 
 ### Breaking changes
+- The macOS hand-over is schema 2: its description holds `checks`, which the
+  packager writes with the new `handover-check` command and the worker runs
+  on the installed application, carrying their scripts under `checks/`. A
+  schema 1 worker refuses a schema 2 hand-over. Old form: schema 1, no checks.
+  Removed: the `iconutil` stand-in and the harness's `.icns` writer, and
+  `tapeout.py`'s `--trial`, `compare --compiler-cache` and the store's claims;
+  the store's far side needs `sh` and `rsync`, not `python3`.
 - Windows builds no longer use MSYS2 (owner, 2026-12-06).
   `harness/windows_toolchain.json` (schema 2) pins, for each Windows host
   architecture (`x64`, `arm64`), the official release archives of LLVM
