@@ -629,10 +629,9 @@ the pins are read from, the compiler package, and for each target its builder
 and its Linux sysroot and runtime.
 
 ```sh
-python3 harness/tapeout.py ensure --target linux-x64   # fetch it, wait for it, or build it
-python3 harness/tapeout.py status                      # each target: here, stored, being built, compared
+python3 harness/tapeout.py ensure --target linux-x64   # fetch it, or on its builder build it
+python3 harness/tapeout.py status                      # each target: here, stored, and its builder
 python3 harness/tapeout.py compare --target linux-x64  # build it here too and name every file that differs
-python3 harness/tapeout.py compare --compiler-cache --target linux-x64   # with the compiler cache and without it
 python3 harness/tapeout.py key --target linux-x64 --explain
 python3 harness/tapeout.py prune                       # what this host's cache would drop; --apply drops it
 ```
@@ -643,8 +642,10 @@ an application pins; without it, the configured clone's HEAD is used.
 The clones must hold the commits: a build fetches from them, and every other
 fetch it tries is refused.
 
-**The key** is made of what decides the bytes: the three source trees, the
-target and its minimum system, the compiler's release and patch set (its
+**The key** is made of what decides the bytes: GUI.Forms' source tree, named
+as GitHub's CI names a build (`ci_reuse.py identity`, `tree`), whose
+`stx.lock` and `harness.lock` pin stx and the harness and whose stx pins
+STXlib; the target and its minimum system, the compiler's release and patch set (its
 package's `toolchain.json`), the build's options, and on Linux the sysroot's
 package list and the runtime's files. The building host is recorded in the
 entry and is not in the key. A target therefore has one named builder until
@@ -664,67 +665,35 @@ that hold nothing else, so a GUI.Forms commit that leaves them alone never
 builds it again. The Windows runtime holds STXlib's own C library and is built
 again when STXlib's sources change. Linux's runtime is a configured input.
 
-**What a new commit compiles.** The SDK and the tools are keyed on the whole
-source trees, so a new commit makes new entries, but every compile goes
-through [ccache](https://ccache.dev) and only files whose preprocessed source
-or command changed are compiled. Each host has one cache, `compiler-cache/`
-under `[cache] path`, of at most 40 GB for every part and target. Its settings
-are `tapeout.py`'s own, and none is taken from the caller. Each part and
-target is always built in the same folder, one build at a time, because the
-paths are part of every command; the folder is emptied before each build, so
-only the cache carries anything over. A host without ccache compiles
-everything and says so.
+**What a new commit compiles.** Each part and target is built on its builder
+in one folder, `work/` under `[cache] path`, which is kept. A new commit is
+checked out into its checkouts with git, which writes only the files that
+differ and removes those the commit lacks; configure runs again, so its
+globs and file searches are read again; and Ninja rebuilds what changed and
+what includes it. Everything else the key names (the compiler, the options,
+the sysroot and the runtime) names the folder, so a new compiler gets a
+folder of its own. The install goes to a prefix emptied before each build,
+so an entry holds what its build installed and nothing an earlier one left.
+One build at a time uses a folder; another waits at its lock. `ensure` and
+`status` give each entry's time and the number of files its build compiled,
+from Ninja's logs.
 
-`ensure` prints for each entry how long its build took, how many files it
-compiled and how many came from the cache, and `status` repeats it from the
-entry's record. The compiler's own builtins of the macOS runtime are compiled
-without ccache and are not counted.
-
-**The cache may not change an entry's bytes.** `compare --compiler-cache`
-builds an entry from the cache and again with every file compiled, and names
-each file that differs. Until it has passed for a part and target on a host,
-that host's entries take nothing from the cache: each file is compiled, and
-its object is stored for later. A check holds for the ccache version and
-settings it was made with, and a difference withdraws it. Run it once for each
-part a host builds:
-
-```sh
-python3 harness/tapeout.py compare --compiler-cache --part tools
-python3 harness/tapeout.py compare --compiler-cache --part runtime --target macos-arm64
-python3 harness/tapeout.py compare --compiler-cache --target macos-arm64
-```
-
-**A copy to try out** need not wait for that check:
-
-```sh
-python3 harness/tapeout.py ensure --target macos-arm64 --trial
-python3 tools/build_in_house.py --target macos-arm64 --trial   # the application's script
-```
-
-With `--trial`, `ensure` uses the real entry when there is one, and otherwise
-builds an entry that takes from the unchecked cache. That entry is named
-`trial-...` and marked in its record; it stays on its host, `publish` and the
-store refuse it, and an ordinary `ensure` never uses it. The application's
-build stops before its packages, in `.build/in-house/<target>-trial`, and a
-file `TRIAL` in that folder makes every packager and `macos_release.py` refuse
-it. The mark is on the folder: an application copied out of it carries none.
-
-The cache stays on its host. Its keys name the compiler binary and absolute
-paths, so another host would find nothing in it; hosts share finished entries.
-
-**Entries** are complete or absent. An upload is checked against the
-SHA-256 of every file before it is renamed into place, a host checks its copy
-at every use and fetches a damaged one again, and no entry changes after it
-is stored. A builder holds a claim while it works, and other hosts wait,
-naming it. A claim that has not been heard from for five minutes is taken
-over.
+**Entries** are complete or absent. An entry is copied with rsync into the
+store's `incoming/` and renamed into `entries/`; a host checks the SHA-256
+of every file when it fetches an entry and at every use, and fetches a
+damaged one again; no entry changes after it is stored. Each target has one
+named builder, so nothing arbitrates between hosts: a host that is not the
+builder and finds no entry stops and names the builder.
 
 **An application** describes itself in a short script and calls
 `tapeout_app.main`. The build links the stored SDK, compiles the
 application's sources, runs its packager, and writes `tapeout.json` beside
 the packages. The application's script finds the module through
 `HARNESS_TAPEOUT_TOOLS`, else in a `template_harness` checkout in or beside
-the application. A Debian package's dependencies come from the program and
+the application. Its build folder is kept as well: the entry's files are
+copied by content to a fixed folder beside it, so a new entry changes no
+compile command, and only a file that differs gets a new time, and Ninja
+recompiles only the application's files that read it. A Debian package's dependencies come from the program and
 the target's sysroot, so any host can work them out. The build stops when the
 tapeout is missing, and it fails when
 Ninja's log names a source of GUI.Forms, stx or STXlib.
@@ -737,8 +706,10 @@ building host. The entry holds STXlib's generated declarations of Apple's
 libraries, the files that link by name and the toolchain file, so nothing of
 Apple's SDK is read, on a Mac either. The build checks that the compiler, the
 C++ runtime, the declarations and the deployment target are the entry's.
-While the packager runs, `otool`, `install_name_tool`, `strip`, `lipo` and
-`iconutil` are LLVM's or `harness/macos_package.py`'s, first on `PATH`.
+While the packager runs, `otool`, `install_name_tool`, `strip` and `lipo`
+are LLVM's or `harness/macos_package.py`'s, first on `PATH`. There is no
+`iconutil`: an application's `.icns` is made once with Apple's `iconutil`
+on a Mac and committed.
 
 What Apple's checks look at on a user's Mac is made by Apple's tools alone:
 the signature with its seal, the zip and the installer package. The build

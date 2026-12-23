@@ -4,18 +4,17 @@
 # repositories: it names this host, its paths and where the store is.
 schema = 1
 
-# This host's name in the records and claims: letters, digits, dot, dash, underscore.
+# This host's name in the records: letters, digits, dot, dash, underscore.
 host = "workshop"
 
 [store]
 # A directory of this host, or host:/absolute/path over ssh (keys only, no
-# prompt). The far side needs python3 3.11 or later and nothing else.
+# prompt). The directory must exist; both sides need sh and rsync.
 location = "store-host:/srv/tapeout"
 
 [cache]
-# This host's own copies, the builds in progress under work/ and, where ccache
-# is installed, the builds' compiler cache under compiler-cache/ (40 GB at most,
-# beside limit_gib).
+# This host's own copies (limit_gib), and under work/ the kept folders its
+# builds run in, one a part and target.
 path = "/var/cache/tapeout"
 limit_gib = 20
 

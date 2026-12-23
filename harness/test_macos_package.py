@@ -17,7 +17,6 @@ import tarfile
 import tempfile
 from typing import Any
 import unittest
-import zlib
 
 import macos_package
 from macos_package import PackageError
@@ -44,47 +43,6 @@ def program(code: bytes = b'\x1f\x20\x03\xd5' * 1500, machine: int = ARM64) -> b
     return (header + commands + code).ljust(page, b'\0') + b'names'.ljust(16, b'\0') + signature
 
 
-def png(size: int, pixel: Callable[[int, int], bytes], color: int = 6) -> bytes:
-    """A PNG that uses each row filter in turn."""
-    channels: int = macos_package.PNG_CHANNELS[color]
-    rows: list[bytes] = [b''.join(pixel(x, y)[:channels] for x in range(size)) for y in range(size)]
-    raw: bytes = b''
-    y: int
-    row: bytes
-    for y, row in enumerate(rows):
-        above: bytes = rows[y - 1] if y else bytes(len(row))
-        kind: int = y % 5
-        raw += bytes([kind]) + bytes(
-            (value - macos_package.predicted(kind, row[at - channels] if at >= channels else 0, above[at],
-                                             above[at - channels] if at >= channels else 0)) & 0xFF
-            for at, value in enumerate(row))
-
-    def chunk(name: bytes, data: bytes) -> bytes:
-        return struct.pack('>I', len(data)) + name + data + struct.pack('>I', zlib.crc32(name + data))
-
-    return (macos_package.PNG_MAGIC + chunk(b'IHDR', struct.pack('>IIBBBBB', size, size, 8, color, 0, 0, 0))
-            + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
-
-
-def unpacked(data: bytes, size: int) -> list[bytes]:
-    """The planes of an icon's compressed ARGB element."""
-    result: list[bytes] = []
-    plane: bytearray = bytearray()
-    at: int = 0
-    while at < len(data):
-        value: int = data[at]
-        if value < 128:
-            plane += data[at + 1:at + 2 + value]
-            at += 2 + value
-        else:
-            plane += data[at + 1:at + 2] * (value - 125)
-            at += 2
-        if len(plane) == size * size:
-            result.append(bytes(plane))
-            plane.clear()
-    return result
-
-
 class Scratch(unittest.TestCase):
     def setUp(self) -> None:
         folder: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
@@ -107,53 +65,6 @@ class Scratch(unittest.TestCase):
             (app / 'Contents' / path).chmod(0o755 if data[:4] == macos_worker.MACH_O_64 else 0o664)
         (app / 'Contents/Resources/alias.txt').symlink_to('data.txt')
         return app
-
-
-class IconTests(Scratch):
-    def test_every_size_has_its_element_and_small_ones_their_pixels(self) -> None:
-        iconset: Path = self.root / 'Sample.iconset'
-        iconset.mkdir()
-        pixel: Callable[[int, int], bytes] = lambda x, y: bytes(
-            [x * 7 & 255, y * 5 & 255, 9, 255 if x > y else x * 3 & 255])
-        name: str
-        size: int
-        for name, _, size, _ in macos_package.ICON_ELEMENTS:
-            if size <= 128:
-                (iconset / name).write_bytes(png(size, pixel))
-        data: bytes = macos_package.icon_bytes(iconset)
-        self.assertEqual(data, macos_package.icon_bytes(iconset))
-        self.assertEqual((data[:4], struct.unpack_from('>I', data, 4)[0]), (b'icns', len(data)))
-        elements: dict[bytes, bytes] = {}
-        at: int = 8
-        while at < len(data):
-            length: int = struct.unpack_from('>I', data, at + 4)[0]
-            elements[data[at:at + 4]] = data[at + 8:at + length]
-            at += length
-        self.assertEqual(list(elements), [b'ic04', b'ic11', b'ic05', b'ic12', b'ic07'])
-        kind: bytes
-        for kind, size in ((b'ic04', 16), (b'ic05', 32)):
-            self.assertEqual(elements[kind][:4], b'ARGB')
-            expected: list[bytes] = [bytes(pixel(x, y)[channel] for y in range(size) for x in range(size))
-                                     for channel in (3, 0, 1, 2)]
-            self.assertEqual(unpacked(elements[kind][4:], size), expected)
-        self.assertEqual(elements[b'ic07'], (iconset / 'icon_128x128.png').read_bytes())
-
-    def test_colour_types_without_alpha_are_opaque(self) -> None:
-        color: int
-        for color in (0, 2, 4):
-            planes: list[bytes] = macos_package.png_pixels(png(16, lambda x, y: bytes([x, 200, 7, 0]), color), 'icon')
-            self.assertEqual([len(plane) for plane in planes], [256] * 4)
-            self.assertEqual(planes[0][0], 200 if color == 4 else 255)
-
-    def test_a_wrong_size_and_a_stray_file_are_refused(self) -> None:
-        iconset: Path = self.root / 'Sample.iconset'
-        iconset.mkdir()
-        (iconset / 'icon_16x16.png').write_bytes(png(17, lambda x, y: bytes(4)))
-        with self.assertRaisesRegex(PackageError, '16 by 16'):
-            macos_package.icon_bytes(iconset)
-        (iconset / 'notes.txt').write_text('notes', encoding='utf-8')
-        with self.assertRaisesRegex(PackageError, 'notes.txt'):
-            macos_package.icon_bytes(iconset)
 
 
 def fake_signature(path: Path, size: int = 64) -> None:

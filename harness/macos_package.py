@@ -11,7 +11,7 @@ commands of this file answer:
 - codesign, ditto and pkgbuild write down what the packager asks for and keep
   the application as it is at that moment. hand_over() then writes, for each
   application, one archive holding it, a manifest of its files and those calls;
-- iconutil writes the .icns file of an iconset, and lipo -archs reads a file;
+- lipo -archs reads a file;
 - otool, install_name_tool and strip are LLVM's.
 
 command_folder() makes a folder holding them all for the front of PATH
@@ -32,150 +32,18 @@ from pathlib import Path
 import plistlib
 import shlex
 import shutil
-import struct
 import sys
 import tarfile
 from typing import Any
-import zlib
 
 import macos_worker
 
 STATE_FILE: str = 'calls.json'
-# The mark of a build that is only tried out, in its folder; tapeout_app.py writes it, and every packager and
-# macos_release.py refuse a folder that has it.
-TRIAL_NAME: str = 'TRIAL'
 STATE_FOLDER: str = 'handover'
 
 
 class PackageError(RuntimeError):
     """An input this module cannot package; the message says why."""
-
-
-# --- the icon ----------------------------------------------------------------------------------------
-
-PNG_MAGIC: bytes = b'\x89PNG\r\n\x1a\n'
-PNG_CHANNELS: dict[int, int] = {0: 1, 2: 3, 4: 2, 6: 4}
-# The iconset's file names: the element iconutil writes for each, its size in pixels, and whether the element holds
-# compressed ARGB planes (the two smallest) or the PNG as it is.
-ICON_ELEMENTS: tuple[tuple[str, bytes, int, bool], ...] = (
-    ('icon_16x16.png', b'ic04', 16, True), ('icon_16x16@2x.png', b'ic11', 32, False),
-    ('icon_32x32.png', b'ic05', 32, True), ('icon_32x32@2x.png', b'ic12', 64, False),
-    ('icon_128x128.png', b'ic07', 128, False), ('icon_128x128@2x.png', b'ic13', 256, False),
-    ('icon_256x256.png', b'ic08', 256, False), ('icon_256x256@2x.png', b'ic14', 512, False),
-    ('icon_512x512.png', b'ic09', 512, False), ('icon_512x512@2x.png', b'ic10', 1024, False))
-
-
-def png_size(data: bytes, name: str) -> tuple[int, int]:
-    if data[:8] != PNG_MAGIC or data[12:16] != b'IHDR':
-        raise PackageError(f'{name} is not a PNG file')
-    result: tuple[int, int] = struct.unpack_from('>II', data, 16)
-    return result
-
-
-def predicted(kind: int, left: int, above: int, corner: int) -> int:
-    """A PNG filter's prediction of one byte (PNG specification, section 9)."""
-    if kind == 4:
-        estimate: int = left + above - corner
-        distances: tuple[int, int, int] = (abs(estimate - left), abs(estimate - above), abs(estimate - corner))
-        return (left, above, corner)[distances.index(min(distances))]
-    return (0, left, above, (left + above) // 2)[kind]
-
-
-def png_pixels(data: bytes, name: str) -> list[bytes]:
-    """The alpha, red, green and blue planes of an 8-bit PNG without a palette."""
-    width: int
-    height: int
-    width, height = png_size(data, name)
-    depth: int
-    color: int
-    interlace: int
-    depth, color, _, _, interlace = struct.unpack_from('>5B', data, 24)
-    if depth != 8 or color not in PNG_CHANNELS or interlace:
-        raise PackageError(f'{name} is not an 8-bit PNG of grey or colour without interlacing; save it as RGBA')
-    packed: bytes = b''
-    offset: int = 8
-    while offset < len(data):
-        size: int = struct.unpack_from('>I', data, offset)[0]
-        if data[offset + 4:offset + 8] == b'IDAT':
-            packed += data[offset + 8:offset + 8 + size]
-        offset += 12 + size
-    raw: bytes = zlib.decompress(packed)
-    channels: int = PNG_CHANNELS[color]
-    stride: int = width * channels
-    if len(raw) != (stride + 1) * height:
-        raise PackageError(f'{name} has {len(raw)} bytes of pixels, not {(stride + 1) * height}')
-    pixels: bytearray = bytearray()
-    above: bytes = bytes(stride)
-    row: int
-    for row in range(height):
-        start: int = row * (stride + 1)
-        kind: int = raw[start]
-        if kind > 4:
-            raise PackageError(f'{name} has a row filter {kind}')
-        line: bytearray = bytearray(raw[start + 1:start + 1 + stride])
-        at: int
-        for at in range(stride):
-            inside: bool = at >= channels
-            line[at] = (line[at] + predicted(kind, line[at - channels] if inside else 0, above[at],
-                                             above[at - channels] if inside else 0)) & 0xFF
-        above = bytes(line)
-        pixels += line
-    planes: list[bytes] = [bytes(pixels[channel::channels]) for channel in range(channels)]
-    alpha: bytes = planes.pop() if channels in (2, 4) else b'\xff' * (width * height)
-    return [alpha, *(planes if len(planes) == 3 else planes * 3)]
-
-
-def run_lengths(plane: bytes) -> bytes:
-    """An icon's compression of one plane: a byte below 128 says that many and one more bytes follow as they are, and
-    one from 128 up that the next byte repeats, 125 times fewer than it says."""
-    result: bytearray = bytearray()
-    literal: bytearray = bytearray()
-    at: int = 0
-    while at < len(plane):
-        length: int = 1
-        while length < 130 and at + length < len(plane) and plane[at + length] == plane[at]:
-            length += 1
-        if length >= 3:
-            if literal:
-                result += bytes([len(literal) - 1]) + literal
-                literal.clear()
-            result += bytes([length + 125, plane[at]])
-            at += length
-            continue
-        literal.append(plane[at])
-        at += 1
-        if len(literal) == 128:
-            result += bytes([127]) + literal
-            literal.clear()
-    if literal:
-        result += bytes([len(literal) - 1]) + literal
-    return bytes(result)
-
-
-def icon_bytes(iconset: Path) -> bytes:
-    """The .icns file of an iconset folder."""
-    known: set[str] = {element[0] for element in ICON_ELEMENTS}
-    others: list[str] = sorted(path.name for path in iconset.iterdir() if path.name not in known)
-    if others:
-        raise PackageError(f'{iconset} holds something that is no icon size: ' + ', '.join(others))
-    body: bytes = b''
-    name: str
-    kind: bytes
-    size: int
-    planes: bool
-    for name, kind, size, planes in ICON_ELEMENTS:
-        path: Path = iconset / name
-        if not path.is_file():
-            continue
-        data: bytes = path.read_bytes()
-        if png_size(data, str(path)) != (size, size):
-            raise PackageError(f'{path} is not {size} by {size} pixels')
-        if planes:
-            data = b'ARGB' + b''.join(run_lengths(plane) for plane in png_pixels(data, str(path)))
-        body += kind + struct.pack('>I', len(data) + 8) + data
-    if not body:
-        raise PackageError(f'{iconset} has no icon')
-    return b'icns' + struct.pack('>I', len(body) + 8) + body
 
 
 # --- what a packager asked for --------------------------------------------------------------------------
@@ -253,18 +121,8 @@ def write_archive(app: Path, description: dict[str, Any], output: Path) -> None:
                     archive.addfile(entry, stream)
 
 
-def trial_text(folder: Path) -> str:
-    """Why nothing under folder may be packaged or released: the text of its trial mark, or ''."""
-    mark: Path = folder / TRIAL_NAME
-    return mark.read_text(encoding='utf-8').strip() if mark.is_file() else ''
-
-
 def hand_over(folder: Path, output: Path) -> list[Path]:
     """Write the archive of every application the packagers wrapped, named after its packages."""
-    parent: Path
-    for parent in folder.parents:
-        if trial_text(parent):
-            raise PackageError(trial_text(parent))
     calls: Calls = Calls(folder)
     result: list[Path] = []
     name: str
@@ -359,15 +217,6 @@ def pkgbuild(arguments: list[str], folder: Path) -> None:
     calls.save()
 
 
-def iconutil(arguments: list[str], folder: Path) -> None:
-    parser: argparse.ArgumentParser = argparse.ArgumentParser(prog='iconutil', allow_abbrev=False)
-    parser.add_argument('-c', choices=('icns',), required=True, dest='convert')
-    parser.add_argument('-o', type=Path, required=True, dest='output')
-    parser.add_argument('iconset', type=Path)
-    options: argparse.Namespace = parser.parse_args(arguments)
-    options.output.write_bytes(icon_bytes(options.iconset))
-
-
 def lipo(arguments: list[str], folder: Path) -> None:
     parser: argparse.ArgumentParser = argparse.ArgumentParser(prog='lipo', allow_abbrev=False)
     parser.add_argument('-archs', type=Path, required=True, dest='path')
@@ -375,7 +224,7 @@ def lipo(arguments: list[str], folder: Path) -> None:
 
 
 COMMANDS: dict[str, Callable[[list[str], Path], None]] = {
-    'codesign': codesign, 'ditto': ditto, 'iconutil': iconutil, 'lipo': lipo, 'pkgbuild': pkgbuild}
+    'codesign': codesign, 'ditto': ditto, 'lipo': lipo, 'pkgbuild': pkgbuild}
 # LLVM's programs that answer to an Apple tool's name.
 LLVM_COMMANDS: dict[str, str] = {'otool': 'llvm-objdump', 'install_name_tool': 'llvm-objcopy', 'strip': 'llvm-strip'}
 

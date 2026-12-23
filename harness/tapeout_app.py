@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
@@ -44,7 +44,10 @@ import tapeout
 from tapeout import TapeoutError
 from tapeout_store import StoreError, read_record
 
+# In the build directory: the entry it was last built over, and the mark that this tool made the folder.
 MARKER_NAME: str = 'tapeout-entry.txt'
+# Beside the build directory: the entry's SDK and this host's tools, at paths that stay when the entry changes.
+FIXED_SUFFIX: str = '.tapeout'
 TOOLCHAIN_FILE: str = 'tapeout-toolchain.cmake'
 RECEIPT_NAME: str = 'tapeout.json'
 # In the build directory: what the SDK is, without the host that built it, for a packager that ships a record of it.
@@ -457,20 +460,26 @@ def app_environment(app: App, built: Built, content: Path) -> dict[str, str]:
     return result
 
 
-TRIAL_TEXT: str = 'This is a trial build, which is never packaged or released: build it again without --trial.\n'
-
-
-def fresh_build(build: Path, name: str) -> None:
-    """Empty a build directory this tool made for another entry; refuse one it did not make."""
+def own_folder(build: Path, name: str) -> None:
+    """Keep a build directory this tool made, whichever entry it was built over, and refuse one it did not make.
+    It is never emptied: Ninja rebuilds what a new commit or a new entry changed (fixed_tapeout)."""
     marker: Path = build / MARKER_NAME
-    if build.exists() and any(build.iterdir()):
-        if not marker.is_file():
-            raise TapeoutError(f'{build} holds something this tool did not make; name another --build')
-        if marker.read_text(encoding='utf-8').strip() == name:
-            return
-        shutil.rmtree(build)
+    if build.exists() and any(build.iterdir()) and not marker.is_file():
+        raise TapeoutError(f'{build} holds something this tool did not make; name another --build')
     build.mkdir(parents=True, exist_ok=True)
     marker.write_text(name + '\n', encoding='utf-8')
+
+
+def fixed_tapeout(build: Path, content: Path, tools: Path) -> tuple[Path, Path]:
+    """The entry's content and this host's tools, copied by content beside the build directory: (content, tools).
+
+    The entry's own path names its key, so every compile command would change with it, and its files carry their
+    builder's times. Here the paths stay, a file that changed is written anew and one that did not keeps its time,
+    so Ninja rebuilds exactly the application's files that read what changed."""
+    fixed: Path = build.with_name(build.name + FIXED_SUFFIX)
+    tapeout.sync_by_content(content, fixed / 'content')
+    tapeout.sync_by_content(tools, fixed / 'tools')
+    return fixed / 'content', fixed / 'tools'
 
 
 def refuse_platform(app: App, target: str) -> None:
@@ -487,9 +496,6 @@ def parser_of(app: App) -> argparse.ArgumentParser:
     parser.add_argument('--version', default='', help="the release version (default: the application's own)")
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     parser.add_argument('--no-package', action='store_true', help='stop after the build and its checks')
-    parser.add_argument('--trial', action='store_true',
-                        help='a copy to try out: accept an entry of tapeout.py ensure --trial, stop after the build and '
-                             'its checks, and mark the build so that it is never packaged or released')
     if app.arguments is not None:
         app.arguments(parser)
     return parser
@@ -507,14 +513,14 @@ def deliver(products: Path, output: Path) -> list[Path]:
 
 
 def sdk_record(built: Built, record: dict[str, Any]) -> dict[str, Any]:
-    result: dict[str, Any] = {'target': built.target, 'trial': getattr(built.arguments, 'trial', False),
-                              'tapeout': record['name'], 'tapeout_digest': record['digest'],
+    result: dict[str, Any] = {'target': built.target, 'tapeout': record['name'], 'tapeout_digest': record['digest'],
                               'sources': built.commits, 'compiler': record['made_of']['compiler']}
     return result
 
 
 def write_receipt(app: App, built: Built, record: dict[str, Any], count: int, output: Path) -> None:
-    """What the packages were made from. It names no host: it may be published beside them."""
+    """What the packages were made from. It names no host: it may be published beside them. The count is of the
+    application's sources in the build, whichever build compiled them."""
     receipt: dict[str, Any] = {
         'application': app.name, 'revision': built.revision, 'version': built.version,
         **sdk_record(built, record), 'application_sources_compiled': count, 'toolkit_sources_compiled': 0}
@@ -523,30 +529,27 @@ def write_receipt(app: App, built: Built, record: dict[str, Any], count: int, ou
 
 def build(app: App, arguments: argparse.Namespace) -> None:
     refuse_platform(app, arguments.target)
-    trial: bool = getattr(arguments, 'trial', False)
-    if not (arguments.no_package or trial):
+    if not arguments.no_package:
         changes: str = tapeout.git(app.root, 'status', '--porcelain', '--untracked-files=no')
         if changes:
             raise TapeoutError(f'{app.root} has changes to tracked files; a package is made from a commit:\n{changes}')
     config: tapeout.Config = tapeout.load_config(tapeout.config_path())
     pins: tapeout.Pins = tapeout.pins_of(config, tapeout.app_pin(app.root))
     options: tapeout.Options = tapeout.Options(arguments.jobs, may_build=False)
-    content: Path = tapeout.ensure(config, replace(tapeout.spec_of(config, 'sdk', arguments.target, pins), trial=trial),
-                                   options)
-    tools: Path = tapeout.ensure(config, replace(tapeout.spec_of(config, 'tools', tapeout.host_label(), pins),
-                                                 trial=trial), options)
-    record: dict[str, Any] = read_record(content.parent)
+    entry: Path = tapeout.ensure(config, tapeout.spec_of(config, 'sdk', arguments.target, pins), options)
+    host_tools: Path = tapeout.ensure(config, tapeout.spec_of(config, 'tools', tapeout.host_label(), pins), options)
+    record: dict[str, Any] = read_record(entry.parent)
     settings: tapeout.TargetConfig = config.targets.get(arguments.target, tapeout.TargetConfig('', None, None))
     version: str = arguments.version or (app.version() if app.version is not None else '')
-    folder: Path = (arguments.build or app.root / '.build/in-house' / (arguments.target + ('-trial' if trial else ''))
-                    ).resolve()
+    folder: Path = (arguments.build or app.root / '.build/in-house' / arguments.target).resolve()
+    own_folder(folder, record['name'])
+    content: Path
+    tools: Path
+    content, tools = fixed_tapeout(folder, entry, host_tools)
     built: Built = Built(
         arguments, app.root, arguments.target, folder, folder / app.products, version, content / tapeout.SDK_NAME,
         content / tapeout.RUNTIME_NAME, tools, config.llvm / 'bin', settings.sysroot, dict(record['source']),
         tapeout.git(app.root, 'rev-parse', 'HEAD'), config.sources)
-    fresh_build(built.build, record['name'] + (' trial' if trial else ''))
-    if trial:
-        (built.build / macos_package.TRIAL_NAME).write_text(TRIAL_TEXT, encoding='utf-8')
     toolchain: Path = built.build / TOOLCHAIN_FILE
     toolchain.write_text(toolchain_text(built.target, content, built.llvm_bin, built.sysroot), encoding='utf-8')
     (built.build / SDK_RECORD_NAME).write_text(json.dumps(sdk_record(built, record), indent=2, sort_keys=True) + '\n',
@@ -563,16 +566,17 @@ def build(app: App, arguments: argparse.Namespace) -> None:
     check_linked(built.build, content)
     if built.system == 'macos':
         check_macos(built.build, content, record, tapeout.compiler_identity(config.llvm))
+    before: dict[str, str] = tapeout.ninja_outputs(built.build)
     run_logged(['cmake', '--build', str(built.build), '--parallel', str(arguments.jobs), '--target', *app.targets],
                app.root, environment)
+    compiled: int = tapeout.compiled_since(before, tapeout.ninja_outputs(built.build))
     count: int = check_compiled(built.build)
-    print(f'{app.name}: {count} of its own sources compiled, none of GUI.Forms, stx or STXlib', flush=True)
+    print(f'{app.name}: this build compiled {compiled} files; none of the {count} sources the build holds is of '
+          'GUI.Forms, stx or STXlib', flush=True)
     if built.system == 'macos':
         read: int = check_macos_imports(built.build, content, built.arch, built.llvm_bin / 'llvm-nm')
         print(f'{app.name}: the system symbols of {read} programs are in the table and on the minimum system', flush=True)
-    if trial:
-        print(f'{app.name}: a trial build, not to be packaged or released, in {built.build}', flush=True)
-    if arguments.no_package or trial:
+    if arguments.no_package:
         return
     if built.output.exists():
         shutil.rmtree(built.output)

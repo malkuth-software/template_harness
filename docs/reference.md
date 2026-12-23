@@ -153,9 +153,7 @@ application and host ([One tapeout for every
 application](adopting.md#one-tapeout-for-every-application)). Commands:
 `key [--explain]`, `ensure`, `publish`, `compare`, `status` and
 `prune [--store --keep N] [--apply]`, with `--target`,
-`--part sdk|tools|runtime` and `--app DIR`. `ensure --trial` makes an entry
-that is only tried out. `compare --compiler-cache` compares
-this host's builds with its compiler cache and without it. It prints its answer on standard output and progress on
+`--part sdk|tools|runtime` and `--app DIR`. It prints its answer on standard output and progress on
 standard error, and exits with 1 on any error; `compare` also exits with 1
 when a file differs.
 

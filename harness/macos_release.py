@@ -28,7 +28,6 @@ import sys
 import time
 from typing import Any
 
-import macos_package
 import macos_worker
 
 WORKFLOW: str = 'macos-package.yml'
@@ -145,11 +144,6 @@ def title_of(archive: str, digest: str) -> str:
 
 
 def archives_in(dist: Path) -> list[tuple[Path, str]]:
-    # tapeout_app.py's receipt names the entry the application was built from.
-    receipt: Path = dist / 'tapeout.json'
-    made_from: str = json.loads(receipt.read_text(encoding='utf-8'))['tapeout'] if receipt.is_file() else ''
-    if macos_package.trial_text(dist) or made_from.startswith('trial-'):
-        raise ReleaseError(f'{dist} is a trial build, which is never released: build it again without --trial')
     result: list[tuple[Path, str]] = [(path, macos_worker.file_sha256(path))
                                       for path in sorted(dist.glob('*' + macos_worker.ARCHIVE_SUFFIX))]
     if not result:

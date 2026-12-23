@@ -1,14 +1,14 @@
 """Unit tests for tapeout.py, tapeout_store.py and tapeout_app.py: local repositories stand in for the sources, a
-function for the build and a shell for ssh (no network, no compiler)."""
+function or a script for the build and a shell for ssh (no network, no compiler)."""
 from __future__ import annotations
 from dataclasses import replace
-import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from typing import Any
 import unittest
@@ -16,16 +16,15 @@ from unittest import mock
 
 import harness_testing
 import tapeout
-import macos_package
 import macos_worker
 import tapeout_app
-from tapeout_store import (CONTENT_NAME, RECORD_NAME, Client, Store, StoreError, pack, problems_of, read_record,
-                           split_location, write_record)
+from tapeout_store import (CONTENT_NAME, RECORD_NAME, Copies, Store, StoreError, held, problems_of, read_record,
+                           remove_tree, split_location, write_record)
 
 NAME: str = 'sdk-linux-x64-' + 'a' * 24
 OTHER: str = 'sdk-linux-x64-' + 'b' * 24
 TOOLS: str = 'tools-macos-arm64-' + 'c' * 24
-QUICK: tapeout.Options = tapeout.Options(1, stale=5.0, beat=0.05, wait=0.02)
+QUICK: tapeout.Options = tapeout.Options(1)
 
 
 def make_entry(folder: Path, name: str, apple_sdk: Any = False, text: str = 'archive') -> Path:
@@ -46,96 +45,42 @@ def make_entry(folder: Path, name: str, apple_sdk: Any = False, text: str = 'arc
     return folder
 
 
-def packed(entry: Path) -> io.BytesIO:
-    stream: io.BytesIO = io.BytesIO()
-    pack(entry, stream)
-    stream.seek(0)
-    return stream
-
-
 class Scratch(unittest.TestCase):
     def setUp(self) -> None:
         directory: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root: Path = Path(directory.name).resolve()
-        self.store: Store = Store(self.root / 'store')
-
-    def age(self, name: str, seconds: float) -> None:
-        """Make the claim on name look last heard from that long ago."""
-        then: float = time.time() - seconds
-        os.utime(self.store.claim_file(name), (then, then))
-
-
-class ClaimTests(Scratch):
-    def test_one_host_holds_a_claim_and_the_next_learns_who(self) -> None:
-        self.assertEqual(self.store.claim(NAME, 'one', 60)['state'], 'claimed')
-        second: dict[str, Any] = self.store.claim(NAME, 'two', 60)
-        self.assertEqual((second['state'], second['host']), ('held', 'one'))
-        self.assertAlmostEqual(second['started'], time.time(), delta=30)
-
-    def test_a_claim_not_heard_from_is_taken_over_and_its_holder_can_do_nothing_more(self) -> None:
-        first: str = self.store.claim(NAME, 'one', 60)['token']
-        self.age(NAME, 61)
-        second: dict[str, Any] = self.store.claim(NAME, 'two', 60)
-        self.assertEqual((second['state'], second['took_over']), ('claimed', 'one'))
-        self.assertEqual(self.store.beat(NAME, first), {'state': 'lost'})
-        self.assertEqual(self.store.release(NAME, first), {'state': 'lost'})
-        entry: Path = make_entry(self.root / 'late', NAME)
-        self.assertEqual(self.store.publish(NAME, first, packed(entry)), {'state': 'lost'})
-        self.assertIsNone(self.store.record(NAME))
-        self.assertEqual(self.store.publish(NAME, second['token'], packed(entry)), {'state': 'published'})
-
-    def test_a_beat_keeps_a_claim_and_a_release_gives_it_up(self) -> None:
-        token: str = self.store.claim(NAME, 'one', 60)['token']
-        self.age(NAME, 59)
-        self.store.beat(NAME, token)
-        self.assertLess(self.store.read_claim(NAME)['age'], 30)
-        self.store.release(NAME, token)
-        self.assertEqual(self.store.claim(NAME, 'two', 60)['took_over'], None)
-
-    def test_an_unreadable_claim_or_one_from_the_future_does_not_hold_for_ever(self) -> None:
-        self.store.claim(NAME, 'one', 60)
-        self.age(NAME, -3600)
-        self.assertEqual(self.store.claim(NAME, 'two', 60)['state'], 'claimed')
-        self.store.claim_file(NAME).write_text('{', encoding='utf-8')
-        self.assertEqual(self.store.claim(NAME, 'three', 60)['state'], 'claimed')
-
-    def test_two_processes_never_both_get_a_claim(self) -> None:
-        script: str = ('import sys, pathlib; sys.path.insert(0, sys.argv[1]); import tapeout_store as s; '
-                       'print(s.Store(pathlib.Path(sys.argv[2])).claim(sys.argv[3], sys.argv[4], 60)["state"])')
-        processes: list[subprocess.Popen[str]] = [
-            subprocess.Popen([sys.executable, '-B', '-c', script, str(harness_testing.HARNESS), str(self.store.root),
-                              NAME, f'host{index}'], stdout=subprocess.PIPE, text=True) for index in range(6)]
-        states: list[str] = [process.communicate()[0].strip() for process in processes]
-        self.assertEqual(sorted(states), ['claimed'] + ['held'] * 5)
+        # The store's directory, read as a host's copies are: the two have one layout.
+        self.store: Copies = Copies(self.root / 'store')
+        self.store.root.mkdir()
 
 
 class EntryTests(Scratch):
-    def publish(self, name: str = NAME, **fields: Any) -> None:
-        token: str = self.store.claim(name, 'one', 60)['token']
-        entry: Path = make_entry(self.root / ('made-' + name), name, **fields)
-        self.assertEqual(self.store.publish(name, token, packed(entry)), {'state': 'published'})
+    def place(self, name: str = NAME, **fields: Any) -> Path:
+        made: Path = make_entry(self.root / ('made-' + name), name, **fields)
+        return self.store.place(name, lambda destination: os.replace(made, destination))
 
-    def test_what_is_published_is_what_was_built(self) -> None:
-        self.publish()
+    def test_what_is_placed_is_what_was_built(self) -> None:
+        self.place()
         self.assertEqual(problems_of(self.store.entry(NAME), NAME), [])
-        self.assertEqual(self.store.claim(NAME, 'two', 60), {'state': 'entry'})
         content: Path = self.store.entry(NAME) / CONTENT_NAME
         self.assertTrue((content / 'tool').stat().st_mode & 0o100)
         self.assertEqual(os.readlink(content / 'lib/liby.a'), 'libx.a')
+        self.assertEqual(list((self.store.root / 'incoming').iterdir()), [])
 
     def test_a_transfer_that_breaks_off_leaves_no_entry(self) -> None:
-        token: str = self.store.claim(NAME, 'one', 60)['token']
-        whole: bytes = packed(make_entry(self.root / 'made', NAME)).getvalue()
-        length: int
-        for length in (0, 700, len(whole) // 2):
-            with self.subTest(length=length), self.assertRaises(StoreError):
-                self.store.publish(NAME, token, io.BytesIO(whole[:length]))
-            self.assertIsNone(self.store.record(NAME))
-            self.assertEqual(list((self.store.root / 'incoming').glob('*')), [])
+        def broken(destination: Path) -> None:
+            make_entry(destination, NAME)
+            (destination / CONTENT_NAME / 'tool').unlink()
+            raise StoreError('the transfer broke off')
+
+        with self.assertRaisesRegex(StoreError, 'broke off'):
+            self.store.place(NAME, broken)
+        self.assertIsNone(self.store.record(NAME))
+        self.assertEqual(list((self.store.root / 'incoming').iterdir()), [])
 
     def test_a_directory_without_its_whole_record_is_no_entry_and_gives_way(self) -> None:
-        self.publish()
+        self.place()
         record: Path = self.store.entry(NAME) / RECORD_NAME
         text: str = record.read_text(encoding='utf-8')
         damaged: str
@@ -143,10 +88,14 @@ class EntryTests(Scratch):
             with self.subTest(length=len(damaged)):
                 record.write_text(damaged, encoding='utf-8')
                 self.assertIsNone(self.store.record(NAME))
-        token: str = self.store.claim(NAME, 'two', 60)['token']
-        again: Path = make_entry(self.root / 'again', NAME)
-        self.assertEqual(self.store.publish(NAME, token, packed(again)), {'state': 'published'})
+        self.place()
         self.assertEqual(problems_of(self.store.entry(NAME), NAME), [])
+
+    def test_an_entry_placed_meanwhile_is_kept(self) -> None:
+        self.place()
+        later: Path = make_entry(self.root / 'later', NAME, text='later')
+        self.store.place(NAME, lambda destination: os.replace(later, destination))
+        self.assertEqual((self.store.entry(NAME) / CONTENT_NAME / 'lib/libx.a').read_text(encoding='utf-8'), 'archive')
 
     def test_every_kind_of_damage_is_named(self) -> None:
         def change(content: Path) -> None:
@@ -168,9 +117,9 @@ class EntryTests(Scratch):
                 entry: Path = make_entry(self.root / damage.__name__, NAME)
                 damage(entry / CONTENT_NAME)
                 self.assertIn(expected, '; '.join(problems_of(entry, NAME)))
-                token: str = self.store.claim(NAME, 'one', 0)['token']
                 with self.assertRaisesRegex(StoreError, 'arrived damaged'):
-                    self.store.publish(NAME, token, packed(entry))
+                    self.store.place(NAME, lambda destination: os.replace(entry, destination))
+                self.assertIsNone(self.store.record(NAME))
 
     def test_a_link_out_of_the_entry_is_refused(self) -> None:
         entry: Path = make_entry(self.root / 'made', NAME)
@@ -178,75 +127,60 @@ class EntryTests(Scratch):
         with self.assertRaisesRegex(StoreError, 'outside the entry'):
             write_record(entry, {'name': NAME})
 
-    def test_the_shared_store_takes_nothing_built_against_apples_sdk(self) -> None:
-        value: Any
-        for value in (True, None):
-            with self.subTest(value=value):
-                entry: Path = make_entry(self.root / f'apple-{value}', TOOLS, apple_sdk=value)
-                token: str = self.store.claim(TOOLS, 'one', 0)['token']
-                with self.assertRaisesRegex(StoreError, "Apple's SDK"):
-                    self.store.publish(TOOLS, token, packed(entry))
-        cache: Store = Store(self.root / 'cache', shared=False)
-        token = cache.claim(TOOLS, 'one', 60)['token']
-        self.assertEqual(cache.publish(TOOLS, token, packed(entry))['state'], 'published')
-
-    def test_the_shared_store_takes_no_trial(self) -> None:
-        name: str = tapeout.TRIAL_PREFIX + NAME
-        entry: Path = make_entry(self.root / 'trial', name)
-        write_record(entry, dict(read_record(entry) or {}, trial=True))
-        token: str = self.store.claim(name, 'one', 60)['token']
-        with self.assertRaisesRegex(StoreError, 'is a trial'):
-            self.store.publish(name, token, packed(entry))
-
     def test_a_name_cannot_leave_the_store(self) -> None:
         name: str
         for name in ('../x', 'sdk/../../x', '', NAME + '/x'):
             with self.subTest(name=name), self.assertRaises(StoreError):
-                self.store.claim(name, 'one', 60)
+                self.store.entry(name)
 
-    def test_sweeping_keeps_an_upload_whose_claim_lives(self) -> None:
-        token: str = self.store.claim(NAME, 'one', 60)['token']
-        live: Path = self.store.root / 'incoming' / f'{NAME}.{token}'
-        dead: Path = self.store.root / 'incoming' / (NAME + '.' + '0' * 32)
-        live.mkdir(parents=True)
-        dead.mkdir()
-        self.store.sweep()
-        self.assertEqual((live.exists(), dead.exists()), (True, False))
+    def test_one_holder_of_a_lock_at_a_time(self) -> None:
+        told: list[str] = []
+
+        def waiting() -> None:
+            told.append('waiting')
+            raise InterruptedError
+
+        with held(self.root / 'lock'):
+            with self.assertRaises(InterruptedError), held(self.root / 'lock', waiting):
+                self.fail('two holders of one lock')
+        self.assertEqual(told, ['waiting'])
+        with held(self.root / 'lock', waiting):
+            pass
 
 
 @unittest.skipIf(os.name == 'nt', 'the stand-in for ssh is a shell script')
-class ClientTests(Scratch):
-    """The program sent to where the store is, over a stand-in for ssh that runs its command here."""
+class StoreTests(Scratch):
+    """The shared store over a stand-in for ssh that runs its command here, as ssh joins it, and as a directory."""
 
-    def client(self) -> Client:
+    def stores(self) -> list[Store]:
         shell: Path = self.root / 'ssh'
-        python: str = f'python3() {{ "{sys.executable}" "$@"; }}\n'
-        shell.write_text('#!/bin/sh\nshift\n' + python + 'eval "$1"\n', encoding='utf-8')
+        shell.write_text('#!/bin/sh\nshift\neval "$*"\n', encoding='utf-8')
         shell.chmod(0o755)
-        return Client('elsewhere:' + str(self.store.root), transport=(str(shell),))
+        (self.root / 'local store').mkdir(exist_ok=True)
+        return [Store('elsewhere:' + str(self.store.root), transport=(str(shell),)), Store(str(self.root / 'local store'))]
 
     def test_an_entry_goes_there_and_back_unchanged(self) -> None:
-        for client in (self.client(), Client(str(self.root / 'local store'))):
-            with self.subTest(location=client.location):
-                entry: Path = make_entry(self.root / ('made' + str(len(client.location))), NAME)
-                token: str = client.claim(NAME, 'one', 60)['token']
-                self.assertEqual(client.beat(NAME, token), {'state': 'claimed'})
-                self.assertEqual(client.publish(NAME, token, entry), {'state': 'published'})
-                back: Path = self.root / ('back' + str(len(client.location)))
-                back.mkdir()
-                client.fetch(NAME, back)
+        store: Store
+        for index, store in enumerate(self.stores()):
+            with self.subTest(location=store.location):
+                entry: Path = make_entry(self.root / f'made{index}', NAME)
+                self.assertEqual(store.present([NAME, OTHER]), set())
+                self.assertEqual(store.publish(NAME, entry), 'published')
+                self.assertEqual(store.publish(NAME, entry), 'present')
+                self.assertEqual(store.present([NAME, OTHER]), {NAME})
+                back: Path = self.root / f'back{index}'
+                store.fetch(NAME, back)
                 self.assertEqual(problems_of(back, NAME), [])
-                self.assertEqual(client.note(NAME, 'two', '{"files": []}'), {'state': 'noted'})
-                self.assertEqual(client.listing()['comparisons'], {NAME: {'two': {'files': []}}})
+                self.assertEqual(os.readlink(back / CONTENT_NAME / 'lib/liby.a'), 'libx.a')
 
-    def test_a_refusal_there_is_an_error_here(self) -> None:
-        with self.assertRaisesRegex(StoreError, 'the store has no'):
-            self.client().fetch(NAME, self.root)
+    def test_what_the_store_lacks_is_an_error_here(self) -> None:
+        with self.assertRaisesRegex(StoreError, 'rsync at elsewhere'):
+            self.stores()[0].fetch(NAME, self.root / 'back')
 
     def test_nothing_of_apples_sdk_is_even_sent(self) -> None:
-        client: Client = self.client()
-        with mock.patch.object(client, 'run') as sent, self.assertRaisesRegex(StoreError, 'stays on this Mac'):
-            client.publish(TOOLS, '0' * 32, make_entry(self.root / 'made', TOOLS, apple_sdk=True))
+        store: Store = self.stores()[0]
+        with mock.patch.object(store, 'run') as sent, self.assertRaisesRegex(StoreError, 'stays on its Mac'):
+            store.publish(TOOLS, make_entry(self.root / 'made', TOOLS, apple_sdk=True))
         sent.assert_not_called()
 
     def test_locations(self) -> None:
@@ -272,6 +206,7 @@ def commit_files(checkout: Path, files: dict[str, str]) -> str:
     return tapeout.git(checkout, 'rev-parse', 'HEAD')
 
 
+@unittest.skipIf(os.name == 'nt', 'a Windows host builds no entry, and the store is reached with sh and rsync')
 class Workspace(Scratch):
     """The four sources, a compiler package, a sysroot and a runtime, and hosts configured over them."""
 
@@ -320,6 +255,7 @@ class Workspace(Scratch):
         self.jobs.append((work, job))
         self.builds.append(f'{config.host} {spec.part}')
         entry: Path = work / 'entry'
+        remove_tree(entry)
         make_entry(entry, spec.name, apple_sdk=spec.apple_sdk)
         record: dict[str, Any] = read_record(entry)
         record.update(built_by=config.host, source={name: pin.commit for name, pin in spec.pins.items()},
@@ -366,6 +302,21 @@ class KeyTests(Workspace):
         commit_files(self.root / 'sources/gui_forms', {})
         self.assertEqual(self.spec(self.config('one')).name, before)
 
+    def test_a_new_commit_keeps_the_folder_and_anything_else_names_a_new_one(self) -> None:
+        config: tapeout.Config = self.config('one')
+        first: tapeout.Spec = self.spec(config)
+        commit_files(self.root / 'sources/gui_forms', {'other': 'changed'})
+        second: tapeout.Spec = self.spec(config)
+        self.assertNotEqual(first.name, second.name)
+        self.assertEqual(first.folder, second.folder)
+        folders: list[str] = [first.folder, self.spec(config, target='linux-arm64').folder,
+                              self.spec(config, part='tools').folder]
+        self.write(self.llvm / 'toolchain.json', '{"release": "23.1.7", "patchset": "p2"}')
+        folders.append(self.spec(config).folder)
+        self.write(self.root / 'sysroot/sysroot.json', '{"packages": ["libc6 2"]}')
+        folders.append(self.spec(config).folder)
+        self.assertEqual(len(set(folders)), len(folders))
+
     def test_what_the_key_cannot_know_is_an_error(self) -> None:
         config: tapeout.Config = self.config('one')
         (self.llvm / 'toolchain.json').unlink()
@@ -392,7 +343,6 @@ class EnsureTests(Workspace):
         content: Path = self.ensure(self.config('two'))
         self.assertEqual(self.builds, ['one tools', 'one sdk'])
         self.assertEqual((content / 'lib/libx.a').read_text(encoding='utf-8'), 'archive')
-        self.assertFalse((self.root / 'cache-one/work/sdk-linux-x64').exists())
 
     def test_a_host_that_is_not_the_builder_stops_and_says_who_is(self) -> None:
         with self.assertRaisesRegex(tapeout.TapeoutError, 'this host does not build linux-x64: one does'):
@@ -403,7 +353,7 @@ class EnsureTests(Workspace):
 
     def test_an_application_never_starts_a_build(self) -> None:
         with self.assertRaisesRegex(tapeout.TapeoutError, 'tapeout.py ensure --part sdk --target linux-x64 first'):
-            self.ensure(self.config('one'), replace(QUICK, may_build=False))
+            self.ensure(self.config('one'), tapeout.Options(1, may_build=False))
         self.assertEqual(self.builds, [])
 
     def test_a_damaged_copy_is_fetched_again(self) -> None:
@@ -419,40 +369,14 @@ class EnsureTests(Workspace):
         (self.store.entry(name) / CONTENT_NAME / 'lib/libx.a').write_text('rotten', encoding='utf-8')
         with self.assertRaisesRegex(StoreError, 'lib/libx.a differs'):
             self.ensure(self.config('two'))
-        self.assertFalse(Store(self.root / 'cache-two', shared=False).entry(name).exists())
+        self.assertFalse(Copies(self.root / 'cache-two').entry(name).exists())
 
-    def test_a_host_waits_for_the_one_that_is_building(self) -> None:
-        config: tapeout.Config = self.config('two', builder='any')
-        spec: tapeout.Spec = self.spec(config)
-        token: str = self.store.claim(spec.name, 'one', 60)['token']
-        waits: list[float] = []
-
-        def finish(seconds: float) -> None:
-            waits.append(seconds)
-            if len(waits) == 3:
-                entry: Path = self.build(self.config('one'), spec, self.root / 'by-one', tapeout.Job(1))
-                self.store.publish(spec.name, token, packed(entry))
-
-        with mock.patch.object(tapeout.time, 'sleep', finish):
-            self.ensure(config, replace(QUICK, stale=60.0))
-        self.assertEqual(self.builds, ['one sdk'])
-        self.assertEqual(len(waits), 3)
-
-    def test_a_dead_builders_claim_is_taken_over(self) -> None:
-        config: tapeout.Config = self.config('two', builder='any')
-        name: str = self.spec(config).name
-        self.store.claim(name, 'one', 60)
-        self.age(name, 3600)
-        self.ensure(config)
-        self.assertEqual(self.builds, ['two tools', 'two sdk'])
-        self.assertEqual(self.store.record(name)['built_by'], 'two')
-
-    def test_a_failed_build_gives_its_claim_back(self) -> None:
+    def test_a_failed_build_leaves_nothing_in_the_store(self) -> None:
         config: tapeout.Config = self.config('one')
         with mock.patch.object(self, 'build', side_effect=tapeout.TapeoutError('no')), \
                 self.assertRaisesRegex(tapeout.TapeoutError, '^no$'):
             self.ensure(config)
-        self.assertEqual(self.store.listing()['claims'], [])
+        self.assertEqual(self.store.listing(), [])
 
     def test_a_macs_tools_stay_on_the_mac(self) -> None:
         config: tapeout.Config = self.config('mac')
@@ -462,7 +386,36 @@ class EnsureTests(Workspace):
             tapeout.ensure(config, spec, QUICK, self.build)
             tapeout.ensure(config, spec, QUICK, self.build)
         self.assertEqual(self.builds, ['mac tools'])
-        self.assertEqual(self.store.listing()['entries'], [])
+        self.assertEqual(self.store.listing(), [])
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'stays on this Mac'):
+            tapeout.publish(config, spec)
+
+    def test_a_second_build_on_one_host_waits_at_the_folder_and_takes_the_first_ones_entry(self) -> None:
+        config: tapeout.Config = self.config('one')
+        spec: tapeout.Spec = self.spec(config)
+        self.ensure(config)
+        self.builds.clear()
+        made: Path = Copies(config.cache).entry(spec.name)
+        kept: Path = self.root / 'kept'
+        os.replace(made, kept)
+        remove_tree(self.store.entry(spec.name))
+        waiting: threading.Event = threading.Event()
+        found: list[Path] = []
+
+        def heard(text: str) -> None:
+            if 'waiting for it' in text:
+                waiting.set()
+
+        with mock.patch.object(tapeout, 'say', heard):
+            with tapeout.workplace(config, spec):
+                second: threading.Thread = threading.Thread(target=lambda: found.append(self.ensure(config)))
+                second.start()
+                self.assertTrue(waiting.wait(60), 'the second build did not wait at the folder')
+                # The first build places its entry before it lets the folder go.
+                os.replace(kept, made)
+            second.join()
+        self.assertEqual(found, [made / CONTENT_NAME])
+        self.assertEqual(self.builds, [])
 
 
 class CompareTests(Workspace):
@@ -472,7 +425,7 @@ class CompareTests(Workspace):
             (entry / CONTENT_NAME / 'lib/libx.a').write_text(text, encoding='utf-8')
             generated: dict[str, Any] = {'schema': 1, 'files': {'form.hpp': text}}
             (entry / CONTENT_NAME / tapeout.GENERATED_NAME).write_text(json.dumps(generated), encoding='utf-8')
-            write_record(entry, read_record(entry) or json.loads((entry / RECORD_NAME).read_text(encoding='utf-8')))
+            write_record(entry, json.loads((entry / RECORD_NAME).read_text(encoding='utf-8')))
             return entry
 
         config: tapeout.Config = self.config('two')
@@ -486,7 +439,6 @@ class CompareTests(Workspace):
                          [f'{name}: every file is the same on two and one'])
         found: dict[str, Any] = self.compare('other')
         self.assertEqual((found['files'], found['generated']), (['lib/libx.a'], ['form.hpp']))
-        self.assertEqual(self.store.listing()['comparisons'][name]['two']['files'], ['lib/libx.a'])
 
 
 class RuntimeTests(Workspace):
@@ -513,8 +465,8 @@ class RuntimeTests(Workspace):
             with self.subTest(target=target):
                 spec: tapeout.Spec = self.spec(config, 'runtime', target)
                 work: Path = self.root / target
-                tapeout.place_runtime_sources(config, spec, work)
-                self.assertNotIn('trees', spec.fields)
+                tapeout.place_sources(config, spec, work)
+                self.assertNotIn('tree', spec.fields)
                 name: str
                 objects: dict[str, str]
                 for name, objects in spec.fields['sources'].items():
@@ -524,188 +476,125 @@ class RuntimeTests(Workspace):
                     for path in found:
                         self.assertTrue(any(path.is_relative_to(own) for own in objects), path)
 
-    def test_a_build_runs_in_its_checkout_and_is_stored_with_its_counts(self) -> None:
-        # A stand-in for the script, which reports one compile as ccache would.
-        script: str = ('import os, pathlib, sys\n'
-                       'value = dict(zip(sys.argv[1::2], sys.argv[2::2]))\n'
-                       'pathlib.Path(value["--prefix"], "a.txt").write_text(value["--target"])\n'
-                       'log = os.environ.get("CCACHE_STATSLOG")\n'
-                       'log and pathlib.Path(log).write_text("# a.cpp\\npreprocessed_cache_hit\\n")\n')
-        commit_files(self.root / 'sources/gui_forms', {'tools/cross_runtime.py': script})
-        self.write(self.root / 'bin/ccache', '#!/bin/sh\necho "ccache version 4.12.3"\n')
-        (self.root / 'bin/ccache').chmod(0o755)
-        config: tapeout.Config = self.config('one')
-        spec: tapeout.Spec = self.spec(config, 'runtime', 'macos-arm64')
-        with mock.patch.dict(os.environ, {'PATH': f'{self.root}/bin{os.pathsep}{os.environ["PATH"]}'}), \
-                mock.patch.object(tapeout, 'host_label', return_value='linux-x64'):
-            content: Path = tapeout.ensure(config, spec, QUICK)
-            lines: list[str] = tapeout.status_lines(config, spec.pins)
-        self.assertEqual((content / 'a.txt').read_text(encoding='utf-8'), 'macos-arm64')
-        self.assertEqual(self.store.record(spec.name)['compiles'], {'compiled': 0, 'from_cache': 1})
-        self.assertIn('0 files compiled, 1 from the compiler cache', '\n'.join(lines))
-        self.assertEqual([path.name for path in (config.cache / 'work').iterdir()], ['runtime-macos-arm64.lock'])
-
     def test_a_runtime_that_is_configured_has_no_entry(self) -> None:
         with self.assertRaisesRegex(tapeout.TapeoutError, 'the configuration names it'):
             self.spec(self.config('one'), 'runtime', 'linux-x64')
 
 
-# What ccache 4.12.3 writes to its statistics log for a miss, a hit, a filled entry, a file it cannot cache, a link
-# and one of CMake's probes.
-STATISTICS: str = '''# /w/a.cpp
-cache_miss
-local_storage_miss
-preprocessed_cache_miss
-# /w/b.cpp
-local_storage_hit
-preprocessed_cache_hit
-# /w/c.cpp
-local_storage_write
-recache
-# /w/d.cpp
-unsupported_compiler_option
-# a.o
-called_for_link
-# /w/CMakeFiles/CMakeScratch/TryCompile-x/p.cpp
-cache_miss
-'''
+# A stand-in for cross_runtime.py: it installs a file named after what the checkout's own_runtime.py says, keeps a
+# file in its build folder from one run to the next, and logs one compile a run as Ninja would.
+RUNTIME_SCRIPT: str = (
+    'import pathlib, sys\n'
+    'value = dict(zip(sys.argv[1::2], sys.argv[2::2]))\n'
+    'here = pathlib.Path(sys.argv[0]).parent\n'
+    'said = (here / "own_runtime.py").read_text()\n'
+    'pathlib.Path(value["--prefix"], said + ".txt").write_text(value["--target"])\n'
+    'work = pathlib.Path(value["--work"])\n'
+    'work.mkdir(parents=True, exist_ok=True)\n'
+    'runs = work / "runs"\n'
+    'runs.write_text(runs.read_text() + "run\\n" if runs.exists() else "run\\n")\n'
+    'log = work / ".ninja_log"\n'
+    'count = len(runs.read_text().split())\n'
+    'lines = (log.read_text() if log.exists() else "# ninja log v7\\n") + f"1\\t2\\t{count}\\ta.o\\th\\n"\n'
+    'lines += "1\\t2\\t1\\tkept.o\\th\\n" if count == 1 else ""\n'
+    'log.write_text(lines)\n'
+    'probe = work / "CMakeFiles/CMakeScratch/TryCompile-x/.ninja_log"\n'
+    'probe.parent.mkdir(parents=True, exist_ok=True)\n'
+    'probe.write_text(f"# ninja log v7\\n1\\t2\\t{count}\\tp.o\\th\\n")\n')
 
 
-@unittest.skipIf(os.name == 'nt', 'the stand-in for ccache is a shell script, and a Windows host builds no entry')
-class CompilerCacheTests(Workspace):
-    def setUp(self) -> None:
-        super().setUp()
-        self.program: Path = self.root / 'bin/ccache'
-        self.release('4.12.3')
-        self.program.chmod(0o755)
-        patched: Any = mock.patch.dict(os.environ, {'PATH': f'{self.program.parent}{os.pathsep}{os.environ["PATH"]}'})
-        patched.start()
-        self.addCleanup(patched.stop)
-        self.warm: bool = False
-        self.differs: bool = False
-        self.broken: bool = False
+class FolderTests(Workspace):
+    """A part's folder over two commits, with the real build_entry and a script for the build."""
 
-    def release(self, version: str) -> None:
-        self.write(self.program, f'#!/bin/sh\necho "ccache version {version}"\n')
-
-    def build(self, config: tapeout.Config, spec: tapeout.Spec, work: Path, job: tapeout.Job) -> Path:
-        """A build whose cache is cold until the first one filled it."""
-        entry: Path = super().build(config, spec, work, job)
-        hit: bool = self.warm and not self.broken and job.cache == tapeout.CACHE_READ
-        self.warm = self.warm or job.cache != tapeout.CACHE_OFF
-        if self.differs and job.cache == tapeout.CACHE_OFF:
-            (entry / CONTENT_NAME / 'lib/libx.a').write_text('other', encoding='utf-8')
-        record: dict[str, Any] = json.loads((entry / RECORD_NAME).read_text(encoding='utf-8'))
-        record['compiles'] = {'compiled': 0 if hit else 7, 'from_cache': 7 if hit else 0}
-        write_record(entry, record)
-        return entry
-
-    def check(self, config: tapeout.Config) -> dict[str, Any]:
+    def test_a_new_commit_is_built_in_the_kept_folder_and_its_entry_holds_only_what_it_installed(self) -> None:
+        checkout: Path = self.root / 'sources/gui_forms'
+        commit_files(checkout, {'tools/cross_runtime.py': RUNTIME_SCRIPT, 'tools/own_runtime.py': 'first'})
+        config: tapeout.Config = self.config('one')
         with mock.patch.object(tapeout, 'host_label', return_value='linux-x64'):
-            return tapeout.compare_cache(config, self.spec(config), QUICK, self.build)
+            first: tapeout.Spec = self.spec(config, 'runtime', 'macos-arm64')
+            tapeout.ensure(config, first, QUICK)
+            commit_files(checkout, {'tools/own_runtime.py': 'second'})
+            second: tapeout.Spec = self.spec(config, 'runtime', 'macos-arm64')
+            content: Path = tapeout.ensure(config, second, QUICK)
+            lines: list[str] = tapeout.status_lines(config, second.pins)
+        self.assertEqual(first.folder, second.folder)
+        work: Path = config.cache / 'work' / second.folder
+        self.assertEqual((work / 'build/runs').read_text(encoding='utf-8'), 'run\nrun\n')
+        self.assertEqual(sorted(path.name for path in content.iterdir()), ['second.txt'])
+        self.assertEqual([self.store.record(spec.name)['compiled'] for spec in (first, second)], [2, 1])
+        self.assertIn(f'{second.name}: here, built by one', '\n'.join(lines))
+        self.assertIn('1 files compiled', '\n'.join(lines))
+        self.assertFalse((work / 'entry').exists())
 
-    def modes(self) -> list[str]:
-        result: list[str] = [job.cache for _, job in self.jobs]
-        self.jobs.clear()
-        return result
-
-    def test_an_entry_takes_from_the_cache_only_after_the_check_has_passed(self) -> None:
-        config: tapeout.Config = self.config('one')
-        spec: tapeout.Spec = self.spec(config)
-        self.ensure(config)
-        self.assertEqual(self.modes(), ['fill', 'fill'])
-        self.warm = False
-        found: dict[str, Any] = self.check(config)
-        self.assertEqual(self.modes(), ['read', 'read', 'off'])
-        self.assertIn('is the same with 7 files from the compiler cache',
-                      tapeout.compare_cache_report(spec.name, found)[0])
-        self.assertEqual(tapeout.cache_mode(config, spec), 'read')
-        # Each part and target passes for itself, and for the ccache it was checked with.
-        self.assertEqual(tapeout.cache_mode(config, self.spec(config, 'tools')), 'fill')
-        self.release('4.13')
-        self.assertEqual(tapeout.cache_mode(config, spec), 'fill')
-
-    def test_a_trial_reads_the_unchecked_cache_and_never_stands_for_the_real_entry(self) -> None:
-        config: tapeout.Config = self.config('one')
-        spec: tapeout.Spec = self.spec(config, target='macos-arm64')
-        trial: tapeout.Spec = replace(spec, trial=True)
-        with mock.patch.object(tapeout, 'host_label', return_value='linux-x64'):
-            with self.assertRaisesRegex(tapeout.TapeoutError, '--target macos-arm64 --trial first'):
-                tapeout.ensure(config, trial, replace(QUICK, may_build=False), self.build)
-            content: Path = tapeout.ensure(config, trial, QUICK, self.build)
-            self.assertEqual(self.modes(), ['read'] * 3)
-            self.assertTrue(content.parent.name.startswith('trial-sdk-macos-arm64-'))
-            self.assertEqual(self.store.listing()['entries'], [])
-            with self.assertRaisesRegex(tapeout.TapeoutError, 'is a trial'):
-                tapeout.publish(config, trial, QUICK)
-            # An ordinary build makes its own parts, in the same folders; a trial then uses the real entry.
-            real: Path = tapeout.ensure(config, spec, QUICK, self.build)
-            self.assertEqual(self.modes(), ['fill'] * 3)
-            self.assertNotEqual(real, content)
-            self.assertEqual(tapeout.ensure(config, trial, QUICK, self.build), real)
-
-    def test_a_difference_withdraws_the_check_and_keeps_both_builds(self) -> None:
-        config: tapeout.Config = self.config('one')
-        spec: tapeout.Spec = self.spec(config)
-        self.check(config)
-        self.differs = True
-        found: dict[str, Any] = self.check(config)
-        self.assertEqual(found['files'], ['lib/libx.a'])
-        self.assertEqual(tapeout.cache_mode(config, spec), 'fill')
-        kept: list[str] = [path.name for path in (config.cache / 'work').iterdir() if path.name.startswith('compare-')]
-        self.assertEqual(sorted(kept), ['compare-' + spec.name, 'compare-' + spec.name + '-cached'])
-
-    def test_a_cache_that_supplies_nothing_proves_nothing(self) -> None:
-        self.broken = True
-        with self.assertRaisesRegex(tapeout.TapeoutError, 'took nothing from the compiler cache'):
-            self.check(self.config('one'))
-
-    def test_every_commit_is_built_in_one_folder_by_one_build_at_a_time(self) -> None:
-        config: tapeout.Config = self.config('one')
-        self.ensure(config)
-        commit_files(self.root / 'sources/gui_forms', {'other': '2'})
-        self.ensure(config)
-        self.assertEqual([work for work, _ in self.jobs][:2], [work for work, _ in self.jobs][2:])
-        spec: tapeout.Spec = self.spec(config)
-        waited: list[float] = []
-
-        def stop(seconds: float) -> None:
-            waited.append(seconds)
-            raise InterruptedError
-
-        with tapeout.workplace(config, spec):
-            with mock.patch.object(tapeout.time, 'sleep', side_effect=stop), \
-                    self.assertRaises(InterruptedError):
-                with tapeout.workplace(config, spec):
-                    self.fail('two builds in one folder')
-        self.assertEqual(len(waited), 1)
-        with tapeout.workplace(config, spec):
-            pass
-
-    def test_the_callers_ccache_and_locale_do_not_reach_a_build(self) -> None:
+    def test_a_kept_checkout_moves_by_git_and_keeps_what_did_not_change(self) -> None:
+        checkout: Path = self.root / 'sources/gui_forms'
+        commit_files(checkout, {'kept.txt': 'kept', 'changed.txt': 'one', 'gone.txt': 'gone'})
         config: tapeout.Config = self.config('one')
         work: Path = self.root / 'work'
-        work.mkdir()
-        with mock.patch.dict(os.environ, {'CCACHE_SLOPPINESS': 'time_macros', 'CCACHE_DIR': '/x', 'LC_CTYPE': 'UTF-8',
-                                          'CMAKE_CXX_COMPILER_LAUNCHER': 'other'}):
-            environment: dict[str, str] = tapeout.build_environment(config, tapeout.pins_of(config), work,
-                                                                    tapeout.CACHE_FILL)
-        found: dict[str, str] = {name: value for name, value in environment.items()
-                                 if name.startswith(('CCACHE', 'LC_', 'LANG'))}
-        self.assertEqual(found,
-                         {'CCACHE_CONFIGPATH': str(work / 'ccache.conf'), 'CCACHE_RECACHE': '1', 'LC_ALL': 'C',
-                          'CCACHE_STATSLOG': str(work / 'ccache-stats.log')})
-        self.assertEqual(environment['CMAKE_CXX_COMPILER_LAUNCHER'], str(self.program))
-        self.assertIn(f'cache_dir = {config.cache}/compiler-cache\n',
-                      (work / 'ccache.conf').read_text(encoding='utf-8'))
+        tapeout.place_sources(config, self.spec(config), work)
+        then: float = time.time() - 3600
+        name: str
+        for name in ('kept.txt', 'changed.txt'):
+            os.utime(work / 'gui_forms' / name, (then, then))
+        (work / 'gui_forms/stray.txt').write_text('left by a build', encoding='utf-8')
+        (work / 'gui_forms/kept.txt').chmod(0o644)
+        harness_testing.git(checkout, 'rm', '--quiet', 'gone.txt')
+        commit: str = commit_files(checkout, {'changed.txt': 'two'})
+        tapeout.place_sources(config, self.spec(config), work)
+        self.assertEqual(tapeout.git(work / 'gui_forms', 'rev-parse', 'HEAD'), commit)
+        self.assertEqual((work / 'gui_forms/kept.txt').stat().st_mtime, then)
+        self.assertGreater((work / 'gui_forms/changed.txt').stat().st_mtime, then)
+        self.assertEqual((work / 'gui_forms/changed.txt').read_text(encoding='utf-8'), 'two')
+        self.assertFalse((work / 'gui_forms/gone.txt').exists())
+        self.assertFalse((work / 'gui_forms/stray.txt').exists())
 
-    def test_what_a_build_compiled_is_counted_without_cmakes_probes(self) -> None:
-        log: Path = self.root / 'stats.log'
-        log.write_text(STATISTICS, encoding='utf-8')
-        self.assertEqual(tapeout.count_compiles(log), {'compiled': 3, 'from_cache': 1})
-        self.assertEqual(tapeout.compiles_text({'started': 1.0, 'finished': 61.0,
-                                                'compiles': {'compiled': 3, 'from_cache': 1}}),
-                         '60 s, 3 files compiled, 1 from the compiler cache')
+
+class SyncTests(Scratch):
+    def test_only_what_differs_is_written_and_what_is_gone_is_removed(self) -> None:
+        source: Path = self.root / 'source'
+        destination: Path = self.root / 'destination'
+        for name, text in (('include/same.hpp', 'same'), ('include/changed.hpp', 'one'), ('include/gone.hpp', 'gone'),
+                           ('bin/tool', 'tool')):
+            (source / name).parent.mkdir(parents=True, exist_ok=True)
+            (source / name).write_text(text, encoding='utf-8')
+        (source / 'lib').mkdir()
+        (source / 'lib/link.a').symlink_to('../include/same.hpp')
+        tapeout.sync_by_content(source, destination)
+        then: float = time.time() - 3600
+        path: Path
+        for path in (destination / 'include').iterdir():
+            os.utime(path, (then, then))
+        (source / 'include/changed.hpp').write_text('two', encoding='utf-8')
+        (source / 'include/gone.hpp').unlink()
+        (source / 'lib/link.a').unlink()
+        (source / 'lib/link.a').symlink_to('../include/changed.hpp')
+        (source / 'bin/tool').chmod(0o755)
+        (destination / 'stray').mkdir()
+        tapeout.sync_by_content(source, destination)
+        self.assertEqual((destination / 'include/same.hpp').stat().st_mtime, then)
+        self.assertGreater((destination / 'include/changed.hpp').stat().st_mtime, then)
+        self.assertEqual((destination / 'include/changed.hpp').read_text(encoding='utf-8'), 'two')
+        self.assertFalse((destination / 'include/gone.hpp').exists())
+        self.assertFalse((destination / 'stray').exists())
+        self.assertEqual(os.readlink(destination / 'lib/link.a'), '../include/changed.hpp')
+        self.assertTrue((destination / 'bin/tool').stat().st_mode & 0o100)
+
+    def test_what_a_build_compiled_is_counted_from_ninjas_logs_without_cmakes_probes(self) -> None:
+        tree: Path = self.root / 'build'
+        (tree / 'CMakeFiles/CMakeScratch/TryCompile-x').mkdir(parents=True)
+        (tree / 'nested').mkdir()
+        (tree / '.ninja_log').write_text('# ninja log v7\n1\t2\t10\ta.o\th\n1\t2\t10\tb.o\th\n1\t2\t10\tlib.a\th\n',
+                                         encoding='utf-8')
+        (tree / 'CMakeFiles/CMakeScratch/TryCompile-x/.ninja_log').write_text('# ninja log v7\n1\t2\t1\tp.o\th\n',
+                                                                               encoding='utf-8')
+        before: dict[str, str] = tapeout.ninja_outputs(tree)
+        self.assertEqual(tapeout.compiled_since({}, before), 2)
+        with (tree / '.ninja_log').open('a', encoding='utf-8') as log:
+            log.write('3\t4\t20\ta.o\th\n3\t4\t20\tlib.a\th\n')
+        (tree / 'nested/.ninja_log').write_text('# ninja log v7\n1\t2\t30\tc.obj\th\n', encoding='utf-8')
+        self.assertEqual(tapeout.compiled_since(before, tapeout.ninja_outputs(tree)), 2)
+        self.assertEqual(tapeout.compiles_text({'started': 1.0, 'finished': 61.0, 'compiled': 3}),
+                         '60 s, 3 files compiled')
 
 
 class PruneTests(unittest.TestCase):
@@ -726,14 +615,16 @@ class BuildTests(Workspace):
     def test_a_build_fetches_its_pins_from_the_clones_and_nothing_else(self) -> None:
         config: tapeout.Config = self.config('one')
         work: Path = self.root / 'work'
-        pins: tapeout.Pins = tapeout.pins_of(config)
-        tapeout.place_sources(config, pins, work)
+        spec: tapeout.Spec = self.spec(config)
+        tapeout.place_sources(config, spec, work)
         self.assertEqual(tapeout.git(work / 'gui_forms', 'rev-parse', 'HEAD'), self.gui_forms)
-        with mock.patch.dict(os.environ, {'CXXFLAGS': '-O0', 'GUI_FORMS_LLVM_RUNTIME': '/x'}):
-            environment: dict[str, str] = tapeout.build_environment(config, pins, work, tapeout.CACHE_READ)
-        self.assertNotIn('CXXFLAGS', environment)
-        self.assertNotIn('GUI_FORMS_LLVM_RUNTIME', environment)
+        with mock.patch.dict(os.environ, {'CXXFLAGS': '-O0', 'GUI_FORMS_LLVM_RUNTIME': '/x', 'LC_CTYPE': 'UTF-8',
+                                          'CMAKE_CXX_COMPILER_LAUNCHER': 'ccache'}):
+            environment: dict[str, str] = tapeout.build_environment(config, spec.pins, work)
         name: str
+        for name in ('CXXFLAGS', 'GUI_FORMS_LLVM_RUNTIME', 'LC_CTYPE', 'CMAKE_CXX_COMPILER_LAUNCHER'):
+            self.assertNotIn(name, environment)
+        self.assertEqual(environment['LC_ALL'], 'C')
         commit: str
         for name, commit in (('stx', self.stx), ('stxlib', self.stxlib)):
             clone: Path = self.root / ('fetched-' + name)
@@ -887,38 +778,56 @@ class LinuxNeedsTests(Scratch):
             tapeout_app.linux_needs(self.program(0xB7), 'linux-arm64')
 
 
-class TrialApplicationTests(Workspace):
-    def test_a_trial_is_marked_is_not_packaged_and_gives_way_to_a_real_build(self) -> None:
+class ApplicationTests(Workspace):
+    def test_the_build_folder_is_kept_and_a_new_entry_rewrites_only_what_changed(self) -> None:
         root: Path = self.root / 'app'
         commit_files(root, {'gui_forms.lock': f'commit = "{self.gui_forms}"\n'})
         config: tapeout.Config = self.config('one')
-        packaged: list[str] = []
-        app: tapeout_app.App = tapeout_app.App('sample', root, ('sample',),
-                                               package=lambda built: packaged.append('packager') or [['true']])
+        app: tapeout_app.App = tapeout_app.App('sample', root, ('sample',), package=lambda built: [['true']])
         folder: Path = self.root / 'build'
-        arguments: Any = tapeout_app.parser_of(app)
+        arguments: Any = tapeout_app.parser_of(app).parse_args(
+            ['--target', 'linux-x64', '--build', str(folder), '--no-package'])
         quiet: Any = mock.Mock(return_value='')
+        fixed: Path = folder.with_name(folder.name + tapeout_app.FIXED_SUFFIX)
         with mock.patch.multiple(tapeout_app, run_logged=quiet, check_linked=quiet, toolchain_text=quiet,
                                  check_compiled=mock.Mock(return_value=1), binary_tools=quiet), \
                 mock.patch.object(tapeout, 'load_config', return_value=config), \
                 mock.patch.object(tapeout, 'config_path'), \
                 mock.patch.object(tapeout, 'host_label', return_value='linux-x64'), mock.patch('builtins.print'):
-            spec: tapeout.Spec = replace(self.spec(config), trial=True)
-            tapeout.ensure(config, spec, QUICK, self.build)
-            command: list[str] = ['--target', 'linux-x64', '--build', str(folder), '--output', str(self.root / 'dist')]
             with self.assertRaisesRegex(tapeout.TapeoutError, 'there is no sdk-linux-x64'):
-                tapeout_app.build(app, arguments.parse_args(command))
-            tapeout_app.build(app, arguments.parse_args([*command, '--trial']))
-            self.assertEqual(packaged, [])
-            self.assertTrue(json.loads((folder / tapeout_app.SDK_RECORD_NAME).read_text(encoding='utf-8'))['trial'])
-            with self.assertRaisesRegex(macos_package.PackageError, 'never packaged or released'):
-                macos_package.hand_over(folder / 'binary-tools/handover', self.root)
-            # Even over the same real entry, a trial build's folder is emptied before a real one.
+                tapeout_app.build(app, arguments)
             tapeout.ensure(config, self.spec(config), QUICK, self.build)
-            tapeout_app.build(app, arguments.parse_args([*command, '--trial']))
-            self.assertTrue((folder / macos_package.TRIAL_NAME).is_file())
-            tapeout_app.build(app, arguments.parse_args([*command, '--no-package']))
-            self.assertFalse((folder / macos_package.TRIAL_NAME).exists())
+            tapeout_app.build(app, arguments)
+            (folder / 'object.o').write_text('built', encoding='utf-8')
+            then: float = time.time() - 3600
+            os.utime(fixed / 'content/tool', (then, then))
+            os.utime(fixed / 'content/lib/libx.a', (then, then))
+            # A new GUI.Forms commit, whose entry differs in one file.
+            pin: str = commit_files(self.root / 'sources/gui_forms', {'other': 'changed'})
+            commit_files(root, {'gui_forms.lock': f'commit = "{pin}"\n'})
+            original: Any = self.build
+
+            def changed(config: tapeout.Config, spec: tapeout.Spec, work: Path, job: tapeout.Job) -> Path:
+                entry: Path = original(config, spec, work, job)
+                (entry / CONTENT_NAME / 'lib/libx.a').write_text('changed', encoding='utf-8')
+                write_record(entry, json.loads((entry / RECORD_NAME).read_text(encoding='utf-8')))
+                return entry
+
+            tapeout.ensure(config, self.spec(config), QUICK, changed)
+            tapeout_app.build(app, arguments)
+        self.assertEqual((folder / 'object.o').read_text(encoding='utf-8'), 'built')
+        self.assertEqual((fixed / 'content/tool').stat().st_mtime, then)
+        self.assertGreater((fixed / 'content/lib/libx.a').stat().st_mtime, then)
+        self.assertEqual((fixed / 'content/lib/libx.a').read_text(encoding='utf-8'), 'changed')
+        self.assertEqual((folder / tapeout_app.MARKER_NAME).read_text(encoding='utf-8').strip(),
+                         self.spec(config).name)
+
+    def test_a_folder_this_tool_did_not_make_is_refused(self) -> None:
+        folder: Path = self.root / 'theirs'
+        folder.mkdir()
+        (folder / 'notes.txt').write_text('mine', encoding='utf-8')
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'did not make'):
+            tapeout_app.own_folder(folder, NAME)
 
 
 class CheckoutTests(Workspace):

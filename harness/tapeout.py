@@ -10,27 +10,19 @@ configuration file and the whole path.
       Print the entry's name, and with --explain everything its key is made of.
   tapeout.py ensure  --target T [--part sdk|tools|runtime] [--app DIR]
       Print the directory of the entry on this host: its own copy, else the
-      store's, else, waiting for a host that is building it, that host's, else
-      one built here and published.
-      With --trial, what the store lacks is built here from the compiler cache
-      even before its check (compare --compiler-cache) has passed. Such an
-      entry is named trial-..., stays on this host and is never released.
+      store's, else, on the target's builder, one built here and published.
   tapeout.py publish --target T [--part sdk|tools|runtime] [--app DIR]
       Send this host's copy to the store, after a build whose upload failed.
   tapeout.py compare --target T [--part sdk|tools|runtime] [--app DIR]
       Build the entry again on this host and name every file that differs from
       the store's, the headers, icons and font packs its tools wrote included.
       Exit status 1 when any does.
-  tapeout.py compare --compiler-cache --target T [--part sdk|tools|runtime]
-      Build the entry on this host once from the compiler cache and once
-      without it and name every file that differs. Until this has passed for a
-      part and target, the entries this host builds take nothing from the
-      cache.
   tapeout.py status  [--app DIR]
-      Each target's entry: here, in the store, being built, compared.
+      Each target's entry: here, in the store, and its builder.
   tapeout.py prune   [--store --keep N] [--apply]
       Drop the least recently used entries of this host's cache beyond its
-      limit, or all but the N newest a target of the store's.
+      limit, or, where the store is a directory of this host, all but the N
+      newest of each part and target.
 
 Three parts:
   sdk      a target's: the installed SDK with every optional component, the
@@ -42,18 +34,21 @@ Three parts:
            names only the files its build is given (RUNTIME_SOURCES), so no
            other GUI.Forms commit builds it again. Linux's is configured.
 
-The key is the SHA-256 of what decides the bytes: the source trees of
-STXlib, stx and GUI.Forms, the target and its minimum system, the compiler's
+The key is the SHA-256 of what decides the bytes: GUI.Forms' source tree,
+which pins stx and STXlib, the target and its minimum system, the compiler's
 release and patch set, the build's options, and for Linux the sysroot and the
 runtime. The building host is recorded in the entry and is never in the key.
 The commits follow the pins: the application's pin (--app) or the configured
 GUI.Forms clone's HEAD, then stx.lock and stxlib.lock at those commits.
 
-Every compile of an entry goes through ccache, with one cache a host and
-settings from this file alone. A part's work folder has the same path for
-every commit, so the commands do too, and it is emptied before each build:
-only the cache carries anything over. Each entry records how many files its
-build compiled and how many the cache supplied.
+Each part and target is built in one folder on its builder, which is kept: a
+new commit is checked out into its checkouts with git, which writes only the
+files that differ, configure runs again, and Ninja rebuilds what changed and
+what includes it. Everything else the key names (the compiler, the options,
+the sysroot) names the folder, so a change there starts a folder of its own.
+The install goes to a prefix emptied before each build, so an entry holds
+exactly what the build installs. Each entry records how many files its build
+compiled, from Ninja's own logs.
 
 A tool built on a Mac is built against Apple's SDK, so the tools part of a
 Mac stays in that Mac's own cache and is never sent to the store.
@@ -63,7 +58,8 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
+import filecmp
 import hashlib
 import json
 import os
@@ -77,15 +73,14 @@ import time
 import tomllib
 from typing import Any, BinaryIO
 
-from tapeout_store import (BEAT_SECONDS, Beat, Client, CONTENT_NAME, LOCK_POLL_SECONDS, RECORD_NAME, STALE_SECONDS,
-                           Store, StoreError, checked_host, file_sha256, problems_of, read_record, try_lock, unlock,
-                           write_record)
+from tapeout_store import (CONTENT_NAME, RECORD_NAME, Copies, Store, StoreError, checked_host, file_sha256, held,
+                           problems_of, read_record, remove_tree, write_record)
 
 CONFIG_VARIABLE: str = 'HARNESS_TAPEOUT_CONFIG'
 CONFIG_SCHEMA: int = 1
 # Raised when this file changes what an entry holds or how it is built, in a
 # way the source trees do not show.
-RECIPE: int = 2
+RECIPE: int = 3
 FEATURES: str = 'all'
 TARGETS: tuple[str, ...] = ('linux-x64', 'linux-arm64', 'macos-arm64', 'windows-x64', 'windows-arm64')
 PARTS: tuple[str, ...] = ('sdk', 'tools', 'runtime')
@@ -101,17 +96,17 @@ SDK_NAME: str = 'gui-forms-sdk'
 RUNTIME_NAME: str = 'runtime'
 TOOLCHAIN_NAME: str = 'toolchain'
 GENERATED_NAME: str = 'generated.json'
-WAIT_SECONDS: float = 15.0
+# In a part's folder: the build-time tools an SDK's build runs, at one path for every commit.
+HOST_TOOLS_NAME: str = 'host-tools'
 GIB: int = 1 << 30
 # Settings of the calling shell that would reach a build, and so its bytes.
 BUILD_VARIABLES: re.Pattern[str] = re.compile(
     r'(GUI_FORMS|STXMAC|HARNESS|CMAKE|CCACHE|STXLIB)_.*|CC|CXX|OBJC|OBJCXX|CFLAGS|CXXFLAGS|OBJCFLAGS|OBJCXXFLAGS|'
     r'CPPFLAGS|LDFLAGS|CPATH|C_INCLUDE_PATH|CPLUS_INCLUDE_PATH|LIBRARY_PATH|SDKROOT|LLVM_BIN|LLVM_SRC|'
     r'MACOSX_DEPLOYMENT_TARGET|PKG_CONFIG_.*|GIT_(DIR|WORK_TREE|INDEX_FILE|CONFIG_.*)')
-# The locale is part of every key in the compiler cache; a build's is fixed (build_environment).
+# The locale reaches compiler messages and what some tools write; a build's is fixed (build_environment).
 LOCALE_VARIABLES: re.Pattern[str] = re.compile('LANG|LANGUAGE|LC_.*')
 KEPT_VARIABLES: tuple[str, ...] = ('HARNESS_TOOLCHAIN_CACHE', 'HARNESS_MACOS_SDK')
-# Text files of an SDK that a consumer's configure reads.
 # STXlib's files that compile and link a macOS application without Apple's SDK: its toolchain file, the link by
 # name, and of the generated declarations what those two read.
 MACOS_FILES: tuple[tuple[str, str], ...] = (('.', 'LICENSE*'), ('cmake', 'macos-from-linux*.cmake'),
@@ -120,9 +115,9 @@ MACOS_FILES: tuple[tuple[str, str], ...] = (('.', 'LICENSE*'), ('cmake', 'macos-
                                             ('src/hosted/macos/api', 'facts.json'),
                                             ('src/hosted/macos/api', 'GENERATION.json'))
 MACOS_FOLDERS: tuple[str, ...] = ('src/hosted/macos/api/include', 'src/hosted/macos/api/frameworks')
-# The systems whose C++ runtime is a part of its own, and the only files its build is given: the checkouts it runs
-# in hold nothing else, so an input missing here fails that build instead of missing from the key. LLVM's source is
-# pinned in own_runtime.py.
+# The systems whose C++ runtime is a part of its own, and the only files its build is given: its checkouts are
+# sparse and hold nothing else, so an input missing here fails that build instead of missing from the key. LLVM's
+# source is pinned in own_runtime.py.
 RUNTIME_SOURCES: dict[str, dict[str, tuple[str, ...]]] = {
     'macos': {'gui_forms': ('tools/cross_runtime.py', 'tools/own_runtime.py'),
               'stxlib': ('cmake/macos-from-linux.cmake', 'cmake/macos-from-linux-rules.cmake', 'src/hosted/macos/api',
@@ -130,21 +125,12 @@ RUNTIME_SOURCES: dict[str, dict[str, tuple[str, ...]]] = {
     'windows': {'gui_forms': ('cmake/llvm-windows-msvc-own.cmake', 'cmake/llvm-windows-msvc-rules.cmake',
                               'cmake/llvm-windows-msvc.cmake', 'tools/cross_runtime.py', 'tools/own_runtime.py'),
                 'stxlib': ('include', 'src', 'tools/windows_libcxx')}}
-# The compiler cache of this host, its settings and the checks it has passed, beside the entries.
-CCACHE: str = 'ccache'
-TRIAL_PREFIX: str = 'trial-'
-CCACHE_NAME: str = 'compiler-cache'
-# Room for every part and target over many commits.
-CCACHE_LIMIT: str = '40G'
-# How a build uses the cache: takes what it holds; compiles everything and stores it; or leaves it alone.
-CACHE_READ: str = 'read'
-CACHE_FILL: str = 'fill'
-CACHE_OFF: str = 'off'
-CACHE_VARIABLES: dict[str, dict[str, str]] = {CACHE_READ: {}, CACHE_FILL: {'CCACHE_RECACHE': '1'},
-                                              CACHE_OFF: {'CCACHE_DISABLE': '1'}}
-LAUNCHED_LANGUAGES: tuple[str, ...] = ('C', 'CXX', 'OBJC', 'OBJCXX')
-CACHE_HITS: frozenset[str] = frozenset({'direct_cache_hit', 'preprocessed_cache_hit'})
-NOT_COMPILES: frozenset[str] = frozenset({'called_for_link', 'called_for_preprocessing', 'no_input_file'})
+# The key's fields that a part's folder follows by git checkout; every other field names the folder.
+FOLLOWED_BY_GIT: tuple[str, ...] = ('tree', 'sources')
+# What a build compiled: Ninja's outputs of a compile.
+COMPILED_SUFFIXES: tuple[str, ...] = ('.o', '.obj', '.pch', '.gch')
+# Folders of CMake's configure probes, whose Ninja logs are not the build's.
+PROBE_FOLDERS: frozenset[str] = frozenset({'CMakeScratch', 'CMakeTmp'})
 CONFIGURED_SUFFIXES: tuple[str, ...] = ('.cmake', '.pc', '.json', '.toml')
 
 
@@ -371,8 +357,6 @@ class Spec:
     target: str
     pins: Pins
     fields: dict[str, Any]
-    # Built from an unchecked compiler cache, to be tried out on this host alone.
-    trial: bool = False
 
     @property
     def key(self) -> str:
@@ -382,11 +366,19 @@ class Spec:
 
     @property
     def name(self) -> str:
-        return f'{TRIAL_PREFIX if self.trial else ""}{self.kind}-{self.key[:24]}'
+        return f'{self.kind}-{self.key[:24]}'
 
     @property
     def kind(self) -> str:
         return f'{self.part}-{self.target}'
+
+    @property
+    def folder(self) -> str:
+        """The name of the folder this host builds the entry in: its part and target, and every field of its key but
+        the sources, which a checkout follows. A new compiler, option or sysroot gets a folder of its own."""
+        settled: dict[str, Any] = {name: value for name, value in self.fields.items() if name not in FOLLOWED_BY_GIT}
+        text: str = json.dumps(settled, sort_keys=True, separators=(',', ':'))
+        return f'{self.kind}-{hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]}'
 
     @property
     def apple_sdk(self) -> bool:
@@ -425,7 +417,9 @@ def spec_of(config: Config, part: str, target: str, pins: Pins) -> Spec:
             raise TapeoutError(f'the C++ runtime for {target} is not a part of its own: the configuration names it')
         fields['sources'] = runtime_sources(config, system, pins)
         return Spec(part, target, pins, fields)
-    fields['trees'] = {name: pins[name].tree for name in ('stxlib', 'stx', 'gui_forms')}
+    # GUI.Forms' tree, as GitHub's CI names a build (ci_reuse.py identity, `tree`): its stx.lock and harness.lock
+    # pin stx and template_harness, and stx's stxlib.lock pins STXlib, so the one tree decides all four sources.
+    fields['tree'] = pins['gui_forms'].tree
     if part == 'sdk':
         fields['features'] = FEATURES
         fields['toolchain_file'] = ROUTES[system]
@@ -445,135 +439,70 @@ def say(text: str) -> None:
 
 @dataclass(frozen=True)
 class Job:
-    """How one entry is built: the finished parts it needs, and its use of the compiler cache."""
+    """How one entry is built: the finished parts it needs."""
     jobs: int
     tools: Path | None = None
     runtime: Path | None = None
-    cache: str = CACHE_FILL
-
-
-def cache_settings(config: Config) -> str:
-    """ccache's whole configuration. No direct mode: it looks up a file by the headers read last time and would not
-    see a new header that now comes first. No sloppiness and no base_dir: nothing that decides the bytes is left out
-    of a file's key."""
-    result: str = (f'cache_dir = {(config.cache / CCACHE_NAME).as_posix()}\nmax_size = {CCACHE_LIMIT}\n'
-                   'compiler_check = content\ndirect_mode = false\n')
-    return result
-
-
-def cache_environment(config: Config, work: Path, mode: str) -> dict[str, str]:
-    """The variables that send every CMake project of a build through ccache; none on a host without it."""
-    program: str | None = shutil.which(CCACHE)
-    if program is None:
-        return {}
-    settings: Path = work / 'ccache.conf'
-    settings.write_text(cache_settings(config), encoding='utf-8')
-    result: dict[str, str] = {f'CMAKE_{language}_COMPILER_LAUNCHER': program for language in LAUNCHED_LANGUAGES}
-    result.update({'CCACHE_CONFIGPATH': str(settings), 'CCACHE_STATSLOG': str(work / 'ccache-stats.log')},
-                  **CACHE_VARIABLES[mode])
-    return result
-
-
-def count_compiles(log: Path) -> dict[str, int]:
-    """From ccache's statistics log, how many files a build compiled and how many the cache supplied. CMake's own
-    probes are left out."""
-    result: dict[str, int] = {'compiled': 0, 'from_cache': 0}
-    text: str = log.read_text(encoding='utf-8', errors='replace') if log.is_file() else ''
-    call: str
-    for call in re.split(r'^# ', text, flags=re.MULTILINE)[1:]:
-        name: str
-        name, *answers = call.splitlines()
-        if 'CMakeFiles/CMakeScratch/' in name or 'CMakeFiles/CMakeTmp/' in name or NOT_COMPILES & set(answers):
-            continue
-        result['from_cache' if CACHE_HITS & set(answers) else 'compiled'] += 1
-    return result
-
-
-def compiles_text(record: dict[str, Any]) -> str:
-    """How long an entry's build took and what it compiled, from its record."""
-    seconds: int = round(float(record.get('finished') or 0) - float(record.get('started') or 0))
-    counts: dict[str, int] | None = record.get('compiles')
-    result: str = f'{seconds} s, '
-    if counts is None:
-        result += 'compiled without the compiler cache, so its files were not counted'
-    else:
-        result += f'{counts["compiled"]} files compiled, {counts["from_cache"]} from the compiler cache'
-    return result
-
-
-def checks_path(config: Config) -> Path:
-    return config.cache / (CCACHE_NAME + '.json')
-
-
-def cache_identity(config: Config) -> str:
-    """What a check of the cache holds for: ccache's version and its settings."""
-    listing: str = subprocess.run([CCACHE, '--version'], check=True, capture_output=True, text=True).stdout
-    text: str = listing.splitlines()[0] + '\n' + cache_settings(config)
-    result: str = hashlib.sha256(text.encode('utf-8')).hexdigest()
-    return result
-
-
-def passed_checks(config: Config) -> dict[str, Any]:
-    """The parts and targets whose entries were equal with the cache and without it, by <part>-<target>."""
-    path: Path = checks_path(config)
-    if not path.is_file() or shutil.which(CCACHE) is None:
-        return {}
-    checks: dict[str, Any] = json.loads(path.read_text(encoding='utf-8'))
-    identity: str = cache_identity(config)
-    result: dict[str, Any] = {name: check for name, check in checks.items() if check['identity'] == identity}
-    return result
-
-
-def record_check(config: Config, spec: Spec, passed: dict[str, Any] | None) -> None:
-    """Keep, or with None withdraw, spec's part and target as checked."""
-    config.cache.mkdir(parents=True, exist_ok=True)
-    with Store(config.cache, shared=False).lock():
-        checks: dict[str, Any] = passed_checks(config)
-        checks.pop(spec.kind, None)
-        if passed is not None:
-            checks[spec.kind] = dict(passed, identity=cache_identity(config))
-        staged: Path = checks_path(config).with_suffix('.new')
-        staged.write_text(json.dumps(checks, indent=1, sort_keys=True) + '\n', encoding='utf-8')
-        os.replace(staged, checks_path(config))
-
-
-def cache_mode(config: Config, spec: Spec) -> str:
-    """An entry takes objects from the cache only once spec's part and target have passed the check."""
-    if shutil.which(CCACHE) is None:
-        say(f'no {CCACHE} on this host: every file of {spec.name} is compiled')
-        return CACHE_OFF
-    if spec.trial or spec.kind in passed_checks(config):
-        return CACHE_READ
-    say(f'{spec.name} takes nothing from the compiler cache, only fills it, until this has passed: tapeout.py compare '
-        f'--compiler-cache --part {spec.part} --target {spec.target}')
-    return CACHE_FILL
 
 
 @contextmanager
 def workplace(config: Config, spec: Spec) -> Iterator[Path]:
-    """The one folder this host builds spec's part and target in, held for one build. Its path is the same for every
-    commit, since every compile command, and so every object's key in the compiler cache, names it."""
-    work: Path = config.cache / 'work' / spec.kind
-    work.parent.mkdir(parents=True, exist_ok=True)
+    """The one folder this host builds spec's part and target in, held for one build. It is kept between builds: its
+    path is the same for every commit, so the commands are, and Ninja finds what it built before."""
+    work: Path = config.cache / 'work' / spec.folder
     stream: BinaryIO
-    with open(work.with_name(work.name + '.lock'), 'a+b') as stream:
-        told: bool = False
-        while not try_lock(stream):
-            if not told:
-                say(f'another build of {spec.kind} is running on this host; waiting for it')
-                told = True
-            time.sleep(LOCK_POLL_SECONDS)
+    with held(work.with_name(work.name + '.lock'),
+              lambda: say(f'another build in {work.name} is running on this host; waiting for it')) as stream:
         # The build inherits it (build_entry), so its folder stays held when only this process is stopped.
         os.set_inheritable(stream.fileno(), True)
-        try:
-            yield work
-        finally:
-            unlock(stream)
+        yield work
+
+
+def sync_by_content(source: Path, destination: Path) -> None:
+    """Make destination hold exactly source's files and links. A file whose bytes differ is written anew, so its time
+    is now and Ninja rebuilds what reads it; an equal file keeps its time, so nothing that reads it is rebuilt.
+    Neither an entry's times, which are its builder's, nor its path, which names its key, reach a build."""
+    destination.mkdir(parents=True, exist_ok=True)
+    wanted: set[str] = set()
+    folder: str
+    names: list[str]
+    files: list[str]
+    for folder, names, files in os.walk(source):
+        here: Path = Path(folder)
+        relative: Path = here.relative_to(source)
+        name: str
+        for name in sorted(names + files):
+            path: Path = here / name
+            target: Path = destination / relative / name
+            wanted.add((relative / name).as_posix())
+            if path.is_symlink():
+                link: str = os.readlink(path)
+                if not (target.is_symlink() and os.readlink(target) == link):
+                    remove_tree(target)
+                    target.symlink_to(link)
+            elif path.is_dir():
+                if target.is_symlink() or (target.exists() and not target.is_dir()):
+                    remove_tree(target)
+                target.mkdir(exist_ok=True)
+            elif target.is_symlink() or not target.is_file() or not filecmp.cmp(path, target, shallow=False):
+                remove_tree(target)
+                shutil.copyfile(path, target)
+                shutil.copymode(path, target)
+            elif (target.stat().st_mode & 0o777) != (path.stat().st_mode & 0o777):
+                shutil.copymode(path, target)
+        # os.walk does not enter a linked folder; the link itself was copied above.
+        names[:] = [name for name in names if not (here / name).is_symlink()]
+    for folder, names, files in os.walk(destination, topdown=False):
+        for name in names + files:
+            path = Path(folder) / name
+            if path.relative_to(destination).as_posix() not in wanted:
+                remove_tree(path)
 
 
 def make_mirror(clone: Path, commit: str, mirror: Path) -> None:
     """A bare repository whose one branch is commit, over the clone's objects: what a build's fetch of the
-    published repository is redirected to, so an unpublished commit builds and nothing is downloaded."""
+    published repository is redirected to, so an unpublished commit builds and nothing is downloaded. Made again
+    over an existing one, it only moves the branch."""
     subprocess.run(['git', 'init', '--quiet', '--bare', str(mirror)], check=True)
     common: str = git(clone, 'rev-parse', '--path-format=absolute', '--git-common-dir')
     (mirror / 'objects/info').mkdir(parents=True, exist_ok=True)
@@ -582,39 +511,37 @@ def make_mirror(clone: Path, commit: str, mirror: Path) -> None:
     git(mirror, 'symbolic-ref', 'HEAD', 'refs/heads/tapeout')
 
 
-def check_out(mirror: Path, checkout: Path, paths: tuple[str, ...] = ()) -> None:
-    """A checkout of the mirror's commit, or of the named paths alone."""
-    command: list[str] = ['git', '-c', 'core.autocrlf=false', 'clone', '--quiet', '--shared']
-    if paths:
-        command.append('--no-checkout')
-    completed: subprocess.CompletedProcess[str] = subprocess.run([*command, str(mirror), str(checkout)],
-                                                                 capture_output=True, text=True, check=False)
-    if completed.returncode != 0:
-        raise TapeoutError(f'checking out {checkout.name}: {completed.stderr.strip()}')
-    if paths:
-        git(checkout, '-c', 'core.autocrlf=false', 'checkout', '--quiet', 'HEAD', '--', *paths)
+def check_out(mirror: Path, checkout: Path, commit: str, paths: tuple[str, ...] = ()) -> None:
+    """Move a checkout of the mirror to commit, or make it. Git writes only the files that differ, removes those the
+    commit lacks, and leaves the rest with their times, so a build in the folder rebuilds only what changed. With
+    paths the checkout is sparse and holds those alone."""
+    if not (checkout / '.git').exists():
+        remove_tree(checkout)
+        completed: subprocess.CompletedProcess[str] = subprocess.run(
+            ['git', 'clone', '--quiet', '--shared', '--no-checkout', str(mirror), str(checkout)], capture_output=True,
+            text=True, check=False)
+        if completed.returncode != 0:
+            raise TapeoutError(f'checking out {checkout.name}: {completed.stderr.strip()}')
+        if paths:
+            git(checkout, 'sparse-checkout', 'set', '--no-cone', *('/' + path for path in paths))
+    git(checkout, '-c', 'core.autocrlf=false', 'checkout', '--quiet', '--force', '--detach', commit)
+    # What a build wrote into a checkout and git does not ignore is not the commit's.
+    git(checkout, 'clean', '-ffdq')
 
 
-def place_runtime_sources(config: Config, spec: Spec, work: Path) -> None:
-    """Checkouts that hold what the runtime's key names and nothing else."""
+def place_sources(config: Config, spec: Spec, work: Path) -> None:
+    """work/mirrors/<name>.git for every source, and checkouts at the pins of what a build runs from, side by side.
+    A runtime's checkouts hold what its key names and nothing else."""
+    sparse: dict[str, tuple[str, ...]] = RUNTIME_SOURCES[system_of(spec.target)] if spec.part == 'runtime' else {}
+    names: tuple[str, ...] = tuple(sparse) if sparse else SOURCES
     name: str
-    paths: tuple[str, ...]
-    for name, paths in RUNTIME_SOURCES[system_of(spec.target)].items():
-        mirror: Path = work / 'mirrors' / (name + '.git')
-        make_mirror(clone_of(config, name), spec.pins[name].commit, mirror)
-        check_out(mirror, work / name, paths)
+    for name in names:
+        make_mirror(clone_of(config, name), spec.pins[name].commit, work / 'mirrors' / (name + '.git'))
+    for name in tuple(sparse) if sparse else ('gui_forms', 'template_harness', 'stxlib'):
+        check_out(work / 'mirrors' / (name + '.git'), work / name, spec.pins[name].commit, sparse.get(name, ()))
 
 
-def place_sources(config: Config, pins: Pins, work: Path) -> None:
-    """work/mirrors/<name>.git for every source, and checkouts of what a build runs from, side by side."""
-    name: str
-    for name in SOURCES:
-        make_mirror(clone_of(config, name), pins[name].commit, work / 'mirrors' / (name + '.git'))
-    for name in ('gui_forms', 'template_harness', 'stxlib'):
-        check_out(work / 'mirrors' / (name + '.git'), work / name)
-
-
-def build_environment(config: Config, pins: Pins, work: Path, cache: str) -> dict[str, str]:
+def build_environment(config: Config, pins: Pins, work: Path) -> dict[str, str]:
     """The environment of an entry's build: the caller's without what would reach the bytes, and git's fetches
     of the sources redirected to work/mirrors, with every other protocol refused."""
     result: dict[str, str] = {name: value for name, value in os.environ.items()
@@ -631,7 +558,6 @@ def build_environment(config: Config, pins: Pins, work: Path, cache: str) -> dic
     result.update({'GIT_CONFIG_COUNT': str(len(settings)), 'GIT_ALLOW_PROTOCOL': 'file', 'LC_ALL': 'C',
                    'PYTHONUTF8': '1', 'PYTHONDONTWRITEBYTECODE': '1',
                    'GUI_FORMS_LOCAL_STX': str(work / 'mirrors/stx.git')})
-    result.update(cache_environment(config, work, cache))
     if config.llvm_source is not None:
         result['GUI_FORMS_LLVM_SOURCE_ARCHIVE'] = str(config.llvm_source)
     return result
@@ -671,7 +597,7 @@ def build_command(config: Config, spec: Spec, work: Path, prefix: Path, job: Job
                           str(job.jobs), '--llvm-bin', str(config.llvm / 'bin'), '--stxlib', str(work / 'stxlib')]
     if spec.part == 'sdk':
         command += ['--cross', '--features', FEATURES, '--revision', spec.pins['gui_forms'].commit, '--host-tools',
-                    str(job.tools)]
+                    str(work / HOST_TOOLS_NAME)]
         if job.runtime is not None:
             command += ['--target-runtime', str(work / 'build' / RUNTIME_NAME)]
     if system_of(spec.target) == 'linux':
@@ -741,36 +667,62 @@ def machine_paths(content: Path, folders: list[Path]) -> list[str]:
     return result
 
 
+def ninja_outputs(tree: Path) -> dict[str, str]:
+    """What the Ninja logs under tree say of each output they built last: its time and its command's hash, by the
+    output's path. CMake's configure probes are left out."""
+    result: dict[str, str] = {}
+    log: Path
+    for log in sorted(tree.rglob('.ninja_log')) if tree.is_dir() else []:
+        if PROBE_FOLDERS & set(log.relative_to(tree).parts):
+            continue
+        line: str
+        for line in log.read_text(encoding='utf-8', errors='replace').splitlines():
+            parts: list[str] = line.split('\t')
+            if len(parts) >= 5:
+                # A later line of an output is a later build of it.
+                result[(log.parent / parts[3]).as_posix()] = parts[2] + ' ' + parts[4]
+    return result
+
+
+def compiled_since(before: dict[str, str], after: dict[str, str]) -> int:
+    """How many files a build compiled: its compile outputs that Ninja's logs record anew."""
+    result: int = sum(1 for output, mark in after.items()
+                      if output.endswith(COMPILED_SUFFIXES) and before.get(output) != mark)
+    return result
+
+
 def build_entry(config: Config, spec: Spec, work: Path, job: Job) -> Path:
-    """Build spec under work; the finished entry directory, with its record."""
+    """Build spec in its folder, work, which keeps what earlier builds made; the finished entry directory, with its
+    record. Only the install is made afresh: an entry holds what this build installs and nothing an earlier one
+    left."""
     check_build_inputs(config, spec)
-    shutil.rmtree(work, ignore_errors=True)
-    work.mkdir(parents=True)
+    work.mkdir(parents=True, exist_ok=True)
     # Resolved, so a mapped path is the one the compiler sees.
     work = work.resolve()
     started: float = time.time()
-    if spec.part == 'runtime':
-        place_runtime_sources(config, spec, work)
-    else:
-        place_sources(config, spec.pins, work)
+    place_sources(config, spec, work)
+    if job.tools is not None:
+        sync_by_content(job.tools, work / HOST_TOOLS_NAME)
     if job.runtime is not None:
-        # A copy at a fixed path: the runtime's headers are named in every compile command.
-        shutil.copytree(job.runtime, work / 'build' / RUNTIME_NAME, symlinks=True)
+        # At a fixed path: the runtime's headers are named in every compile command.
+        sync_by_content(job.runtime, work / 'build' / RUNTIME_NAME)
     entry: Path = work / 'entry'
+    remove_tree(entry)
     content: Path = entry / CONTENT_NAME
     prefix: Path = content / SDK_NAME if spec.part == 'sdk' else content
     prefix.mkdir(parents=True)
     log: Path = work / 'build.log'
-    say(f'building {spec.name}; log {log}')
+    say(f'building {spec.name} in {work}; log {log}')
+    before: dict[str, str] = ninja_outputs(work / 'build')
     with log.open('w', encoding='utf-8') as output:
         completed: subprocess.CompletedProcess[str] = subprocess.run(
-            build_command(config, spec, work, prefix, job), cwd=work,
-            env=build_environment(config, spec.pins, work, job.cache), stdout=output, stderr=subprocess.STDOUT,
-            text=True, check=False, close_fds=False)
+            build_command(config, spec, work, prefix, job), cwd=work, env=build_environment(config, spec.pins, work),
+            stdout=output, stderr=subprocess.STDOUT, text=True, check=False, close_fds=False)
     if completed.returncode != 0:
         tail: list[str] = log.read_text(encoding='utf-8', errors='replace').splitlines()[-40:]
         raise TapeoutError(f'{spec.name} did not build (exit status {completed.returncode}); the end of {log}:\n'
                            + '\n'.join(tail))
+    compiled: int = compiled_since(before, ninja_outputs(work / 'build'))
     if spec.part == 'sdk':
         assemble_sdk(config, spec, work, content)
     if spec.part != 'tools':
@@ -781,78 +733,51 @@ def build_entry(config: Config, spec: Spec, work: Path, job: Job) -> Path:
         if named:
             raise TapeoutError(f'{spec.name} is tied to this machine, so no other host could use it: '
                                + '; '.join(named[:10]))
-    counted: bool = job.cache != CACHE_OFF and shutil.which(CCACHE) is not None
     record: dict[str, Any] = write_record(entry, {
         'name': spec.name, 'key': spec.key, 'part': spec.part, 'target': spec.target, 'made_of': spec.fields,
-        'apple_sdk': spec.apple_sdk, 'trial': spec.trial, 'source': {name: spec.pins[name].commit for name in SOURCES},
-        'built_by': config.host, 'started': started, 'finished': time.time(),
-        'compiles': count_compiles(work / 'ccache-stats.log') if counted else None})
+        'apple_sdk': spec.apple_sdk, 'source': {name: spec.pins[name].commit for name in SOURCES},
+        'built_by': config.host, 'started': started, 'finished': time.time(), 'compiled': compiled})
     say(f'{spec.name}: {compiles_text(record)}')
     return entry
+
+
+def compiles_text(record: dict[str, Any]) -> str:
+    """How long an entry's build took and how many files it compiled, from its record."""
+    seconds: int = round(float(record.get('finished') or 0) - float(record.get('started') or 0))
+    result: str = f'{seconds} s, {record.get("compiled")} files compiled'
+    return result
 
 
 # --- ensure ---------------------------------------------------------------------------------------
 
 @dataclass(frozen=True)
 class Options:
-    """How a command waits and builds; the times are the tests' to shorten."""
+    """How a command builds: with how many jobs, and whether it may build at all."""
     jobs: int
     may_build: bool = True
-    stale: float = STALE_SECONDS
-    beat: float = BEAT_SECONDS
-    wait: float = WAIT_SECONDS
 
 
 Builder = Callable[[Config, Spec, Path, Job], Path]
 
 
-def take_in(config: Config, name: str, fill: Callable[[Path], None], options: Options) -> None:
-    """Put an entry into this host's cache, one process at a time."""
-    cache: Store = Store(config.cache, shared=False)
-    while True:
-        answer: dict[str, Any] = cache.claim(name, config.host, options.stale)
-        if answer['state'] == 'entry':
-            return
-        if answer['state'] == 'claimed':
-            break
-        time.sleep(min(options.wait, 1.0))
-    token: str = answer['token']
-    try:
-        with Beat(cache, name, token, options.beat):
-            cache.receive(name, token, fill)
-    except BaseException:
-        cache.release(name, token)
-        raise
+def copies_of(config: Config) -> Copies:
+    return Copies(config.cache)
 
 
 def cached(config: Config, name: str) -> Path | None:
-    """This host's copy, every byte checked; a damaged one is set aside and None returned."""
-    cache: Store = Store(config.cache, shared=False)
-    entry: Path = cache.entry(name)
+    """This host's copy, every byte checked; a damaged one is removed and None returned."""
+    copies: Copies = copies_of(config)
+    entry: Path = copies.entry(name)
     if not entry.exists():
         return None
     problems: list[str] = problems_of(entry, name)
     if problems:
-        say(f"this host's copy of {name} is damaged ({'; '.join(problems[:3])}); it is set aside")
-        with cache.lock():
-            if entry.exists():
-                cache.set_aside(name)
+        say(f"this host's copy of {name} is damaged ({'; '.join(problems[:3])}); it is removed")
+        copies.remove(name)
         return None
     # The record's time is when the entry was last used; prune reads it.
     os.utime(entry / RECORD_NAME)
     return entry / CONTENT_NAME
-
-
-def copy_entry(source: Path, destination: Path) -> None:
-    shutil.copy2(source / RECORD_NAME, destination / RECORD_NAME)
-    shutil.copytree(source / CONTENT_NAME, destination / CONTENT_NAME, symlinks=True, dirs_exist_ok=True)
-
-
-def store_of(config: Config, spec: Spec) -> Store | Client:
-    """Where spec is claimed and published: the shared store, or for what stays on this host, its own cache."""
-    own: bool = spec.apple_sdk or spec.trial
-    result: Store | Client = Store(config.cache, shared=False) if own else Client(config.store)
-    return result
 
 
 def refuse_to_build(config: Config, spec: Spec, options: Options) -> None:
@@ -860,127 +785,66 @@ def refuse_to_build(config: Config, spec: Spec, options: Options) -> None:
     if not options.may_build:
         raise TapeoutError(f'there is no {spec.name} ({spec.part} for {spec.target}, GUI.Forms '
                            f'{spec.pins["gui_forms"].commit[:12]}): run tapeout.py ensure --part {spec.part} --target '
-                           f'{spec.target}{" --trial" if spec.trial else ""} first')
+                           f'{spec.target} first')
     if spec.part == 'tools':
         return
     settings: TargetConfig | None = config.targets.get(spec.target)
     builder: str = settings.builder if settings is not None else ''
     if builder not in (config.host, ANY_BUILDER):
         raise TapeoutError(f'{spec.name} is not in the store, and this host does not build {spec.target}: '
-                           + (f'{builder} does' if builder else f'[targets.{spec.target}] names no builder'))
-
-
-def wait_for(claim: dict[str, Any], name: str, announced: str, options: Options) -> str:
-    """Wait a while for the host that holds the claim, naming it once."""
-    holder: str = str(claim.get('host'))
-    if holder != announced:
-        since: str = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(float(claim.get('started') or 0)))
-        say(f'{holder} is building {name} since {since}; waiting for it')
-    time.sleep(options.wait)
-    return holder
+                           + (f'{builder} does; run tapeout.py ensure --part {spec.part} --target {spec.target} there'
+                              if builder else f'[targets.{spec.target}] names no builder'))
 
 
 def job_of(config: Config, spec: Spec, options: Options, build: Builder) -> Job:
     """The parts spec's build needs, each made first when it is missing."""
     if spec.part != 'sdk':
         return Job(options.jobs)
-    tools: Path = ensure(config, replace(spec_of(config, 'tools', host_label(), spec.pins), trial=spec.trial), options,
-                         build)
+    tools: Path = ensure(config, spec_of(config, 'tools', host_label(), spec.pins), options, build)
     runtime: Path | None = None
     if system_of(spec.target) in RUNTIME_SOURCES:
-        runtime = ensure(config, replace(spec_of(config, 'runtime', spec.target, spec.pins), trial=spec.trial), options,
-                         build)
+        runtime = ensure(config, spec_of(config, 'runtime', spec.target, spec.pins), options, build)
     return Job(options.jobs, tools, runtime)
 
 
 def ensure(config: Config, spec: Spec, options: Options, build: Builder = build_entry) -> Path:
-    """The entry's files on this host; built here only when no host has it or is building it. A trial is made only
-    when there is no real entry to use."""
-    if spec.trial:
-        real: Spec = replace(spec, trial=False)
-        if cached(config, real.name) is not None or store_of(config, real).look(real.name)['entry'] is not None:
-            return ensure(config, real, options, build)
-    announced: str = ''
-    refused: bool = False
-    while True:
-        found: Path | None = cached(config, spec.name)
+    """The entry's files on this host: its own copy, the store's, or, on the target's builder, one built here and
+    published. Builds on one host wait for each other at the folder's lock."""
+    found: Path | None = cached(config, spec.name)
+    if found is not None:
+        return found
+    store: Store = Store(config.store)
+    if not spec.apple_sdk and store.present([spec.name]):
+        say(f'fetching {spec.name}')
+        copies_of(config).place(spec.name, lambda destination: store.fetch(spec.name, destination))
+        return copies_of(config).entry(spec.name) / CONTENT_NAME
+    refuse_to_build(config, spec, options)
+    check_build_inputs(config, spec)
+    job: Job = job_of(config, spec, options, build)
+    with workplace(config, spec) as work:
+        # Another build on this host may have made it while this one waited.
+        found = cached(config, spec.name)
         if found is not None:
             return found
-        store: Store | Client = store_of(config, spec)
-        seen: dict[str, Any] = store.look(spec.name)
-        if seen['entry'] is not None and isinstance(store, Client):
-            say(f'fetching {spec.name}, built by {seen["entry"].get("built_by")}')
-            try:
-                take_in(config, spec.name, lambda destination: store.fetch(spec.name, destination), options)
-            except StoreError as error:
-                if refused:
-                    raise
-                refused = True
-                say(f'{error}; fetching it once more')
-            continue
-        if seen['claim'] is not None and seen['claim']['age'] < options.stale:
-            announced = wait_for(seen['claim'], spec.name, announced, options)
-            continue
-        refuse_to_build(config, spec, options)
-        check_build_inputs(config, spec)
-        # What it needs first: a claim is held only while its own entry is built.
-        job: Job = job_of(config, spec, options, build)
-        claim: dict[str, Any] = store.claim(spec.name, config.host, options.stale)
-        if claim['state'] == 'held':
-            announced = wait_for(claim, spec.name, announced, options)
-            continue
-        if claim['state'] == 'entry':
-            continue
-        if claim['took_over']:
-            say(f'{claim["took_over"]} stopped building {spec.name}; taking over')
-        make(config, spec, options, build, job, store, claim['token'])
-
-
-def make(config: Config, spec: Spec, options: Options, build: Builder, job: Job, store: Store | Client,
-         token: str) -> None:
-    """Build spec under the claim token, keep it here and publish it."""
-    try:
-        with Beat(store, spec.name, token, options.beat), workplace(config, spec) as work:
-            entry: Path = build(config, spec, work, replace(job, cache=cache_mode(config, spec)))
-            if isinstance(store, Store):
-                store.receive(spec.name, token, lambda destination: copy_entry(entry, destination))
-            else:
-                take_in(config, spec.name, lambda destination: copy_entry(entry, destination), options)
-                try:
-                    answer: dict[str, Any] = store.publish(spec.name, token, entry)
-                except StoreError as error:
-                    raise TapeoutError(f'{spec.name} is built and kept on this host, and could not be published '
-                                       f'({error}): run tapeout.py publish --part {spec.part} --target {spec.target}'
-                                       ) from error
-                if answer['state'] != 'published':
-                    # Another host finished it first; every host uses the store's.
-                    say(f'another host published {spec.name} meanwhile; using that one')
-                    Store(config.cache, shared=False).remove(spec.name)
-            shutil.rmtree(work, ignore_errors=True)
-    except BaseException:
+        entry: Path = build(config, spec, work, job)
+        placed: Path = copies_of(config).place(spec.name, lambda destination: os.replace(entry, destination))
+    if not spec.apple_sdk:
         try:
-            store.release(spec.name, token)
-        except (StoreError, OSError) as error:
-            say(f'the claim on {spec.name} could not be released and expires by itself: {error}')
-        raise
+            store.publish(spec.name, placed)
+        except StoreError as error:
+            raise TapeoutError(f'{spec.name} is built and kept on this host, and could not be published ({error}): '
+                               f'run tapeout.py publish --part {spec.part} --target {spec.target}') from error
+    return placed / CONTENT_NAME
 
 
-def publish(config: Config, spec: Spec, options: Options) -> str:
+def publish(config: Config, spec: Spec) -> str:
     """Send this host's copy of spec to the store; what the store answered."""
     if spec.apple_sdk:
         raise TapeoutError(f"{spec.name} was built against Apple's SDK: it stays on this Mac")
-    if spec.trial:
-        raise TapeoutError(f'{spec.name} is a trial: it stays on this host')
     if cached(config, spec.name) is None:
         raise TapeoutError(f'this host has no {spec.name}')
-    client: Client = Client(config.store)
-    claim: dict[str, Any] = client.claim(spec.name, config.host, options.stale)
-    if claim['state'] != 'claimed':
-        return 'already in the store' if claim['state'] == 'entry' else f'{claim["host"]} is building it'
-    with Beat(client, spec.name, claim['token'], options.beat):
-        answer: dict[str, Any] = client.publish(spec.name, claim['token'],
-                                                Store(config.cache, shared=False).entry(spec.name))
-    return str(answer['state'])
+    answer: str = Store(config.store).publish(spec.name, copies_of(config).entry(spec.name))
+    return 'already in the store' if answer == 'present' else answer
 
 
 # --- compare ------------------------------------------------------------------------------------------
@@ -1009,72 +873,23 @@ def compare_entries(stored: Path, built: Path) -> dict[str, list[str]]:
     return result
 
 
-def build_apart(config: Config, spec: Spec, build: Builder, job: Job, kept: Path) -> Path:
-    """Build spec without claiming or storing it, and move the finished entry to kept."""
-    with workplace(config, spec) as work:
-        entry: Path = build(config, spec, work, job)
-        shutil.rmtree(kept, ignore_errors=True)
-        os.replace(entry, kept)
-        shutil.rmtree(work, ignore_errors=True)
-    return kept
-
-
 def compare(config: Config, spec: Spec, options: Options, build: Builder = build_entry) -> dict[str, Any]:
-    """Build the store's entry again on this host, from the entry's own commits, and record what differs."""
-    client: Client = Client(config.store)
-    record: dict[str, Any] | None = client.look(spec.name)['entry']
-    if record is None:
+    """Build the store's entry again on this host, from the entry's own commits, and say what differs. A build that
+    differs is left in its folder's entry/."""
+    if not Store(config.store).present([spec.name]):
         raise TapeoutError(f'the store has no {spec.name} to compare with')
-    ensure(config, spec, options, build)
+    stored: Path = ensure(config, spec, Options(options.jobs, may_build=False), build).parent
+    record: dict[str, Any] = read_record(stored)
     # The commit is in the SDK (docs/api/REVISION), and two commits may have one tree.
     again: Spec = Spec(spec.part, spec.target, pins_of(config, record['source']['gui_forms']), spec.fields)
-    job: Job = replace(job_of(config, again, options, build), cache=cache_mode(config, spec))
-    built: Path = build_apart(config, again, build, job, config.cache / 'work' / ('compare-' + spec.name))
-    found: dict[str, Any] = dict(compare_entries(Store(config.cache, shared=False).entry(spec.name), built),
-                                 host=config.host, against=record['built_by'], compared=time.time())
-    client.note(spec.name, config.host, json.dumps(found))
-    if not found['files'] and not found['generated']:
-        shutil.rmtree(built, ignore_errors=True)
+    check_build_inputs(config, again)
+    job: Job = job_of(config, again, options, build)
+    with workplace(config, again) as work:
+        built: Path = build(config, again, work, job)
+        found: dict[str, Any] = dict(compare_entries(stored, built), host=config.host, against=record['built_by'])
+        if not found['files'] and not found['generated']:
+            remove_tree(built)
     return found
-
-
-def compare_cache(config: Config, spec: Spec, options: Options, build: Builder = build_entry) -> dict[str, Any]:
-    """Build spec from the compiler cache and without it on this host. Equal bytes let this host's entries of the
-    part and target take from the cache; a difference withdraws that, and both builds stay under work/."""
-    if shutil.which(CCACHE) is None:
-        raise TapeoutError(f'this host has no {CCACHE}, so no entry is built from a cache here')
-    check_build_inputs(config, spec)
-    job: Job = job_of(config, spec, options, build)
-    kept: Path = config.cache / 'work' / ('compare-' + spec.name)
-    warm: Path = build_apart(config, spec, build, replace(job, cache=CACHE_READ), kept.with_name(kept.name + '-cached'))
-    if read_record(warm)['compiles']['compiled']:
-        # The first build filled the cache where it was cold, so what it compiled is now read from it.
-        warm = build_apart(config, spec, build, replace(job, cache=CACHE_READ), warm)
-    counts: dict[str, int] = read_record(warm)['compiles']
-    if not counts['from_cache']:
-        raise TapeoutError(f'{spec.name}: a second build took nothing from the compiler cache, so there is nothing to '
-                           'compare: the cache does not work on this host')
-    plain: Path = build_apart(config, spec, build, replace(job, cache=CACHE_OFF), kept)
-    found: dict[str, Any] = dict(compare_entries(plain, warm), compiles=counts, compared=time.time())
-    equal: bool = not found['files'] and not found['generated']
-    passed: dict[str, Any] = {'entry': spec.name, 'compared': found['compared'], 'compiles': counts}
-    record_check(config, spec, passed if equal else None)
-    if equal:
-        shutil.rmtree(plain, ignore_errors=True)
-        shutil.rmtree(warm, ignore_errors=True)
-    return found
-
-
-def compare_cache_report(name: str, found: dict[str, Any]) -> list[str]:
-    counts: dict[str, int] = found['compiles']
-    taken: str = f'{counts["from_cache"]} files from the compiler cache and {counts["compiled"]} compiled'
-    if not found['files'] and not found['generated']:
-        return [f'{name}: every file is the same with {taken} as with every file compiled']
-    lines: list[str] = [f'{name}: {len(found["files"])} files and {len(found["generated"])} generated inputs differ '
-                        f'between a build with {taken} and one with every file compiled']
-    lines.extend('  generated ' + path for path in found['generated'])
-    lines.extend('  ' + path for path in found['files'])
-    return lines
 
 
 def compare_report(name: str, found: dict[str, Any]) -> list[str]:
@@ -1095,45 +910,31 @@ def moment(seconds: Any) -> str:
 
 
 def status_lines(config: Config, pins: Pins) -> list[str]:
-    listing: dict[str, Any] = Client(config.store).listing()
-    entries: dict[str, dict[str, Any]] = {entry['name']: entry for entry in listing['entries']}
-    claims: dict[str, dict[str, Any]] = {claim['name']: claim for claim in listing['claims']}
-    cache: Store = Store(config.cache, shared=False)
     lines: list[str] = ['GUI.Forms ' + pins['gui_forms'].commit]
-    checks: dict[str, Any] = passed_checks(config)
     wanted: list[tuple[str, str]] = [('tools', host_label())]
     wanted += [('runtime', target) for target in TARGETS if system_of(target) in RUNTIME_SOURCES]
     wanted += [('sdk', target) for target in TARGETS]
+    specs: list[Spec] = []
     part: str
     target: str
     for part, target in wanted:
         try:
-            spec: Spec = spec_of(config, part, target, pins)
+            specs.append(spec_of(config, part, target, pins))
         except TapeoutError as error:
             lines.append(f'{part} {target}: no key here: {error}')
-            continue
+    stored: set[str] = Store(config.store).present([spec.name for spec in specs])
+    copies: Copies = copies_of(config)
+    spec: Spec
+    for spec in specs:
         states: list[str] = []
-        if cache.record(spec.name) is not None:
-            states.append('here')
-        if cache.record(replace(spec, trial=True).name) is not None:
-            states.append('a trial here, never released')
-        entry: dict[str, Any] | None = entries.get(spec.name)
-        if entry is not None:
-            states.append(f'in the store, built by {entry["built_by"]}, {moment(entry["finished"])}, '
-                          f'{entry["bytes"] / GIB:.2f} GiB, in {compiles_text(entry)}')
-        claim: dict[str, Any] | None = claims.get(spec.name)
-        if claim is not None:
-            gone: str = ', not heard from' if claim['age'] >= STALE_SECONDS else ''
-            states.append(f'being built by {claim["host"]} since {moment(claim["started"])}{gone}')
-        host: str
-        found: dict[str, Any]
-        for host, found in sorted(listing['comparisons'].get(spec.name, {}).items()):
-            count: int = len(found['files']) + len(found['generated'])
-            states.append(f'{host}: equal' if count == 0 else f'{host}: {count} differences')
-        if spec.kind in checks:
-            states.append('equal with the compiler cache and without it')
-        if part != 'tools':
-            settings: TargetConfig | None = config.targets.get(target)
+        record: dict[str, Any] | None = copies.record(spec.name)
+        if record is not None:
+            states.append(f'here, built by {record.get("built_by")}, {moment(record.get("finished"))}, in '
+                          f'{compiles_text(record)}')
+        if spec.name in stored:
+            states.append('in the store')
+        if spec.part != 'tools':
+            settings: TargetConfig | None = config.targets.get(spec.target)
             states.append('builder ' + (settings.builder if settings is not None and settings.builder else 'not named'))
         lines.append(f'{spec.name}: ' + '; '.join(states or ['not built']))
     return lines
@@ -1169,12 +970,17 @@ def beyond_newest(entries: list[dict[str, Any]], keep: int) -> list[str]:
 
 
 def prune(config: Config, shared: bool, keep: int, apply: bool) -> list[str]:
-    store: Store | Client = Client(config.store) if shared else Store(config.cache, shared=False)
-    entries: list[dict[str, Any]] = store.listing()['entries']
+    copies: Copies = copies_of(config)
+    if shared:
+        store: Store = Store(config.store)
+        if store.host:
+            raise TapeoutError(f'the store is on {store.host}: run tapeout.py prune --store there')
+        copies = Copies(Path(store.path))
+    entries: list[dict[str, Any]] = copies.listing()
     names: list[str] = beyond_newest(entries, keep) if shared else beyond_limit(entries, config.limit_bytes)
     name: str
     for name in names if apply else []:
-        store.remove(name)
+        copies.remove(name)
     return names
 
 
@@ -1196,16 +1002,11 @@ def parser_of() -> argparse.ArgumentParser:
             command.add_argument('--part', choices=PARTS, default='sdk')
         if name in ('ensure', 'compare'):
             command.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
-        if name in ('ensure', 'publish'):
-            command.add_argument('--trial', action='store_true',
-                                 help='an entry from the unchecked compiler cache, for this host alone')
-        if name == 'compare':
-            command.add_argument('--compiler-cache', action='store_true',
-                                 help="compare this host's builds with its compiler cache and without it")
         if name == 'key':
             command.add_argument('--explain', action='store_true', help='print the fields the key is made of')
         if name == 'prune':
-            command.add_argument('--store', action='store_true', help="the shared store, not this host's cache")
+            command.add_argument('--store', action='store_true',
+                                 help="the shared store, where it is a directory of this host, not this host's cache")
             command.add_argument('--keep', type=int, default=3, help='entries a target the store keeps (default 3)')
             command.add_argument('--apply', action='store_true', help='remove them; without it they are only named')
     return parser
@@ -1232,24 +1033,18 @@ def run(arguments: argparse.Namespace) -> int:
         print('\n'.join(status_lines(config, pins)))
         return 0
     spec: Spec = spec_of(config, arguments.part, arguments.target, pins)
-    spec = replace(spec, trial=getattr(arguments, 'trial', False))
     if arguments.command == 'key':
         print(spec.name)
         if arguments.explain:
             print(json.dumps(spec.fields, indent=2, sort_keys=True))
         return 0
-    options: Options = Options(getattr(arguments, 'jobs', 1))
     if arguments.command == 'publish':
-        print(f'{spec.name}: {publish(config, spec, options)}')
+        print(f'{spec.name}: {publish(config, spec)}')
         return 0
+    options: Options = Options(arguments.jobs)
     if arguments.command == 'compare':
-        found: dict[str, Any]
-        if arguments.compiler_cache:
-            found = compare_cache(config, spec, options)
-            print('\n'.join(compare_cache_report(spec.name, found)))
-        else:
-            found = compare(config, spec, options)
-            print('\n'.join(compare_report(spec.name, found)))
+        found: dict[str, Any] = compare(config, spec, options)
+        print('\n'.join(compare_report(spec.name, found)))
         return 1 if found['files'] or found['generated'] else 0
     print(ensure(config, spec, options))
     return 0
