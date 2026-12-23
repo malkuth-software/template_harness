@@ -32,6 +32,15 @@ and new form. Provisional rows there may change without an entry.
   `tapeout.Options.may_build`. Old form: `--target` defaulted to the host's
   platform and the build stopped when the tapeout was missing.
   `docs/tapeout-setup.md` sets up the build host.
+- `tapeout.py key` is removed (it had no caller), and so are the
+  `HARNESS_MACOS_SDK` pass-through into a tapeout's build and
+  `tapeout_store.problems_of`: an entry's record is written from its files and
+  the entry renamed into place whole, so a use reads the record and not every
+  byte, and a directory without a whole record is removed and built again.
+  Each configured clone keeps `refs/tapeout/<commit>` for every commit a build
+  borrows, and `prune --apply` removes those no kept entry was built from;
+  `--keep` is at least 1. Two runs of an application's build for one target
+  from one checkout take turns at `<build folder>.lock`.
 - `tapeout.py compare` is removed: with one host building every target it
   could only build an entry again where it was built. Two finished programs
   are still compared with GUI.Forms' `tools/compare_builds.py`.

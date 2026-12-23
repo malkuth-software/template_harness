@@ -151,7 +151,7 @@ Compiles the Windows sources with `-fsyntax-only` on a Mac; exit 0 no findings,
 GUI.Forms, stx and STXlib built once for a target on the host that builds
 every target, and inherited by every application built there ([One tapeout
 for every application](adopting.md#one-tapeout-for-every-application)).
-Commands: `key [--explain]`, `ensure`, `status` and
+Commands: `ensure`, `status` and
 `prune [--keep N] [--apply]`, with `--target`,
 `--part sdk|tools|runtime` and `--app DIR`. It prints its answer on standard output and progress on
 standard error, and exits with 1 on any error.

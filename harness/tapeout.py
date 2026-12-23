@@ -9,8 +9,6 @@ An application's in-house build (tapeout_app.py) links it and compiles only the
 application. docs/adopting.md, "One tapeout for every application", has the
 configuration file and the whole path.
 
-  tapeout.py key     [--target T] [--part sdk|tools|runtime] [--app DIR]
-      Print the entry's name, and with --explain everything its key is made of.
   tapeout.py ensure  --target T [--part sdk|tools|runtime] [--app DIR]
       Print the directory of the entry: the cache's, else one built here.
   tapeout.py status  [--app DIR]
@@ -65,8 +63,7 @@ import time
 import tomllib
 from typing import Any, BinaryIO
 
-from tapeout_store import (CONTENT_NAME, Copies, StoreError, checked_host, file_sha256, held, problems_of, remove_tree,
-                           write_record)
+from tapeout_store import CONTENT_NAME, Copies, StoreError, checked_host, file_sha256, held, remove_tree, write_record
 
 CONFIG_VARIABLE: str = 'HARNESS_TAPEOUT_CONFIG'
 CONFIG_SCHEMA: int = 2
@@ -86,6 +83,8 @@ ROUTES: dict[str, str] = {'macos': 'stxlib/cmake/macos-from-linux.cmake', 'windo
                           'linux': 'gui_forms/cmake/llvm-linux.cmake'}
 SOURCES: tuple[str, ...] = ('gui_forms', 'stx', 'stxlib', 'template_harness')
 FULL_COMMIT: re.Pattern[str] = re.compile(r'[0-9a-f]{40}')
+# In each configured clone, a ref per commit a build borrows from it (make_mirror).
+TAPEOUT_REFS: str = 'refs/tapeout/'
 SDK_NAME: str = 'gui-forms-sdk'
 RUNTIME_NAME: str = 'runtime'
 TOOLCHAIN_NAME: str = 'toolchain'
@@ -99,7 +98,7 @@ BUILD_VARIABLES: re.Pattern[str] = re.compile(
     r'MACOSX_DEPLOYMENT_TARGET|PKG_CONFIG_.*|GIT_(DIR|WORK_TREE|INDEX_FILE|CONFIG_.*)')
 # The locale reaches compiler messages and what some tools write; a build's is fixed (build_environment).
 LOCALE_VARIABLES: re.Pattern[str] = re.compile('LANG|LANGUAGE|LC_.*')
-KEPT_VARIABLES: tuple[str, ...] = ('HARNESS_TOOLCHAIN_CACHE', 'HARNESS_MACOS_SDK')
+KEPT_VARIABLES: tuple[str, ...] = ('HARNESS_TOOLCHAIN_CACHE',)
 # STXlib's files that compile and link a macOS application without Apple's SDK: its toolchain file, the link by
 # name, and of the generated declarations what those two read.
 MACOS_FILES: tuple[tuple[str, str], ...] = (('.', 'LICENSE*'), ('cmake', 'macos-from-linux*.cmake'),
@@ -513,7 +512,10 @@ def drop_dead_outputs(tree: Path) -> None:
 def make_mirror(clone: Path, commit: str, mirror: Path) -> None:
     """A bare repository whose one branch is commit, over the clone's objects: what a build's fetch of the
     published repository is redirected to, so an unpublished commit builds and nothing is downloaded. Made again
-    over an existing one, it only moves the branch."""
+    over an existing one, it only moves the branch. The clone gets a ref of the commit, refs/tapeout/<commit>, so
+    its own gc (git fetch runs gc --auto) keeps the objects the mirror borrows; prune removes it with the last entry
+    built from the commit."""
+    git(clone, 'update-ref', TAPEOUT_REFS + commit, commit)
     subprocess.run(['git', 'init', '--quiet', '--bare', str(mirror)], check=True)
     common: str = git(clone, 'rev-parse', '--path-format=absolute', '--git-common-dir')
     (mirror / 'objects/info').mkdir(parents=True, exist_ok=True)
@@ -768,17 +770,15 @@ def copies_of(config: Config) -> Copies:
 
 
 def cached(config: Config, name: str) -> Path | None:
-    """This host's copy, every byte checked; a damaged one is removed and None returned."""
+    """The cache's entry, when its record is whole: it was whole when it was renamed into place, and nothing writes
+    it after. A directory there without a whole record is removed, and None returned."""
     copies: Copies = copies_of(config)
-    entry: Path = copies.entry(name)
-    if not entry.exists():
-        return None
-    problems: list[str] = problems_of(entry, name)
-    if problems:
-        say(f"this host's copy of {name} is damaged ({'; '.join(problems[:3])}); it is removed")
+    if copies.record(name) is not None:
+        return copies.entry(name) / CONTENT_NAME
+    if copies.entry(name).exists():
+        say(f'{name} in the cache has no whole record; it is removed')
         copies.remove(name)
-        return None
-    return entry / CONTENT_NAME
+    return None
 
 
 def job_of(config: Config, spec: Spec, options: Options, build: Builder) -> Job:
@@ -856,11 +856,29 @@ def beyond_newest(entries: list[dict[str, Any]], keep: int) -> list[str]:
 
 
 def prune(config: Config, keep: int, apply: bool) -> list[str]:
+    """The entries beyond the keep newest of each part and target; with apply they are removed, and with them each
+    clone's ref of a commit no kept entry was built from."""
+    if keep < 1:
+        raise TapeoutError("--keep is at least 1: a kept folder's checkouts borrow the objects of its newest entry")
     copies: Copies = copies_of(config)
-    names: list[str] = beyond_newest(copies.listing(), keep)
+    entries: list[dict[str, Any]] = copies.listing()
+    names: list[str] = beyond_newest(entries, keep)
+    if not apply:
+        return names
     name: str
-    for name in names if apply else []:
+    for name in names:
         copies.remove(name)
+    kept: set[tuple[str, str]] = {pair for entry in entries if entry['name'] not in names
+                                  for pair in (entry['source'] or {}).items()}
+    released: set[tuple[str, str]] = {pair for entry in entries if entry['name'] in names
+                                      for pair in (entry['source'] or {}).items()} - kept
+    source: str
+    commit: str
+    for source, commit in sorted(released):
+        if source in config.sources:
+            # A ref already gone is no error.
+            subprocess.run(['git', '-C', str(config.sources[source]), 'update-ref', '-d', TAPEOUT_REFS + commit],
+                           capture_output=True, check=False)
     return names
 
 
@@ -871,19 +889,16 @@ def parser_of() -> argparse.ArgumentParser:
                                                               formatter_class=argparse.RawDescriptionHelpFormatter)
     commands: argparse._SubParsersAction = parser.add_subparsers(dest='command', required=True)
     name: str
-    for name in ('key', 'ensure', 'status', 'prune'):
+    for name in ('ensure', 'status', 'prune'):
         command: argparse.ArgumentParser = commands.add_parser(name)
         if name != 'prune':
             command.add_argument('--app', type=Path, help="an application's checkout, whose GUI.Forms pin is used "
                                                           "(default: the configured GUI.Forms clone's HEAD)")
-        if name in ('key', 'ensure'):
+        if name == 'ensure':
             command.add_argument('--target', choices=TARGETS, default=host_label(),
                                  help="default: this host's own platform")
             command.add_argument('--part', choices=PARTS, default='sdk')
-        if name == 'ensure':
             command.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
-        if name == 'key':
-            command.add_argument('--explain', action='store_true', help='print the fields the key is made of')
         if name == 'prune':
             command.add_argument('--keep', type=int, default=3,
                                  help='entries of each part and target to keep, the newest (default 3)')
@@ -912,11 +927,6 @@ def run(arguments: argparse.Namespace) -> int:
         print('\n'.join(status_lines(config, pins)))
         return 0
     spec: Spec = spec_of(config, arguments.part, arguments.target, pins)
-    if arguments.command == 'key':
-        print(spec.name)
-        if arguments.explain:
-            print(json.dumps(spec.fields, indent=2, sort_keys=True))
-        return 0
     print(ensure(config, spec, Options(arguments.jobs)))
     return 0
 

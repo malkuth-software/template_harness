@@ -19,10 +19,10 @@ import harness_testing
 import tapeout
 import macos_worker
 import tapeout_app
-from tapeout_store import (CONTENT_NAME, RECORD_NAME, Copies, StoreError, held, problems_of, read_record, remove_tree,
-                           write_record)
+from tapeout_store import CONTENT_NAME, RECORD_NAME, Copies, StoreError, held, read_record, remove_tree, write_record
 
 NAME: str = 'sdk-linux-x64-' + 'a' * 24
+OTHER: str = 'sdk-linux-x64-' + 'b' * 24
 QUICK: tapeout.Options = tapeout.Options(1)
 
 
@@ -59,7 +59,7 @@ class EntryTests(Scratch):
 
     def test_what_is_placed_is_what_was_built(self) -> None:
         self.place()
-        self.assertEqual(problems_of(self.store.entry(NAME), NAME), [])
+        self.assertIsNotNone(self.store.record(NAME))
         content: Path = self.store.entry(NAME) / CONTENT_NAME
         self.assertTrue((content / 'tool').stat().st_mode & 0o100)
         self.assertEqual(os.readlink(content / 'lib/liby.a'), 'libx.a')
@@ -90,7 +90,7 @@ class EntryTests(Scratch):
         # What removes a damaged copy (cached()) makes the way free.
         self.store.remove(NAME)
         self.place()
-        self.assertEqual(problems_of(self.store.entry(NAME), NAME), [])
+        self.assertIsNotNone(self.store.record(NAME))
 
     def test_an_entry_placed_meanwhile_is_kept(self) -> None:
         self.place()
@@ -115,29 +115,20 @@ class EntryTests(Scratch):
         self.assertFalse(self.store.entry(NAME).exists())
         self.assertEqual(list((self.store.root / 'incoming').iterdir()), [])
 
-    def test_every_kind_of_damage_is_named(self) -> None:
-        def change(content: Path) -> None:
-            (content / 'lib/libx.a').write_text('Archive', encoding='utf-8')
+    def test_what_has_no_whole_record_of_its_own_is_not_placed(self) -> None:
+        def unrecorded(destination: Path) -> None:
+            make_entry(destination, NAME)
+            (destination / RECORD_NAME).write_text('{}', encoding='utf-8')
 
-        def remove(content: Path) -> None:
-            (content / 'tool').unlink()
+        def another(destination: Path) -> None:
+            make_entry(destination, OTHER)
 
-        def add(content: Path) -> None:
-            (content / 'extra').write_text('', encoding='utf-8')
-
-        def redirect(content: Path) -> None:
-            (content / 'lib/liby.a').unlink()
-            (content / 'lib/liby.a').symlink_to('../tool')
-
-        for damage, expected in ((change, 'lib/libx.a differs'), (remove, 'tool is missing'),
-                                 (add, 'extra is not in the record'), (redirect, 'lib/liby.a differs')):
-            with self.subTest(damage=damage.__name__):
-                entry: Path = make_entry(self.root / damage.__name__, NAME)
-                damage(entry / CONTENT_NAME)
-                self.assertIn(expected, '; '.join(problems_of(entry, NAME)))
-                with self.assertRaisesRegex(StoreError, 'arrived damaged'):
-                    self.store.place(NAME, lambda destination: os.replace(entry, destination))
-                self.assertIsNone(self.store.record(NAME))
+        fill: Any
+        for fill in (unrecorded, another):
+            with self.subTest(fill=fill.__name__), self.assertRaisesRegex(StoreError, 'no whole record of its own'):
+                self.store.place(NAME, fill)
+            self.assertIsNone(self.store.record(NAME))
+        self.assertEqual(list((self.store.root / 'incoming').iterdir()), [])
 
     def test_a_link_out_of_the_entry_is_refused(self) -> None:
         entry: Path = make_entry(self.root / 'made', NAME)
@@ -317,10 +308,10 @@ class EnsureTests(Workspace):
         self.assertEqual(self.builds, ['one tools', 'one sdk'])
         self.assertEqual((content / 'lib/libx.a').read_text(encoding='utf-8'), 'archive')
 
-    def test_a_damaged_copy_is_removed_and_built_again(self) -> None:
+    def test_an_entry_without_a_whole_record_is_removed_and_built_again(self) -> None:
         config: tapeout.Config = self.config('one')
         content: Path = self.ensure(config)
-        (content / 'lib/libx.a').write_text('rotten', encoding='utf-8')
+        (content.parent / RECORD_NAME).write_text('{', encoding='utf-8')
         self.assertEqual((self.ensure(config) / 'lib/libx.a').read_text(encoding='utf-8'), 'archive')
         self.assertEqual(self.builds, ['one tools', 'one sdk', 'one sdk'])
 
@@ -449,6 +440,16 @@ class FolderTests(Workspace):
         self.assertIn(f'{second.name}: here, built by one', '\n'.join(lines))
         self.assertIn('1 files compiled', '\n'.join(lines))
         self.assertFalse((work / 'entry').exists())
+        # Each commit a build borrowed is kept in the clone by a ref, until prune removes the last entry of it.
+        refs: list[str] = tapeout.git(checkout, 'for-each-ref', '--format=%(refname)', tapeout.TAPEOUT_REFS).split()
+        self.assertEqual(sorted(refs), sorted(tapeout.TAPEOUT_REFS + spec.pins['gui_forms'].commit
+                                              for spec in (first, second)))
+        self.assertEqual(tapeout.prune(config, 1, True), [first.name])
+        self.assertEqual(tapeout.git(checkout, 'for-each-ref', '--format=%(refname)', tapeout.TAPEOUT_REFS),
+                         tapeout.TAPEOUT_REFS + second.pins['gui_forms'].commit)
+        stxlib: Path = self.root / 'sources/stxlib'
+        self.assertEqual(tapeout.git(stxlib, 'for-each-ref', '--format=%(refname)', tapeout.TAPEOUT_REFS),
+                         tapeout.TAPEOUT_REFS + second.pins['stxlib'].commit)
 
     def test_a_kept_checkout_moves_by_git_and_keeps_what_did_not_change(self) -> None:
         checkout: Path = self.root / 'sources/gui_forms'
@@ -764,6 +765,27 @@ class ApplicationTests(Workspace):
         self.assertEqual((folder / tapeout_app.MARKER_NAME).read_text(encoding='utf-8').strip(),
                          self.spec(config).name)
 
+    def test_two_runs_of_one_target_from_one_checkout_follow_each_other(self) -> None:
+        app: tapeout_app.App = tapeout_app.App('sample', self.root, ('sample',), package=lambda built: [])
+        folder: Path = self.root / 'build'
+        arguments: Any = tapeout_app.parser_of(app).parse_args(['--target', 'linux-x64', '--build', str(folder)])
+        waiting: threading.Event = threading.Event()
+        ran: list[str] = []
+
+        def heard(*words: Any, **settings: Any) -> None:
+            if 'waiting for it' in str(words[0]):
+                waiting.set()
+
+        with mock.patch.object(tapeout_app, 'build_held', lambda *given: ran.append('second')), \
+                mock.patch('builtins.print', heard):
+            with held(folder.with_name('build.lock')):
+                second: threading.Thread = threading.Thread(target=lambda: tapeout_app.build(app, arguments))
+                second.start()
+                self.assertTrue(waiting.wait(60), 'the second run did not wait at the folder')
+                self.assertEqual(ran, [])
+            second.join()
+        self.assertEqual(ran, ['second'])
+
     def test_every_target_is_built_in_turn_and_one_that_fails_is_named_at_the_end(self) -> None:
         app: tapeout_app.App = tapeout_app.App('sample', self.root, ('sample',), package=lambda built: [])
         built: list[str] = []
@@ -860,10 +882,11 @@ class KeptTreeTests(Scratch):
             (source / name).write_text(files[name], encoding='utf-8')
         return source
 
-    def build(self, source: Path, tree: Path) -> None:
+    def build(self, source: Path, tree: Path, *options: str) -> None:
         # As tapeout_app.build configures a kept tree.
         tapeout.forget_configuration(tree)
-        subprocess.run(['cmake', '-S', str(source), '-B', str(tree), '-G', 'Ninja'], check=True, capture_output=True)
+        subprocess.run(['cmake', '-S', str(source), '-B', str(tree), '-G', 'Ninja', *options], check=True,
+                       capture_output=True)
         tapeout.drop_dead_outputs(tree)
         subprocess.run(['cmake', '--build', str(tree)], check=True, capture_output=True)
 
@@ -872,19 +895,43 @@ class KeptTreeTests(Scratch):
         return {path.relative_to(tree).as_posix() for path in tree.rglob('*')
                 if (path.is_file() or path.is_symlink()) and path.relative_to(tree).as_posix() not in BOOKKEEPING}
 
-    def test_a_kept_tree_after_a_and_b_holds_what_a_fresh_tree_of_b_holds(self) -> None:
+    def a_then_b(self, *options: str) -> Path:
+        """The kept tree after A and then B, checked against a fresh tree of B."""
         kept: Path = self.root / 'kept'
-        self.build(self.source(STANDIN_A), kept)
+        self.build(self.source(STANDIN_A), kept, *options)
         self.assertTrue((kept / 'gen.h').is_file() and (kept / 'extra.txt').is_file())
         source: Path = self.source(STANDIN_B)
-        self.build(source, kept)
+        self.build(source, kept, *options)
         fresh: Path = self.root / 'fresh'
-        self.build(source, fresh)
+        self.build(source, fresh, *options)
         self.assertEqual(sorted(self.files(kept) - self.files(fresh)), [])
         self.assertEqual(sorted(self.files(fresh) - self.files(kept)), [])
         name: str
         for name in ('gen.h', 'res/a.txt', 'extra.txt', 'bundled.app/Contents/Resources/plan-paint.icns'):
             self.assertFalse((kept / name).exists(), name)
+        return kept
+
+    def test_a_kept_tree_after_a_and_b_holds_what_a_fresh_tree_of_b_holds(self) -> None:
+        self.a_then_b()
+
+    def test_a_bundle_built_by_the_macos_cross_route(self) -> None:
+        """The bundle case where bundles are made: on the build host, through the cross route, with the toolchain
+        file an application's build writes over the newest macos-arm64 SDK entry of the host's cache."""
+        try:
+            config: tapeout.Config = tapeout.load_config(tapeout.config_path())
+        except tapeout.TapeoutError:
+            self.skipTest('this host has no tapeout configuration')
+        copies: Copies = tapeout.copies_of(config)
+        entries: list[dict[str, Any]] = [entry for entry in copies.listing()
+                                         if (entry['part'], entry['target']) == ('sdk', 'macos-arm64')]
+        if not entries or config.llvm is None:
+            self.skipTest('the cache holds no macos-arm64 SDK entry')
+        newest: dict[str, Any] = max(entries, key=lambda entry: float(entry['finished'] or 0))
+        toolchain: Path = self.root / 'macos-arm64.cmake'
+        toolchain.write_text(tapeout_app.toolchain_text('macos-arm64', copies.entry(newest['name']) / CONTENT_NAME,
+                                                        config.llvm / 'bin', None), encoding='utf-8')
+        kept: Path = self.a_then_b('-DCMAKE_TOOLCHAIN_FILE=' + toolchain.as_posix())
+        self.assertTrue((kept / 'bundled.app/Contents/Resources/app-icon.icns').is_file())
 
 
 class CheckoutTests(Workspace):

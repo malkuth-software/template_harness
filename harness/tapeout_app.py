@@ -47,7 +47,7 @@ import macos_package
 from macos_worker import MACH_O_64
 import tapeout
 from tapeout import TapeoutError
-from tapeout_store import StoreError, read_record
+from tapeout_store import StoreError, held, read_record
 
 # In the build directory: the entry it was last built over, and the mark that this tool made the folder.
 MARKER_NAME: str = 'tapeout-entry.txt'
@@ -535,8 +535,17 @@ def write_receipt(app: App, built: Built, record: dict[str, Any], count: int, ou
 
 
 def build(app: App, arguments: argparse.Namespace, builder: tapeout.Builder = tapeout.build_entry) -> None:
-    """Build and package one target, arguments.target, making its tapeout first with builder when it is missing."""
+    """Build and package one target, arguments.target, making its tapeout first with builder when it is missing. The
+    build folder is held for the whole run, its fixed copy and packages with it, so two runs from one checkout follow
+    each other."""
     refuse_platform(app, arguments.target)
+    folder: Path = (arguments.build or app.root / '.build/in-house' / arguments.target).resolve()
+    with held(folder.with_name(folder.name + '.lock'),
+              lambda: print(f'{app.name}: another build in {folder} is running; waiting for it', flush=True)):
+        build_held(app, arguments, builder, folder)
+
+
+def build_held(app: App, arguments: argparse.Namespace, builder: tapeout.Builder, folder: Path) -> None:
     if not arguments.no_package:
         changes: str = tapeout.git(app.root, 'status', '--porcelain', '--untracked-files=no')
         if changes:
@@ -550,7 +559,6 @@ def build(app: App, arguments: argparse.Namespace, builder: tapeout.Builder = ta
     record: dict[str, Any] = read_record(entry.parent)
     settings: tapeout.TargetConfig = config.targets.get(arguments.target, tapeout.TargetConfig(None, None))
     version: str = arguments.version or (app.version() if app.version is not None else '')
-    folder: Path = (arguments.build or app.root / '.build/in-house' / arguments.target).resolve()
     own_folder(folder, record['name'])
     content: Path
     tools: Path

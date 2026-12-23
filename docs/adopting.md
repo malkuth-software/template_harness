@@ -635,7 +635,6 @@ the build host](tapeout-setup.md) gives the commands from an empty host.
 ```sh
 python3 harness/tapeout.py ensure --target linux-x64   # the cache's entry, or one built now
 python3 harness/tapeout.py status                      # each target: here or not, and what its build compiled
-python3 harness/tapeout.py key --target linux-x64 --explain
 python3 harness/tapeout.py prune                       # all but the 3 newest of each part and target; --apply drops them
 ```
 

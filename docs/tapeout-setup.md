@@ -12,8 +12,19 @@ python3 /src/plan-paint/scripts/build_in_house.py
 
 The paths below are the example configuration's
 ([`tapeout.example.toml`](tapeout.example.toml)); any others do, once the
-configuration names them. A build downloads nothing: everything a tapeout's
-key names is put in place here, once.
+configuration names them. Everything a tapeout's key names is put in place
+here, once, and a build downloads nothing: its git fetches go to the clones
+and every other protocol is refused, the macOS and Windows runtimes are built
+from the archive of step 3, and the macOS cross route links with the
+compiler package's own `ld64.lld` (STXlib's `cmake/macos-from-linux.cmake`
+finds it in `STXMAC_LLVM_BIN`). GUI.Forms' `cmake/llvm.cmake`, which runs
+`pinned_lld.py` and so may download the patched linker, is the toolchain
+file of a native Mac configure only; no tapeout or application build here
+reads it. The compiler package's `ld64.lld` therefore must carry the
+linker's patch (template_harness `docs/patched-linker.md`) in its patch set.
+
+**Today a new build host cannot be set up from public sources alone:** step
+2's Linux compiler package is not published yet.
 
 ## 1. The clones
 
@@ -28,25 +39,34 @@ for name in gui_forms stx stxlib template_harness plan-paint; do
 done
 ```
 
-The application's script finds `tapeout_app.py` in the `template_harness`
-checkout beside it (or the folder `HARNESS_TAPEOUT_TOOLS` names), so that
-checkout must hold a harness with this path.
+The tapeout itself is built from the pinned commits, never from a working
+tree. The application's script is the one exception: it imports
+`harness/tapeout_app.py` from the working tree of the `template_harness`
+checkout beside it (`/src/template_harness` here), or from the `harness/`
+folder that `HARNESS_TAPEOUT_TOOLS` names, as it is checked out and not at
+any pin. That checkout must hold a harness with this path; `git -C
+/src/template_harness pull` moves it.
 
 ## 2. The compiler
 
 The project's own LLVM package, which carries `toolchain.json` with its
-release and patch set:
+release and patch set. A compiler without it is refused, because its patch
+set is part of the key.
+
+**The Linux package is not published yet.** `harness/toolchain.lock` holds
+`PLACEHOLDER` for `linux-x64-gnu` and `linux-arm64-gnu`, so there is nothing
+to fetch, and this step cannot be done from public sources until the package
+is published. Once it is:
 
 ```sh
-python3 /src/template_harness/harness/pinned_toolchain.py published
-python3 /src/template_harness/harness/pinned_toolchain.py path --cache /opt/toolchain
+python3 /src/template_harness/harness/pinned_toolchain.py published        # exit 0: pinned; 3: not published
+ln -s "$(python3 /src/template_harness/harness/pinned_toolchain.py path --cache /opt/toolchain)" /opt/llvm
 ```
 
-`path` prints the unpacked package; `[toolchain] llvm` names it. Unpacking
-needs the `zstd` program. While `published` exits with 3 (the host's table in
-`harness/toolchain.lock` is `PLACEHOLDER`), there is no package to fetch, and
-`llvm` names a package unpacked by hand. A compiler without `toolchain.json`
-is refused, because its patch set is part of the key.
+`path` unpacks the package under `/opt/toolchain` (with the `zstd` program)
+and prints its folder; `/opt/llvm` names it for the configuration. Keep it in
+a folder of its own: a CI runner's toolchain cache removes and unpacks its
+packages again whenever their stamp differs, even under a running build.
 
 ## 3. LLVM's source
 
@@ -57,6 +77,9 @@ The macOS and Windows C++ runtimes are built from LLVM's release source;
 curl -L -o /opt/llvm-project-23.1.7.src.tar.xz \
     https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/llvm-project-23.1.7.src.tar.xz
 ```
+
+GUI.Forms' `tools/own_runtime.py` checks the archive's SHA-256 before it
+uses it.
 
 ## 4. The Linux sysroots and runtimes
 

@@ -11,7 +11,9 @@ Its layout:
 
 An entry is written under incoming/ and renamed into entries/ when it is
 complete, so it is there whole or not at all; nothing changes it afterwards.
-Whoever uses an entry checks every byte against its record first.
+An entry's record is written from its files by the build that made them, and
+the entry is renamed into place whole, so a use reads the record and not every
+byte.
 """
 from __future__ import annotations
 
@@ -99,27 +101,6 @@ def read_record(entry: Path) -> dict[str, Any] | None:
     return value
 
 
-def problems_of(entry: Path, name: str) -> list[str]:
-    """What is wrong with an entry directory, reading every byte: empty when it is exactly its record."""
-    record: dict[str, Any] | None = read_record(entry)
-    if record is None:
-        return [RECORD_NAME + ' is missing or damaged']
-    if record.get('name') != name:
-        return [f'{RECORD_NAME} names {record.get("name")}']
-    try:
-        found: dict[str, dict[str, Any]] = describe(entry / CONTENT_NAME)
-    except (OSError, StoreError) as error:
-        return [str(error)]
-    recorded: dict[str, dict[str, Any]] = record['files']
-    result: list[str] = [path + ' is missing' for path in sorted(set(recorded) - set(found))]
-    result.extend(path + ' is not in the record' for path in sorted(set(found) - set(recorded)))
-    path: str
-    for path in sorted(set(found) & set(recorded)):
-        if recorded[path] != found[path]:
-            result.append(path + ' differs from the record')
-    return result
-
-
 def checked_name(name: str) -> str:
     if ENTRY_NAME.fullmatch(name) is None:
         raise StoreError(f'{name!r} is not an entry name')
@@ -180,17 +161,18 @@ class Copies:
         return result
 
     def place(self, name: str, fill: Callable[[Path], None]) -> Path:
-        """Make an entry of what fill puts at the path it is given, which does not exist yet: checked in incoming/,
-        then renamed into entries/. An entry placed meanwhile by another process is kept, and this one dropped; a
-        directory in the way that is no whole entry is an error naming it (cached() removes a damaged copy first)."""
+        """Make an entry of what fill puts at the path it is given, which does not exist yet, under incoming/, and
+        rename it into entries/. Its record was written from its files by the build that made them, so the record
+        alone is checked. An entry placed meanwhile by another process is kept, and this one dropped; a directory in
+        the way that is no whole entry is an error naming it (cached() removes one first)."""
         incoming: Path = self.root / 'incoming' / f'{checked_name(name)}.{os.getpid()}'
         remove_tree(incoming)
         incoming.parent.mkdir(parents=True, exist_ok=True)
         try:
             fill(incoming)
-            problems: list[str] = problems_of(incoming, name)
-            if problems:
-                raise StoreError(f'{name} arrived damaged: ' + '; '.join(problems[:10]))
+            record: dict[str, Any] | None = read_record(incoming)
+            if record is None or record.get('name') != name:
+                raise StoreError(f'{name} has no whole record of its own; it is not placed')
             if self.record(name) is None:
                 self.entry(name).parent.mkdir(parents=True, exist_ok=True)
                 try:
@@ -223,7 +205,7 @@ class Copies:
             record: dict[str, Any] | None = read_record(path)
             if record is None or record.get('name') != path.name:
                 continue
-            brief: dict[str, Any] = {field: record.get(field) for field in ('name', 'part', 'target', 'built_by',
+            brief: dict[str, Any] = {field: record.get(field) for field in ('name', 'part', 'target', 'built_by', 'source',
                                                                            'started', 'finished', 'compiled')}
             result.append(brief)
         return result
