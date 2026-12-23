@@ -377,7 +377,8 @@ class Store:
             if record is None or record.get('name') != path.name:
                 continue
             brief: dict[str, Any] = {field: record.get(field) for field in ('name', 'part', 'target', 'built_by',
-                                                                           'finished', 'source')}
+                                                                           'started', 'finished', 'compiles',
+                                                                           'source')}
             brief['bytes'] = sum(item.get('size', 0) for item in record['files'].values())
             brief['used'] = (path / RECORD_NAME).stat().st_mtime
             entries.append(brief)

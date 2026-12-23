@@ -270,17 +270,23 @@ class Workspace(Scratch):
         super().setUp()
         sources: Path = self.root / 'sources'
         self.harness: str = commit_files(sources / 'template_harness', {'harness/x': ''})
-        self.stxlib: str = commit_files(sources / 'stxlib', {'x.hpp': '1'})
+        self.stxlib: str = commit_files(sources / 'stxlib', {
+            'x.hpp': '1', 'src/hosted/macos/api/facts.json': '', 'tools/macos_runtimes/build_runtimes.sh': '',
+            'cmake/macos-from-linux.cmake': '', 'cmake/macos-from-linux-rules.cmake': '', 'include/y.hpp': '',
+            'tools/windows_libcxx/build_libcxx.sh': '', 'tests/z.cpp': ''})
         self.stx: str = commit_files(sources / 'stx', {'stxlib.lock': self.lock('stxlib', self.stxlib)})
         self.gui_forms: str = commit_files(sources / 'gui_forms', {
             'stx.lock': self.lock('stx', self.stx), 'harness.lock': self.lock('harness', self.harness),
-            'tools/sdk_cross.py': ''})
+            'tools/cross_runtime.py': '', 'tools/own_runtime.py': '', 'cmake/llvm-windows-msvc.cmake': '',
+            'cmake/llvm-windows-msvc-own.cmake': '', 'cmake/llvm-windows-msvc-rules.cmake': '', 'other': ''})
         self.llvm: Path = self.root / 'llvm'
         self.write(self.llvm / 'toolchain.json', '{"release": "23.1.7", "patchset": "p1", "host": "one"}')
         self.write(self.root / 'sysroot/sysroot.json', '{"packages": ["libc6 1"]}')
+        self.write(self.root / 'llvm.src.tar.xz', '')
         self.write(self.root / 'runtime/include/c++/v1/vector', 'v')
         self.write(self.root / 'runtime/lib/libc++.a', 'a')
         self.builds: list[str] = []
+        self.jobs: list[tuple[Path, tapeout.Job]] = []
 
     @staticmethod
     def lock(table: str, commit: str) -> str:
@@ -295,13 +301,14 @@ class Workspace(Scratch):
         sources: dict[str, Path] = {name: self.root / 'sources' / name for name in tapeout.SOURCES}
         settings: tapeout.TargetConfig = tapeout.TargetConfig(builder, self.root / 'sysroot', self.root / 'runtime')
         return tapeout.Config(host, str(self.store.root), self.root / ('cache-' + host), 1 << 30, sources, self.llvm,
-                              None, None, {'linux-x64': settings, 'linux-arm64': settings})
+                              self.root / 'llvm.src.tar.xz', None, {name: settings for name in tapeout.TARGETS})
 
     def spec(self, config: tapeout.Config, part: str = 'sdk', target: str = 'linux-x64') -> tapeout.Spec:
         return tapeout.spec_of(config, part, target, tapeout.pins_of(config))
 
-    def build(self, config: tapeout.Config, spec: tapeout.Spec, work: Path, jobs: int, tools: Path | None) -> Path:
+    def build(self, config: tapeout.Config, spec: tapeout.Spec, work: Path, job: tapeout.Job) -> Path:
         """The stand-in for build_entry: the same bytes on every host."""
+        self.jobs.append((work, job))
         self.builds.append(f'{config.host} {spec.part}')
         entry: Path = work / 'entry'
         make_entry(entry, spec.name, apple_sdk=spec.apple_sdk)
@@ -311,9 +318,9 @@ class Workspace(Scratch):
         write_record(entry, record)
         return entry
 
-    def ensure(self, config: tapeout.Config, options: tapeout.Options = QUICK) -> Path:
+    def ensure(self, config: tapeout.Config, options: tapeout.Options = QUICK, target: str = 'linux-x64') -> Path:
         with mock.patch.object(tapeout, 'host_label', return_value='linux-x64'):
-            return tapeout.ensure(config, self.spec(config), options, self.build)
+            return tapeout.ensure(config, self.spec(config, target=target), options, self.build)
 
 
 class KeyTests(Workspace):
@@ -376,7 +383,7 @@ class EnsureTests(Workspace):
         content: Path = self.ensure(self.config('two'))
         self.assertEqual(self.builds, ['one tools', 'one sdk'])
         self.assertEqual((content / 'lib/libx.a').read_text(encoding='utf-8'), 'archive')
-        self.assertFalse((self.root / 'cache-one/work' / self.spec(self.config('one')).name).exists())
+        self.assertFalse((self.root / 'cache-one/work/sdk-linux-x64').exists())
 
     def test_a_host_that_is_not_the_builder_stops_and_says_who_is(self) -> None:
         with self.assertRaisesRegex(tapeout.TapeoutError, 'this host does not build linux-x64: one does'):
@@ -414,7 +421,7 @@ class EnsureTests(Workspace):
         def finish(seconds: float) -> None:
             waits.append(seconds)
             if len(waits) == 3:
-                entry: Path = self.build(self.config('one'), spec, self.root / 'by-one', 1, None)
+                entry: Path = self.build(self.config('one'), spec, self.root / 'by-one', tapeout.Job(1))
                 self.store.publish(spec.name, token, packed(entry))
 
         with mock.patch.object(tapeout.time, 'sleep', finish):
@@ -451,8 +458,8 @@ class EnsureTests(Workspace):
 
 class CompareTests(Workspace):
     def compare(self, text: str) -> dict[str, Any]:
-        def build(config: tapeout.Config, spec: tapeout.Spec, work: Path, jobs: int, tools: Path | None) -> Path:
-            entry: Path = self.build(config, spec, work, jobs, tools)
+        def build(config: tapeout.Config, spec: tapeout.Spec, work: Path, job: tapeout.Job) -> Path:
+            entry: Path = self.build(config, spec, work, job)
             (entry / CONTENT_NAME / 'lib/libx.a').write_text(text, encoding='utf-8')
             generated: dict[str, Any] = {'schema': 1, 'files': {'form.hpp': text}}
             (entry / CONTENT_NAME / tapeout.GENERATED_NAME).write_text(json.dumps(generated), encoding='utf-8')
@@ -471,6 +478,206 @@ class CompareTests(Workspace):
         found: dict[str, Any] = self.compare('other')
         self.assertEqual((found['files'], found['generated']), (['lib/libx.a'], ['form.hpp']))
         self.assertEqual(self.store.listing()['comparisons'][name]['two']['files'], ['lib/libx.a'])
+
+
+class RuntimeTests(Workspace):
+    def test_a_gui_forms_commit_builds_the_runtime_again_only_when_it_changes_a_file_of_it(self) -> None:
+        config: tapeout.Config = self.config('one')
+        checkout: Path = self.root / 'sources/gui_forms'
+        for target, own in (('macos-arm64', 'tools/own_runtime.py'), ('windows-x64', 'cmake/llvm-windows-msvc.cmake')):
+            with self.subTest(target=target):
+                self.builds.clear()
+                self.ensure(config, target=target)
+                self.assertEqual([name for name in self.builds if 'tools' not in name], ['one runtime', 'one sdk'])
+                self.builds.clear()
+                commit_files(checkout, {'other': target})
+                self.ensure(config, target=target)
+                self.assertEqual(self.builds, ['one tools', 'one sdk'])
+                self.assertIsNotNone(self.jobs[-1][1].runtime)
+                commit_files(checkout, {own: target})
+                self.ensure(config, target=target)
+                self.assertEqual(self.builds[2:], ['one tools', 'one runtime', 'one sdk'])
+
+    def test_its_build_is_given_exactly_what_its_key_names(self) -> None:
+        config: tapeout.Config = self.config('one')
+        for target in ('macos-arm64', 'windows-x64'):
+            with self.subTest(target=target):
+                spec: tapeout.Spec = self.spec(config, 'runtime', target)
+                work: Path = self.root / target
+                tapeout.place_runtime_sources(config, spec, work)
+                self.assertNotIn('trees', spec.fields)
+                name: str
+                objects: dict[str, str]
+                for name, objects in spec.fields['sources'].items():
+                    found: list[Path] = [path.relative_to(work / name) for path in (work / name).rglob('*')
+                                         if path.is_file() and '.git' not in path.relative_to(work / name).parts]
+                    self.assertTrue(found)
+                    for path in found:
+                        self.assertTrue(any(path.is_relative_to(own) for own in objects), path)
+
+    def test_a_build_runs_in_its_checkout_and_is_stored_with_its_counts(self) -> None:
+        # A stand-in for the script, which reports one compile as ccache would.
+        script: str = ('import os, pathlib, sys\n'
+                       'value = dict(zip(sys.argv[1::2], sys.argv[2::2]))\n'
+                       'pathlib.Path(value["--prefix"], "a.txt").write_text(value["--target"])\n'
+                       'log = os.environ.get("CCACHE_STATSLOG")\n'
+                       'log and pathlib.Path(log).write_text("# a.cpp\\npreprocessed_cache_hit\\n")\n')
+        commit_files(self.root / 'sources/gui_forms', {'tools/cross_runtime.py': script})
+        self.write(self.root / 'bin/ccache', '#!/bin/sh\necho "ccache version 4.12.3"\n')
+        (self.root / 'bin/ccache').chmod(0o755)
+        config: tapeout.Config = self.config('one')
+        spec: tapeout.Spec = self.spec(config, 'runtime', 'macos-arm64')
+        with mock.patch.dict(os.environ, {'PATH': f'{self.root}/bin{os.pathsep}{os.environ["PATH"]}'}), \
+                mock.patch.object(tapeout, 'host_label', return_value='linux-x64'):
+            content: Path = tapeout.ensure(config, spec, QUICK)
+            lines: list[str] = tapeout.status_lines(config, spec.pins)
+        self.assertEqual((content / 'a.txt').read_text(encoding='utf-8'), 'macos-arm64')
+        self.assertEqual(self.store.record(spec.name)['compiles'], {'compiled': 0, 'from_cache': 1})
+        self.assertIn('0 files compiled, 1 from the compiler cache', '\n'.join(lines))
+        self.assertEqual([path.name for path in (config.cache / 'work').iterdir()], ['runtime-macos-arm64.lock'])
+
+    def test_a_runtime_that_is_configured_has_no_entry(self) -> None:
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'the configuration names it'):
+            self.spec(self.config('one'), 'runtime', 'linux-x64')
+
+
+# What ccache 4.12.3 writes to its statistics log for a miss, a hit, a filled entry, a file it cannot cache, a link
+# and one of CMake's probes.
+STATISTICS: str = '''# /w/a.cpp
+cache_miss
+local_storage_miss
+preprocessed_cache_miss
+# /w/b.cpp
+local_storage_hit
+preprocessed_cache_hit
+# /w/c.cpp
+local_storage_write
+recache
+# /w/d.cpp
+unsupported_compiler_option
+# a.o
+called_for_link
+# /w/CMakeFiles/CMakeScratch/TryCompile-x/p.cpp
+cache_miss
+'''
+
+
+@unittest.skipIf(os.name == 'nt', 'the stand-in for ccache is a shell script, and a Windows host builds no entry')
+class CompilerCacheTests(Workspace):
+    def setUp(self) -> None:
+        super().setUp()
+        self.program: Path = self.root / 'bin/ccache'
+        self.release('4.12.3')
+        self.program.chmod(0o755)
+        patched: Any = mock.patch.dict(os.environ, {'PATH': f'{self.program.parent}{os.pathsep}{os.environ["PATH"]}'})
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.warm: bool = False
+        self.differs: bool = False
+        self.broken: bool = False
+
+    def release(self, version: str) -> None:
+        self.write(self.program, f'#!/bin/sh\necho "ccache version {version}"\n')
+
+    def build(self, config: tapeout.Config, spec: tapeout.Spec, work: Path, job: tapeout.Job) -> Path:
+        """A build whose cache is cold until the first one filled it."""
+        entry: Path = super().build(config, spec, work, job)
+        hit: bool = self.warm and not self.broken and job.cache == tapeout.CACHE_READ
+        self.warm = self.warm or job.cache != tapeout.CACHE_OFF
+        if self.differs and job.cache == tapeout.CACHE_OFF:
+            (entry / CONTENT_NAME / 'lib/libx.a').write_text('other', encoding='utf-8')
+        record: dict[str, Any] = json.loads((entry / RECORD_NAME).read_text(encoding='utf-8'))
+        record['compiles'] = {'compiled': 0 if hit else 7, 'from_cache': 7 if hit else 0}
+        write_record(entry, record)
+        return entry
+
+    def check(self, config: tapeout.Config) -> dict[str, Any]:
+        with mock.patch.object(tapeout, 'host_label', return_value='linux-x64'):
+            return tapeout.compare_cache(config, self.spec(config), QUICK, self.build)
+
+    def modes(self) -> list[str]:
+        result: list[str] = [job.cache for _, job in self.jobs]
+        self.jobs.clear()
+        return result
+
+    def test_an_entry_takes_from_the_cache_only_after_the_check_has_passed(self) -> None:
+        config: tapeout.Config = self.config('one')
+        spec: tapeout.Spec = self.spec(config)
+        self.ensure(config)
+        self.assertEqual(self.modes(), ['fill', 'fill'])
+        self.warm = False
+        found: dict[str, Any] = self.check(config)
+        self.assertEqual(self.modes(), ['read', 'read', 'off'])
+        self.assertIn('is the same with 7 files from the compiler cache',
+                      tapeout.compare_cache_report(spec.name, found)[0])
+        self.assertEqual(tapeout.cache_mode(config, spec), 'read')
+        # Each part and target passes for itself, and for the ccache it was checked with.
+        self.assertEqual(tapeout.cache_mode(config, self.spec(config, 'tools')), 'fill')
+        self.release('4.13')
+        self.assertEqual(tapeout.cache_mode(config, spec), 'fill')
+
+    def test_a_difference_withdraws_the_check_and_keeps_both_builds(self) -> None:
+        config: tapeout.Config = self.config('one')
+        spec: tapeout.Spec = self.spec(config)
+        self.check(config)
+        self.differs = True
+        found: dict[str, Any] = self.check(config)
+        self.assertEqual(found['files'], ['lib/libx.a'])
+        self.assertEqual(tapeout.cache_mode(config, spec), 'fill')
+        kept: list[str] = [path.name for path in (config.cache / 'work').iterdir() if path.name.startswith('compare-')]
+        self.assertEqual(sorted(kept), ['compare-' + spec.name, 'compare-' + spec.name + '-cached'])
+
+    def test_a_cache_that_supplies_nothing_proves_nothing(self) -> None:
+        self.broken = True
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'took nothing from the compiler cache'):
+            self.check(self.config('one'))
+
+    def test_every_commit_is_built_in_one_folder_by_one_build_at_a_time(self) -> None:
+        config: tapeout.Config = self.config('one')
+        self.ensure(config)
+        commit_files(self.root / 'sources/gui_forms', {'other': '2'})
+        self.ensure(config)
+        self.assertEqual([work for work, _ in self.jobs][:2], [work for work, _ in self.jobs][2:])
+        spec: tapeout.Spec = self.spec(config)
+        waited: list[float] = []
+
+        def stop(seconds: float) -> None:
+            waited.append(seconds)
+            raise InterruptedError
+
+        with tapeout.workplace(config, spec):
+            with mock.patch.object(tapeout.time, 'sleep', side_effect=stop), \
+                    self.assertRaises(InterruptedError):
+                with tapeout.workplace(config, spec):
+                    self.fail('two builds in one folder')
+        self.assertEqual(len(waited), 1)
+        with tapeout.workplace(config, spec):
+            pass
+
+    def test_the_callers_ccache_and_locale_do_not_reach_a_build(self) -> None:
+        config: tapeout.Config = self.config('one')
+        work: Path = self.root / 'work'
+        work.mkdir()
+        with mock.patch.dict(os.environ, {'CCACHE_SLOPPINESS': 'time_macros', 'CCACHE_DIR': '/x', 'LC_CTYPE': 'UTF-8',
+                                          'CMAKE_CXX_COMPILER_LAUNCHER': 'other'}):
+            environment: dict[str, str] = tapeout.build_environment(config, tapeout.pins_of(config), work,
+                                                                    tapeout.CACHE_FILL)
+        found: dict[str, str] = {name: value for name, value in environment.items()
+                                 if name.startswith(('CCACHE', 'LC_', 'LANG'))}
+        self.assertEqual(found,
+                         {'CCACHE_CONFIGPATH': str(work / 'ccache.conf'), 'CCACHE_RECACHE': '1', 'LC_ALL': 'C',
+                          'CCACHE_STATSLOG': str(work / 'ccache-stats.log')})
+        self.assertEqual(environment['CMAKE_CXX_COMPILER_LAUNCHER'], str(self.program))
+        self.assertIn(f'cache_dir = {config.cache}/compiler-cache\n',
+                      (work / 'ccache.conf').read_text(encoding='utf-8'))
+
+    def test_what_a_build_compiled_is_counted_without_cmakes_probes(self) -> None:
+        log: Path = self.root / 'stats.log'
+        log.write_text(STATISTICS, encoding='utf-8')
+        self.assertEqual(tapeout.count_compiles(log), {'compiled': 3, 'from_cache': 1})
+        self.assertEqual(tapeout.compiles_text({'started': 1.0, 'finished': 61.0,
+                                                'compiles': {'compiled': 3, 'from_cache': 1}}),
+                         '60 s, 3 files compiled, 1 from the compiler cache')
 
 
 class PruneTests(unittest.TestCase):
@@ -495,7 +702,7 @@ class BuildTests(Workspace):
         tapeout.place_sources(config, pins, work)
         self.assertEqual(tapeout.git(work / 'gui_forms', 'rev-parse', 'HEAD'), self.gui_forms)
         with mock.patch.dict(os.environ, {'CXXFLAGS': '-O0', 'GUI_FORMS_LLVM_RUNTIME': '/x'}):
-            environment: dict[str, str] = tapeout.build_environment(config, pins, work)
+            environment: dict[str, str] = tapeout.build_environment(config, pins, work, tapeout.CACHE_READ)
         self.assertNotIn('CXXFLAGS', environment)
         self.assertNotIn('GUI_FORMS_LLVM_RUNTIME', environment)
         name: str
@@ -511,7 +718,7 @@ class BuildTests(Workspace):
         self.assertIn("transport 'https' not allowed", refused.stderr)
 
     def test_a_pin_without_the_cross_builds_is_named(self) -> None:
-        harness_testing.git(self.root / 'sources/gui_forms', 'rm', '--quiet', 'tools/sdk_cross.py')
+        harness_testing.git(self.root / 'sources/gui_forms', 'rm', '--quiet', 'tools/cross_runtime.py')
         commit_files(self.root / 'sources/gui_forms', {})
         with self.assertRaisesRegex(tapeout.TapeoutError, 'move the pin'):
             tapeout.check_build_inputs(self.config('one'), self.spec(self.config('one')))

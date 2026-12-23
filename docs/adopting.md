@@ -632,6 +632,7 @@ and its Linux sysroot and runtime.
 python3 harness/tapeout.py ensure --target linux-x64   # fetch it, wait for it, or build it
 python3 harness/tapeout.py status                      # each target: here, stored, being built, compared
 python3 harness/tapeout.py compare --target linux-x64  # build it here too and name every file that differs
+python3 harness/tapeout.py compare --compiler-cache --target linux-x64   # with the compiler cache and without it
 python3 harness/tapeout.py key --target linux-x64 --explain
 python3 harness/tapeout.py prune                       # what this host's cache would drop; --apply drops it
 ```
@@ -650,12 +651,51 @@ entry and is not in the key. A target therefore has one named builder until
 `compare` finds no difference on a second host; then its builder may be
 `any`.
 
-**Two parts.** The `sdk` part is a target's. The `tools` part is a building
+**Three parts.** The `sdk` part is a target's. The `tools` part is a building
 host's: the form compilers, the theme check and the icon and font tools that
 a cross build runs. `ensure` builds the tools a host lacks before the SDK.
 `compare` also covers what the tools wrote. A Mac's tools are built against
 Apple's SDK, so they stay in that Mac's cache, and the store refuses any
-entry whose record does not say it was built without that SDK.
+entry whose record does not say it was built without that SDK. The `runtime`
+part is the C++ runtime of a macOS or Windows target, built from LLVM's
+source; `ensure` builds it before the SDK too. Its key names only the files of
+STXlib and GUI.Forms that its build reads, and the build runs in checkouts
+that hold nothing else, so a GUI.Forms commit that leaves them alone never
+builds it again. The Windows runtime holds STXlib's own C library and is built
+again when STXlib's sources change. Linux's runtime is a configured input.
+
+**What a new commit compiles.** The SDK and the tools are keyed on the whole
+source trees, so a new commit makes new entries, but every compile goes
+through [ccache](https://ccache.dev) and only files whose preprocessed source
+or command changed are compiled. Each host has one cache, `compiler-cache/`
+under `[cache] path`, of at most 40 GB for every part and target. Its settings
+are `tapeout.py`'s own, and none is taken from the caller. Each part and
+target is always built in the same folder, one build at a time, because the
+paths are part of every command; the folder is emptied before each build, so
+only the cache carries anything over. A host without ccache compiles
+everything and says so.
+
+`ensure` prints for each entry how long its build took, how many files it
+compiled and how many came from the cache, and `status` repeats it from the
+entry's record. The compiler's own builtins of the macOS runtime are compiled
+without ccache and are not counted.
+
+**The cache may not change an entry's bytes.** `compare --compiler-cache`
+builds an entry from the cache and again with every file compiled, and names
+each file that differs. Until it has passed for a part and target on a host,
+that host's entries take nothing from the cache: each file is compiled, and
+its object is stored for later. A check holds for the ccache version and
+settings it was made with, and a difference withdraws it. Run it once for each
+part a host builds:
+
+```sh
+python3 harness/tapeout.py compare --compiler-cache --part tools
+python3 harness/tapeout.py compare --compiler-cache --part runtime --target macos-arm64
+python3 harness/tapeout.py compare --compiler-cache --target macos-arm64
+```
+
+The cache stays on its host. Its keys name the compiler binary and absolute
+paths, so another host would find nothing in it; hosts share finished entries.
 
 **Entries** are complete or absent. An upload is checked against the
 SHA-256 of every file before it is renamed into place, a host checks its copy

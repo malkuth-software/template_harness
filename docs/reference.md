@@ -152,8 +152,9 @@ GUI.Forms, stx and STXlib built once for a target and inherited by every
 application and host ([One tapeout for every
 application](adopting.md#one-tapeout-for-every-application)). Commands:
 `key [--explain]`, `ensure`, `publish`, `compare`, `status` and
-`prune [--store --keep N] [--apply]`, with `--target`, `--part sdk|tools`
-and `--app DIR`. It prints its answer on standard output and progress on
+`prune [--store --keep N] [--apply]`, with `--target`,
+`--part sdk|tools|runtime` and `--app DIR`. `compare --compiler-cache` compares
+this host's builds with its compiler cache and without it. It prints its answer on standard output and progress on
 standard error, and exits with 1 on any error; `compare` also exits with 1
 when a file differs.
 

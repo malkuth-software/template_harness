@@ -13,7 +13,9 @@ host = "workshop"
 location = "store-host:/srv/tapeout"
 
 [cache]
-# This host's own copies, and the builds in progress under work/.
+# This host's own copies, the builds in progress under work/ and, where ccache
+# is installed, the builds' compiler cache under compiler-cache/ (40 GB at most,
+# beside limit_gib).
 path = "/var/cache/tapeout"
 limit_gib = 20
 
