@@ -1,49 +1,47 @@
 #!/usr/bin/env python3
-"""Tests of macos_package.py on small made-up files. No compiler, Mac or Apple tool takes part.
+"""Tests of macos_package.py and macos_worker.py on small made-up files. No compiler, Mac or Apple tool takes part.
 
     python3 -B harness/test_macos_package.py
 """
 from __future__ import annotations
 
 from collections.abc import Callable
+import json
 import os
 from pathlib import Path
 import plistlib
 import shutil
-import stat
 import struct
 import subprocess
+import tarfile
 import tempfile
+from typing import Any
 import unittest
-import zipfile
 import zlib
 
 import macos_package
 from macos_package import PackageError
+import macos_worker
+from macos_worker import WorkerError
 
 ARM64: int = 0x0100000C
 IDENTIFIER: str = 'org.example.sample'
 
 
-def segment(name: bytes, address: int, size: int, start: int, length: int, sections: bytes = b'') -> bytes:
-    return macos_package.SEGMENT.pack(macos_package.LC_SEGMENT_64, macos_package.SEGMENT.size + len(sections), name,
-                                      address, size, start, length, 5, 5, len(sections) // 80, 0) + sections
-
-
-def program(code: bytes = b'\x1f\x20\x03\xd5' * 1500, machine: int = ARM64, kind: int = 2, room: int = 512) -> bytes:
-    """An unsigned Mach-O file: one page of header and code, then __LINKEDIT. `room` is left after the commands."""
-    base: int = 0x100000000
-    commands: int = 2 * macos_package.SEGMENT.size + 80 + 24
-    start: int = macos_package.HEADER_SIZE + commands + room
-    text: int = macos_package.aligned(start + len(code), 0x4000)
-    section: bytes = struct.pack('<16s16sQQ8I', b'__text', b'__TEXT', base + start, len(code), start, 2, 0, 0,
-                                 0x80000400, 0, 0, 0)
-    linkedit: bytes = b'names\0\0\0'
-    header: bytes = struct.pack('<8I', 0xFEEDFACF, machine, 0, kind, 3, commands, 0x200085, 0)
-    body: bytes = (header + segment(b'__TEXT', base, text, 0, text, section)
-                   + segment(b'__LINKEDIT', base + text, 0x4000, text, len(linkedit))
-                   + struct.pack('<6I', 0x32, 24, 1, 14 << 16, 15 << 16, 0))
-    return body + bytes(room) + code + bytes(text - start - len(code)) + linkedit
+def program(code: bytes = b'\x1f\x20\x03\xd5' * 1500, machine: int = ARM64) -> bytes:
+    """A made-up Mach-O file as a linker leaves it: a header, code, and __LINKEDIT with a signature at its end."""
+    page: int = 0x4000
+    signature: bytes = b'linker signature'
+    commands: bytes = b''
+    name: bytes
+    start: int
+    length: int
+    for name, start, length in ((b'__TEXT', 0, page), (b'__LINKEDIT', page, 16 + len(signature))):
+        commands += struct.pack('<II16sQQQQiiII', macos_worker.LC_SEGMENT_64, 72, name, 0x100000000 + start, page, start,
+                                length, 5, 5, 0, 0)
+    commands += struct.pack('<IIII', macos_worker.LC_CODE_SIGNATURE, 16, page + 16, len(signature))
+    header: bytes = struct.pack('<8I', 0xFEEDFACF, machine, 0, 2, 3, len(commands), 0, 0)
+    return (header + commands + code).ljust(page, b'\0') + b'names'.ljust(16, b'\0') + signature
 
 
 def png(size: int, pixel: Callable[[int, int], bytes], color: int = 6) -> bytes:
@@ -99,133 +97,16 @@ class Scratch(unittest.TestCase):
         files: dict[str, bytes] = {
             'Info.plist': plistlib.dumps({'CFBundleIdentifier': IDENTIFIER, 'CFBundleExecutable': 'sample'}),
             'PkgInfo': b'APPL????', 'MacOS/sample': program(), 'MacOS/sample-cli': program(b'\x00\x11' * 900),
-            'Frameworks/libextra.dylib': program(kind=6), 'Resources/data.txt': b'data',
+            'Frameworks/libextra.dylib': program(b'\x00\x22' * 700), 'Resources/data.txt': b'data',
             'Resources/fonts/one.ttf': b'font', 'Resources/en.lproj/text.strings': b'words'}
         path: str
         data: bytes
         for path, data in files.items():
             (app / 'Contents' / path).parent.mkdir(parents=True, exist_ok=True)
             (app / 'Contents' / path).write_bytes(data)
-            (app / 'Contents' / path).chmod(0o755 if data[:4] == macos_package.MACH_O_64 else 0o664)
+            (app / 'Contents' / path).chmod(0o755 if data[:4] == macos_worker.MACH_O_64 else 0o664)
         (app / 'Contents/Resources/alias.txt').symlink_to('data.txt')
         return app
-
-
-class SignatureTests(Scratch):
-    def signed(self, data: bytes) -> Path:
-        path: Path = self.root / 'program'
-        path.write_bytes(data)
-        path.chmod(0o755)
-        macos_package.sign_file(path, 'program')
-        return path
-
-    def test_a_signature_is_added_replaced_and_read_back(self) -> None:
-        for machine in (ARM64, 0x01000007):
-            with self.subTest(machine=machine):
-                path: Path = self.signed(program(machine=machine))
-                first: bytes = path.read_bytes()
-                self.assertEqual(macos_package.read_signature(path).identifier, 'program')
-                self.assertEqual(path.stat().st_mode & 0o777, 0o755)
-                macos_package.sign_file(path, 'program')
-                self.assertEqual(path.read_bytes(), first)
-                macos_package.sign_file(path, 'a.longer.identifier.than.before')
-                self.assertEqual(macos_package.read_signature(path).identifier, 'a.longer.identifier.than.before')
-
-    def test_a_change_of_any_byte_the_signature_covers_is_found(self) -> None:
-        path: Path = self.signed(program())
-        data: bytes = path.read_bytes()
-        limit: int = macos_package.read_image(data, 'program').signature[0]
-        at: int
-        for at in (*range(40, limit, 977), limit - 1):
-            changed: bytearray = bytearray(data)
-            changed[at] ^= 1
-            path.write_bytes(changed)
-            with self.subTest(at=at), self.assertRaises((PackageError, struct.error)):
-                macos_package.read_signature(path)
-
-    def test_what_cannot_be_signed_is_refused(self) -> None:
-        cases: dict[str, bytes] = {
-            'no room': program(room=8), 'one architecture': b'\xca\xfe\xba\xbe' + bytes(60),
-            'architecture this tool': program(machine=7), '__LINKEDIT': program() + b'more'}
-        message: str
-        data: bytes
-        for message, data in cases.items():
-            with self.subTest(message=message), self.assertRaisesRegex(PackageError, message):
-                macos_package.signed_bytes(data, 'program', 'program')
-
-
-class BundleTests(Scratch):
-    def test_the_same_bundle_gives_the_same_bytes(self) -> None:
-        trees: list[dict[str, bytes]] = []
-        folder: str
-        for folder in ('one', 'two'):
-            app: Path = self.bundle(folder + '/Sample.app')
-            macos_package.sign_bundle(app)
-            macos_package.sign_bundle(app)
-            macos_package.verify_bundle(app)
-            trees.append({path.relative_to(app).as_posix(): path.read_bytes()
-                          for path in app.rglob('*') if path.is_file()})
-        self.assertEqual(trees[0], trees[1])
-
-    def test_the_seal_lists_every_file_by_its_kind(self) -> None:
-        app: Path = self.bundle()
-        macos_package.sign_bundle(app)
-        seal: dict[str, dict[str, object]] = plistlib.loads((app / 'Contents' / macos_package.SEAL).read_bytes())
-        self.assertEqual(sorted(seal['files2']), [
-            'Frameworks/libextra.dylib', 'MacOS/sample-cli', 'Resources/alias.txt', 'Resources/data.txt',
-            'Resources/en.lproj/text.strings', 'Resources/fonts/one.ttf'])
-        self.assertEqual(seal['files2']['Resources/alias.txt'], {'symlink': 'data.txt'})
-        self.assertEqual(sorted(seal['files']), ['Resources/data.txt', 'Resources/en.lproj/text.strings',
-                                                 'Resources/fonts/one.ttf'])
-
-    def test_every_kind_of_change_is_found(self) -> None:
-        def add(contents: Path) -> None:
-            (contents / 'Resources/new.txt').write_text('new', encoding='utf-8')
-
-        def relink(contents: Path) -> None:
-            (contents / 'Resources/alias.txt').unlink()
-            (contents / 'Resources/alias.txt').symlink_to('/etc/hosts')
-
-        def append(name: str) -> Callable[[Path], None]:
-            def change(contents: Path) -> None:
-                with (contents / name).open('ab') as stream:
-                    stream.write(b' ')
-            return change
-
-        def resign(contents: Path) -> None:
-            (contents / 'MacOS/sample-cli').write_bytes(program(b'\x00\x12' * 900))
-            macos_package.sign_file(contents / 'MacOS/sample-cli', 'sample-cli')
-
-        changes: dict[str, tuple[Callable[[Path], None], str]] = {
-            'a file changed': (append('Resources/data.txt'), 'data.txt was changed'),
-            'a file added': (add, 'new.txt is not sealed'),
-            'a file removed': (lambda contents: (contents / 'Resources/fonts/one.ttf').unlink(), 'one.ttf is missing'),
-            'a link moved': (relink, 'alias.txt is not the link'),
-            'the property list': (append('Info.plist'), 'Info.plist was changed'),
-            'the seal': (append(macos_package.SEAL), 'CodeResources was changed'),
-            'nested code signed again': (resign, 'sample-cli is not the code')}
-        name: str
-        change: Callable[[Path], None]
-        message: str
-        for name, (change, message) in changes.items():
-            with self.subTest(name=name):
-                app: Path = self.bundle(name + '/Sample.app')
-                macos_package.sign_bundle(app)
-                change(app / 'Contents')
-                with self.assertRaisesRegex(PackageError, message):
-                    macos_package.verify_bundle(app)
-
-    def test_what_a_seal_cannot_cover_is_refused(self) -> None:
-        places: dict[str, str] = {'MacOS/notes.txt': 'place for code', 'stray': 'place for code',
-                                  '../beside.txt': 'beside Contents'}
-        name: str
-        message: str
-        for name, message in places.items():
-            with self.subTest(name=name):
-                app: Path = self.bundle(name.replace('/', '-').strip('.') + '/Sample.app')
-                (app / 'Contents' / name).resolve().write_text('text', encoding='utf-8')
-                with self.assertRaisesRegex(PackageError, message):
-                    macos_package.sign_bundle(app)
 
 
 class IconTests(Scratch):
@@ -275,70 +156,209 @@ class IconTests(Scratch):
             macos_package.icon_bytes(iconset)
 
 
-class ArchiveTests(Scratch):
-    def test_modes_links_order_and_times_do_not_depend_on_the_host(self) -> None:
-        archives: list[bytes] = []
-        time: int
-        for time in (1_000_000_000, 1_700_000_000):
-            app: Path = self.bundle(str(time) + '/Sample.app')
-            path: Path
-            for path in app.rglob('*'):
-                os.utime(path, (time, time), follow_symlinks=False)
-            if time == 1_700_000_000:
-                (app / 'Contents/Resources/data.txt').chmod(0o600)
-            output: Path = self.root / f'{time}.zip'
-            macos_package.write_zip(app, output)
-            archives.append(output.read_bytes())
-        self.assertEqual(archives[0], archives[1])
-        archive: zipfile.ZipFile
-        with zipfile.ZipFile(output) as archive:
-            modes: dict[str, int] = {entry.filename: entry.external_attr >> 16 for entry in archive.infolist()}
-            self.assertEqual(archive.read('Sample.app/Contents/Resources/alias.txt'), b'data.txt')
-        self.assertEqual(modes['Sample.app/'], stat.S_IFDIR | 0o755)
-        self.assertEqual(modes['Sample.app/Contents/MacOS/sample'], stat.S_IFREG | 0o755)
-        self.assertEqual(modes['Sample.app/Contents/Resources/data.txt'], stat.S_IFREG | 0o644)
-        self.assertTrue(stat.S_ISLNK(modes['Sample.app/Contents/Resources/alias.txt']))
-        self.assertEqual(list(modes)[0], 'Sample.app/')
+def fake_signature(path: Path, size: int = 64) -> None:
+    """Replace a made-up program's signature as codesign does: other bytes, and the sizes that go with them."""
+    data: bytearray = bytearray(path.read_bytes())
+    at: int = data.index(struct.pack('<II', macos_worker.LC_CODE_SIGNATURE, 16))
+    start: int = struct.unpack_from('<I', data, at + 8)[0]
+    del data[start:]
+    data += os.urandom(size)
+    struct.pack_into('<I', data, at + 12, size)
+    linkedit: int = data.index(b'__LINKEDIT') - 8
+    begin: int = struct.unpack_from('<Q', data, linkedit + 40)[0]
+    struct.pack_into('<Q', data, linkedit + 48, len(data) - begin)
+    path.write_bytes(data)
 
 
-class CommandTests(Scratch):
-    def folder(self) -> Path:
+class Mac:
+    """Stand-ins for Apple's tools on the worker: they write what those would, in a form of their own."""
+
+    def __init__(self) -> None:
+        self.calls: list[list[str]] = []
+        self.breaks: str = ''
+
+    def __call__(self, command: list[str]) -> str:
+        self.calls.append(command)
+        name: str = command[0]
+        if name == 'codesign' and '--sign' in command:
+            path: Path = Path(command[-1])
+            if path.is_dir():
+                if self.breaks:
+                    (path / 'Contents' / self.breaks).write_text('changed', encoding='utf-8')
+                (path / macos_worker.SEAL).mkdir(exist_ok=True)
+                (path / macos_worker.SEAL / 'CodeResources').write_text('seal', encoding='utf-8')
+                path = path / 'Contents/MacOS/sample'
+            fake_signature(path)
+        elif name == 'ditto' and '-x' in command:
+            shutil.unpack_archive(command[-2], command[-1], 'tar')
+        elif name == 'ditto':
+            with tarfile.open(command[-1], 'w') as archive:
+                archive.add(command[-2], Path(command[-2]).name)
+        elif name == 'pkgbuild' and '--analyze' in command:
+            root: Path = Path(command[command.index('--root') + 1])
+            Path(command[-1]).write_bytes(plistlib.dumps([
+                {'RootRelativeBundlePath': path.name, 'BundleIsRelocatable': True, 'BundleOverwriteAction': 'upgrade'}
+                for path in root.iterdir()]))
+        elif name == 'pkgbuild':
+            Path(command[-1]).write_bytes(Path(command[command.index('--component-plist') + 1]).read_bytes())
+        return ''
+
+
+class HandOverTests(Scratch):
+    """From a packager's own calls, through the archive, to the calls the worker makes."""
+
+    def commands(self) -> Path:
         llvm: Path = self.root / 'llvm bin'
-        llvm.mkdir()
+        llvm.mkdir(exist_ok=True)
         name: str
         for name in macos_package.LLVM_COMMANDS.values():
             (llvm / name).write_text('', encoding='utf-8')
         return macos_package.command_folder(self.root / 'commands folder', llvm)
 
-    def test_packagers_command_lines_work_from_the_folder(self) -> None:
-        folder: Path = self.folder()
-        app: Path = self.bundle()
-        lines: list[list[str]] = [
-            ['codesign', '--force', '--sign', '-', str(app / 'Contents/MacOS/sample-cli')],
-            ['codesign', '--force', '--deep', '--sign', '-', str(app)],
-            ['codesign', '--verify', '--deep', '--strict', str(app)],
-            ['ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', str(app), str(self.root / 'Sample.zip')]]
-        line: list[str]
-        for line in lines:
-            subprocess.run([str(folder / line[0]), *line[1:]], check=True)
-        self.assertTrue(zipfile.is_zipfile(self.root / 'Sample.zip'))
-        listed: str = subprocess.run([str(folder / 'lipo'), '-archs', str(app / 'Contents/MacOS/sample')], check=True,
-                                     capture_output=True, text=True).stdout
-        self.assertEqual(listed.strip(), 'arm64')
+    def call(self, folder: Path, *line: str) -> int:
+        return subprocess.run([str(folder / line[0]), *line[1:]], check=False, capture_output=True).returncode
 
-    def test_an_argument_that_is_not_known_is_refused(self) -> None:
-        folder: Path = self.folder()
+    def packaged(self, change: Callable[[Path], None] | None = None) -> tuple[Path, list[int]]:
+        """What a packager with a zip and an installer does; the folder of its calls and their exit statuses."""
+        folder: Path = self.commands()
+        app: Path = self.bundle()
+        root: Path = self.root / 'installer root'
+        components: Path = self.root / 'components.plist'
+        statuses: list[int] = [
+            self.call(folder, 'codesign', '--force', '--sign', '-', str(app / 'Contents/MacOS/sample-cli')),
+            self.call(folder, 'codesign', '--force', '--deep', '--sign', '-', str(app)),
+            self.call(folder, 'codesign', '--verify', '--deep', '--strict', str(app)),
+            self.call(folder, 'ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', str(app),
+                      str(self.root / 'sample-1.0.zip'))]
+        if change is not None:
+            change(app)
+        shutil.copytree(app, root / app.name, symlinks=True)
+        statuses.append(self.call(folder, 'pkgbuild', '--analyze', '--root', str(root), str(components)))
+        records: list[dict[str, Any]] = plistlib.loads(components.read_bytes())
+        records[0]['BundleIsRelocatable'] = False
+        components.write_bytes(plistlib.dumps(records))
+        statuses.append(self.call(folder, 'pkgbuild', '--root', str(root), '--component-plist', str(components),
+                                  '--install-location', '/Applications', '--identifier', IDENTIFIER, '--version', '1.0',
+                                  '--compression', 'latest', '--min-os-version', '14.0',
+                                  str(self.root / 'sample-1.0.pkg')))
+        return folder / macos_package.STATE_FOLDER, statuses
+
+    def handed(self) -> Path:
+        folder: Path
+        statuses: list[int]
+        folder, statuses = self.packaged()
+        self.assertEqual(statuses, [0] * 6)
+        output: Path = self.root / 'output'
+        output.mkdir(exist_ok=True)
+        archives: list[Path] = macos_package.hand_over(folder, output)
+        self.assertEqual([path.name for path in archives], ['sample-1.0.macos-input.tar.gz'])
+        return archives[0]
+
+    def assemble(self, archive: Path, mac: Mac, digest: str = '') -> Path:
+        output: Path = self.root / 'made'
+        shutil.rmtree(output, ignore_errors=True)
+        (output / 'work').mkdir(parents=True)
+        macos_worker.assemble(archive, digest or macos_worker.file_sha256(archive), output, output / 'work', False, mac)
+        return output
+
+    def test_the_worker_makes_the_packagers_calls_and_no_other(self) -> None:
+        mac: Mac = Mac()
+        output: Path = self.assemble(self.handed(), mac)
+        app: str = str(output / 'work/app/Sample.app')
+        self.assertEqual([call for call in mac.calls if call[0] == 'codesign'][:3], [
+            ['codesign', '--force', '--sign', '-', app + '/Contents/MacOS/sample-cli'],
+            ['codesign', '--force', '--deep', '--sign', '-', app], ['codesign', '--verify', '--deep', '--strict', app]])
+        self.assertEqual(mac.calls[-1], [
+            'pkgbuild', '--root', str(output / 'work/app'), '--component-plist', str(output / 'work/components.plist'),
+            '--install-location', '/Applications', '--identifier', IDENTIFIER, '--version', '1.0', '--compression',
+            'latest', '--min-os-version', '14.0', str(output / 'sample-1.0.pkg')])
+        self.assertEqual(plistlib.loads((output / 'sample-1.0.pkg').read_bytes()), [
+            {'RootRelativeBundlePath': 'Sample.app', 'BundleIsRelocatable': False, 'BundleOverwriteAction': 'upgrade'}])
+        record: dict[str, Any] = json.loads((output / 'sample-1.0.macos.json').read_text(encoding='utf-8'))
+        self.assertEqual(sorted(record['packages']), ['sample-1.0.pkg', 'sample-1.0.zip'])
+        self.assertEqual(sorted(path.name for path in output.iterdir()), [
+            'sample-1.0.macos.json', 'sample-1.0.pkg', 'sample-1.0.pkg.sha256', 'sample-1.0.zip',
+            'sample-1.0.zip.sha256', 'work'])
+
+    def test_a_signature_may_change_and_nothing_else(self) -> None:
+        archive: Path = self.handed()
+        name: str
+        for name in ('Resources/data.txt', 'Resources/new.txt', 'Info.plist'):
+            mac: Mac = Mac()
+            mac.breaks = name
+            with self.subTest(name=name), self.assertRaisesRegex(WorkerError, 'signing changed more'):
+                self.assemble(archive, mac)
+
+    def test_code_is_compared_without_its_signature(self) -> None:
+        path: Path = self.root / 'program'
+        path.write_bytes(program())
+        before: tuple[str, str] = macos_worker.read_code(path)
+        self.assertEqual(before[0], 'arm64')
+        fake_signature(path, 5000)
+        self.assertEqual(macos_worker.read_code(path), before)
+        data: bytes = path.read_bytes()
+        at: int
+        for at in (0x10, 700, 4096):
+            path.write_bytes(data[:at] + bytes([data[at] ^ 1]) + data[at + 1:])
+            with self.subTest(at=at):
+                try:
+                    self.assertNotEqual(macos_worker.read_code(path), before)
+                except WorkerError:
+                    pass
+
+    def test_an_archive_that_is_not_the_one_sent_is_refused(self) -> None:
+        archive: Path = self.handed()
+        digest: str = macos_worker.file_sha256(archive)
+        with self.assertRaisesRegex(WorkerError, 'has the SHA-256'):
+            self.assemble(archive, Mac(), '0' * 64)
+        app: Path = self.root / 'commands folder' / macos_package.STATE_FOLDER / 'app/Sample.app'
+        description: dict[str, Any] = macos_worker.read_description(archive)
+        (app / 'Contents/Resources/data.txt').write_text('other', encoding='utf-8')
+        macos_package.write_archive(app, description, archive)
+        self.assertNotEqual(macos_worker.file_sha256(archive), digest)
+        with self.assertRaisesRegex(WorkerError, 'data.txt differs'):
+            self.assemble(archive, Mac())
+
+    def test_a_description_that_reaches_outside_is_refused(self) -> None:
+        good: dict[str, Any] = macos_worker.read_description(self.handed())
+        changes: list[dict[str, Any]] = [
+            {'app': '../Other.app'}, {'zip': {'name': '../x.zip', 'options': []}}, {'package': {'name': 'x.zip'}},
+            {'sign': [{'path': '/bin/ls', 'options': ['--sign', '-']}]}, {'sign': [{'path': '../x', 'options': []}]},
+            {'sign': [{'path': '.', 'options': ['--sign', 'Someone']}]}, {'schema': 2}]
+        change: dict[str, Any]
+        for change in changes:
+            with self.subTest(change=change), self.assertRaises(WorkerError):
+                macos_worker.check_description({**good, **change})
+
+    def test_the_same_application_gives_the_same_archive(self) -> None:
+        first: bytes = self.handed().read_bytes()
+        shutil.rmtree(self.root)
+        self.root.mkdir()
+        self.assertEqual(self.handed().read_bytes(), first)
+
+    def test_both_packages_hold_one_application(self) -> None:
+        statuses: list[int] = self.packaged(
+            lambda app: (app / 'Contents/Resources/data.txt').write_text('later', encoding='utf-8') and None)[1]
+        self.assertEqual(statuses, [0, 0, 0, 0, 0, 1])
+
+    def test_an_argument_the_worker_would_not_repeat_is_refused(self) -> None:
+        folder: Path = self.commands()
         app: Path = self.bundle()
         line: list[str]
-        for line in (['codesign', '--force', '--sign', 'Someone', str(app)], ['codesign', '--sign', '-', str(app)],
+        for line in (['codesign', '--force', '--sign', 'Someone', str(app)],
                      ['codesign', '--force', '--sign', '-', '--options', 'runtime', str(app)],
-                     ['ditto', str(app), str(self.root / 'copy')], ['pkgbuild', '--root', str(app), 'x.pkg']):
-            with self.subTest(line=line[:3]):
-                self.assertNotEqual(subprocess.run([str(folder / line[0]), *line[1:]], capture_output=True,
-                                                   check=False).returncode, 0)
+                     ['ditto', str(app), str(self.root / 'copy')],
+                     ['ditto', '-c', '-k', '--keepParent', str(app), str(self.root / 'unsigned.zip')],
+                     ['pkgbuild', '--root', str(app.parent), '--scripts', 'x', 'x.pkg']):
+            with self.subTest(line=line[:4]):
+                self.assertNotEqual(self.call(folder, *line), 0)
 
-    def test_a_missing_llvm_program_is_named(self) -> None:
-        shutil.rmtree(self.folder().parent / 'llvm bin')
+    def test_lipo_names_the_architecture_and_a_missing_llvm_program_is_named(self) -> None:
+        folder: Path = self.commands()
+        listed: str = subprocess.run([str(folder / 'lipo'), '-archs', str(self.bundle() / 'Contents/MacOS/sample')],
+                                     check=True, capture_output=True, text=True).stdout
+        self.assertEqual(listed.strip(), 'arm64')
+        shutil.rmtree(self.root / 'llvm bin')
         with self.assertRaisesRegex(PackageError, 'llvm-objdump'):
             macos_package.command_folder(self.root / 'commands folder', self.root / 'llvm bin')
 

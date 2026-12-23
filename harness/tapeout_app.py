@@ -17,9 +17,11 @@ program's allocator and its link page) is the program's.
 A macOS application is built like any other, on any host: the entry holds
 STXlib's generated declarations of Apple's libraries, the files that link by
 name, and the toolchain file, so no Apple SDK is read, on a Mac either. The
-packagers' codesign, ditto, pkgbuild and the like are macos_package.py's. The
 build refuses to go on unless the compiler, the C++ runtime, the declarations
-and the deployment target are the entry's.
+and the deployment target are the entry's. Its packages are left to Apple's
+tools: the packager's codesign, ditto and pkgbuild calls are written down
+(macos_package.py), and the output is one archive for the worker that makes
+them (macos_worker.py, macos_release.py).
 """
 from __future__ import annotations
 
@@ -46,6 +48,7 @@ TOOLCHAIN_FILE: str = 'tapeout-toolchain.cmake'
 RECEIPT_NAME: str = 'tapeout.json'
 # In the build directory: what the SDK is, without the host that built it, for a packager that ships a record of it.
 SDK_RECORD_NAME: str = 'tapeout-sdk.json'
+BINARY_TOOLS: str = 'binary-tools'
 # What a toolkit checkout has at its root, and an installed SDK does not.
 TOOLKIT_ROOTS: tuple[tuple[str, ...], ...] = (('CMakeLists.txt', 'include/gui_forms'), ('CMakeLists.txt', 'include/stxlib'),
                                               ('stxlib.lock', 'stx_zlib'))
@@ -358,7 +361,7 @@ def place_checkout(built: Built, name: str, folder: Path) -> Path:
 def binary_tools(built: Built) -> Path:
     """A folder naming the pinned LLVM's tools as packagers call them: they read and strip any target's programs,
     where a host's own binutils know only its architecture. For macOS it holds every Apple tool a packager calls."""
-    folder: Path = built.build / 'binary-tools'
+    folder: Path = built.build / BINARY_TOOLS
     if built.system == 'macos':
         return macos_package.command_folder(folder, built.llvm_bin)
     folder.mkdir(exist_ok=True)
@@ -503,6 +506,8 @@ def build(app: App, arguments: argparse.Namespace) -> None:
     command: list[str]
     for command in app.package(built):
         run_logged(command, app.root, environment)
+    if built.system == 'macos':
+        macos_package.hand_over(built.build / BINARY_TOOLS / macos_package.STATE_FOLDER, built.output)
     output: Path = (arguments.output or app.root / 'dist' / built.target).resolve()
     if not deliver(built.output, output):
         raise TapeoutError(f'the packagers left nothing in {built.output}')

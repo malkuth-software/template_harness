@@ -157,22 +157,21 @@ and `--app DIR`. It prints its answer on standard output and progress on
 standard error, and exits with 1 on any error; `compare` also exits with 1
 when a file differs.
 
-### `harness/macos_package.py`
+### `harness/macos_release.py`
 
-A macOS package written without a Mac. The first argument is the Apple tool
-it stands for, and the rest are that tool's, in the forms the packagers use;
-any other form is refused:
+`send` or `collect`, with `--dist DIR`, `--repository OWNER/NAME`, `--tag T`,
+`--start-within MINUTES` and `--finish-within MINUTES` (30 each): hands the
+macOS applications of an in-house build to the packaging runner through a
+draft release and brings the packages back. Exit 1 on an error, 3 when the
+runner has not come or not finished in time.
 
-| Command | Does |
-|---|---|
-| `codesign --force --sign - [--deep] PATH` | signs a Mach-O file, or an application with every program and library in it, ad hoc |
-| `codesign --verify [--deep] [--strict] PATH` | checks every hash of that signature and of the bundle's seal |
-| `ditto -c -k --keepParent [--sequesterRsrc] FOLDER ZIP` | a zip with modes and symbolic links |
-| `iconutil -c icns ICONSET -o ICNS` | the icon file of an iconset's PNG files |
-| `lipo -archs FILE` | the architecture of a Mach-O file |
+### `harness/macos_worker.py`
 
-It exits with 1 when an input cannot be packaged or does not verify. The same
-inputs give the same bytes on every host.
+`assemble --archive FILE --sha256 DIGEST --output DIR [--no-install]`, on a
+Mac: checks a hand-over, signs the application with Apple's `codesign`, makes
+its zip and installer package, installs and starts it. Installing refuses to
+run outside GitHub Actions. `harness/macos_package.py` writes the hand-over;
+`tapeout_app.py` runs it.
 
 ### `harness/lockstep.py`
 
