@@ -92,11 +92,12 @@ and new form. Provisional rows there may change without an entry.
   stored SDK and fails when a toolkit source was compiled. The local builds'
   path; CI is unchanged (`docs/adopting.md`, "One tapeout for every
   application"). A macOS application is compiled from the entry's own
-  declarations on any building host, with no Apple SDK. An entry's compiles go
-  through one ccache a host, the C++ runtime of a macOS or Windows target is an
-  entry of its own, and each entry records how many files its build compiled;
-  `compare --compiler-cache` shows that the cache changes no byte, and `--trial`
-  makes a copy to try out before that, which is never packaged or released.
+  declarations on any building host, with no Apple SDK. Each part and target
+  is built in one kept folder on its named builder, which git moves to a new
+  commit and Ninja rebuilds incrementally; the C++ runtime of a macOS or
+  Windows target is an entry of its own, and each entry records how many files
+  its build compiled, from Ninja's logs. The store is a directory reached with
+  ssh and rsync. An application's in-house build folder is kept too.
 - `harness-macos-package.yml` and `harness/macos_worker.py`: Apple's tools
   sign and wrap a macOS application on a GitHub runner from a finished build.
   `harness/macos_package.py` writes what is handed over and
