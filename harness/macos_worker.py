@@ -212,6 +212,11 @@ def unpack(archive: Path, digest: str, work: Path) -> tuple[Path, dict[str, Any]
     description: dict[str, Any] = read_description(archive)
     with tarfile.open(archive) as stream:
         stream.extractall(work, filter='data')
+        # That filter leaves a folder's mode to the umask; the archive states it.
+        member: tarfile.TarInfo
+        for member in stream.getmembers():
+            if member.isdir():
+                (work / member.name).chmod(member.mode)
     app: Path = work / APPLICATIONS / description['app']
     require_same('the application is not the one handed over', description['files'], manifest_of(app, present_mode))
     return app, description

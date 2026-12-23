@@ -190,7 +190,9 @@ class Mac:
                 path = path / 'Contents/MacOS/sample'
             fake_signature(path)
         elif name == 'ditto' and '-x' in command:
-            shutil.unpack_archive(command[-2], command[-1], 'tar')
+            # As ditto does, every mode comes back as it was stored, whatever the umask.
+            with tarfile.open(command[-2]) as archive:
+                archive.extractall(command[-1], filter='fully_trusted')
         elif name == 'ditto':
             with tarfile.open(command[-1], 'w') as archive:
                 archive.add(command[-2], Path(command[-2]).name)
