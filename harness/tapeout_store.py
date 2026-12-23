@@ -148,64 +148,24 @@ def checked_host(host: str) -> str:
 
 # --- locks ------------------------------------------------------------------------------
 
-def try_lock(stream: BinaryIO) -> bool:
-    """Take the exclusive lock on stream without waiting; whether it was taken."""
-    if os.name == 'nt':
-        import msvcrt
-        stream.seek(0)
-        try:
-            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError:
-            return False
-        return True
-    import fcntl
-    try:
-        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return False
-    return True
-
-
-def wait_lock(stream: BinaryIO) -> None:
-    """Take the exclusive lock on stream, waiting for its holder; the operating system drops it with the holder."""
-    if os.name == 'nt':
-        import msvcrt
-        stream.seek(0)
-        while True:
-            try:
-                # LK_LOCK waits for the holder itself, and gives up after ten seconds.
-                msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
-                return
-            except OSError:
-                continue
-    import fcntl
-    fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
-
-
-def unlock(stream: BinaryIO) -> None:
-    if os.name == 'nt':
-        import msvcrt
-        stream.seek(0)
-        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-        return
-    import fcntl
-    fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
-
-
 @contextmanager
 def held(path: Path, waiting: Callable[[], None] | None = None) -> Iterator[BinaryIO]:
-    """The lock file at path, held for the block; waiting() is called once when another process holds it."""
+    """The lock file at path, held for the block; waiting() is called once when another process holds it. The
+    operating system drops the lock with its holder. Only a builder takes one, and no Windows host builds."""
+    import fcntl
     path.parent.mkdir(parents=True, exist_ok=True)
     stream: BinaryIO
     with open(path, 'a+b') as stream:
-        if not try_lock(stream):
+        try:
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
             if waiting is not None:
                 waiting()
-            wait_lock(stream)
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
         try:
             yield stream
         finally:
-            unlock(stream)
+            fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
 def remove_tree(path: Path) -> None:
@@ -244,19 +204,29 @@ class Copies:
             problems: list[str] = problems_of(incoming, name)
             if problems:
                 raise StoreError(f'{name} arrived damaged: ' + '; '.join(problems[:10]))
-            with held(self.root / 'lock'):
-                place: Path = self.entry(name)
-                if self.record(name) is None:
-                    remove_tree(place)
-                    place.parent.mkdir(parents=True, exist_ok=True)
-                    os.replace(incoming, place)
+            if self.record(name) is None:
+                self.remove(name)
+                self.entry(name).parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    # A rename onto an entry another process placed meanwhile fails on every system, and keeps it.
+                    os.rename(incoming, self.entry(name))
+                except OSError:
+                    if self.record(name) is None:
+                        raise
         finally:
             remove_tree(incoming)
         return self.entry(name)
 
     def remove(self, name: str) -> None:
-        with held(self.root / 'lock'):
-            remove_tree(self.entry(name))
+        """Take the entry out of entries/ with one rename, so no process finds part of one, then delete it."""
+        gone: Path = self.root / 'incoming' / f'{checked_name(name)}.{os.getpid()}.gone'
+        remove_tree(gone)
+        gone.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.rename(self.entry(name), gone)
+        except FileNotFoundError:
+            return
+        remove_tree(gone)
 
     def listing(self) -> list[dict[str, Any]]:
         """Every placed entry in brief, with its size and the time it was last used."""

@@ -96,6 +96,23 @@ class EntryTests(Scratch):
         self.store.place(NAME, lambda destination: os.replace(later, destination))
         self.assertEqual((self.store.entry(NAME) / CONTENT_NAME / 'lib/libx.a').read_text(encoding='utf-8'), 'archive')
 
+    def test_of_two_placing_at_once_the_first_rename_wins(self) -> None:
+        first: Path = make_entry(self.root / 'first', NAME)
+        second: Path = make_entry(self.root / 'second', NAME, text='second')
+
+        def fill(destination: Path) -> None:
+            # Another process places its entry while this one is still filling.
+            os.rename(first, self.store.entry(NAME))
+            os.replace(second, destination)
+
+        self.store.entry(NAME).parent.mkdir(parents=True)
+        self.assertEqual(self.store.place(NAME, fill), self.store.entry(NAME))
+        self.assertEqual((self.store.entry(NAME) / CONTENT_NAME / 'lib/libx.a').read_text(encoding='utf-8'), 'archive')
+        self.assertEqual(list((self.store.root / 'incoming').iterdir()), [])
+        self.store.remove(NAME)
+        self.assertFalse(self.store.entry(NAME).exists())
+        self.assertEqual(list((self.store.root / 'incoming').iterdir()), [])
+
     def test_every_kind_of_damage_is_named(self) -> None:
         def change(content: Path) -> None:
             (content / 'lib/libx.a').write_text('Archive', encoding='utf-8')
@@ -132,6 +149,7 @@ class EntryTests(Scratch):
             with self.subTest(name=name), self.assertRaises(StoreError):
                 self.store.entry(name)
 
+    @unittest.skipIf(os.name == 'nt', 'only a builder takes a lock, and no Windows host builds')
     def test_one_holder_of_a_lock_at_a_time(self) -> None:
         told: list[str] = []
 

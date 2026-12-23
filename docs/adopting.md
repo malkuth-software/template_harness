@@ -674,7 +674,8 @@ what includes it. Everything else the key names (the compiler, the options,
 the sysroot and the runtime) names the folder, so a new compiler gets a
 folder of its own. The install goes to a prefix emptied before each build,
 so an entry holds what its build installed and nothing an earlier one left.
-One build at a time uses a folder; another waits at its lock. `ensure` and
+One build at a time uses a folder; another waits at its lock. The builders are Linux and macOS hosts: a
+Windows host only fetches, and an entry is placed and removed by renames, which need no lock. `ensure` and
 `status` give each entry's time and the number of files its build compiled,
 from Ninja's logs.
 
