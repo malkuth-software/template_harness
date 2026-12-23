@@ -554,6 +554,8 @@ def check_out(mirror: Path, checkout: Path, commit: str, paths: tuple[str, ...] 
         # Set at every checkout: a folder keeps its checkout when the list changes, and git then adds what is newly
         # listed and removes what is no longer.
         git(checkout, 'sparse-checkout', 'set', '--no-cone', *('/' + path for path in paths))
+    # A file whose time changed and whose bytes did not is taken as it is, so the checkout leaves it and its time.
+    git(checkout, 'update-index', '-q', '--refresh')
     git(checkout, '-c', 'core.autocrlf=false', 'checkout', '--quiet', '--force', '--detach', commit)
     # What a build wrote into a checkout and git does not ignore is not the commit's.
     git(checkout, 'clean', '-ffdq')

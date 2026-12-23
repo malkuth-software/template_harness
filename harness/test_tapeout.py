@@ -628,6 +628,7 @@ class SyncTests(Scratch):
         with self.assertRaisesRegex(tapeout.TapeoutError, 'could not be read'):
             tapeout.sync_by_content(source, destination)
         self.assertTrue((destination / 'include/kept.hpp').is_file())
+        (source / 'include').chmod(0o755)
         remove_tree(source)
         with self.assertRaisesRegex(tapeout.TapeoutError, 'is gone'):
             tapeout.sync_by_content(source, destination)

@@ -332,7 +332,11 @@ def start_once(app: Path, tool: Runner) -> str:
 
 
 def check_name(check: dict[str, Any]) -> str:
-    return shlex.join(([check['script']] if check['script'] is not None else []) + check['arguments'])
+    """A check as a person reads it in the record: its words as given, quoted only where a space or a quote would
+    make them ambiguous (shlex.join would also quote {app})."""
+    words: list[str] = ([check['script']] if check['script'] is not None else []) + check['arguments']
+    return ' '.join(shlex.quote(word) if not word or any(letter.isspace() or letter in '\'"\\' for letter in word)
+                    else word for word in words)
 
 
 def run_checks(app: Path, work: Path, description: dict[str, Any]) -> list[str]:
