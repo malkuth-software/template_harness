@@ -370,29 +370,6 @@ class EnsureTests(Workspace):
         self.assertEqual(self.builds, [])
 
 
-class CompareTests(Workspace):
-    def compare(self, text: str) -> dict[str, Any]:
-        def build(config: tapeout.Config, spec: tapeout.Spec, work: Path, job: tapeout.Job) -> Path:
-            entry: Path = self.build(config, spec, work, job)
-            (entry / CONTENT_NAME / 'lib/libx.a').write_text(text, encoding='utf-8')
-            generated: dict[str, Any] = {'schema': 1, 'files': {'form.hpp': text}}
-            (entry / CONTENT_NAME / tapeout.GENERATED_NAME).write_text(json.dumps(generated), encoding='utf-8')
-            write_record(entry, json.loads((entry / RECORD_NAME).read_text(encoding='utf-8')))
-            return entry
-
-        config: tapeout.Config = self.config('one')
-        with mock.patch.object(tapeout, 'host_label', return_value='linux-x64'):
-            return tapeout.compare(config, self.spec(config), QUICK, build)
-
-    def test_equal_and_different_bytes(self) -> None:
-        self.ensure(self.config('one'))
-        name: str = self.spec(self.config('one')).name
-        self.assertEqual(tapeout.compare_report(name, self.compare('archive')),
-                         [f'{name}: every file is the same on one and one'])
-        found: dict[str, Any] = self.compare('other')
-        self.assertEqual((found['files'], found['generated']), (['lib/libx.a'], ['form.hpp']))
-
-
 class RuntimeTests(Workspace):
     def test_a_gui_forms_commit_builds_the_runtime_again_only_when_it_changes_a_file_of_it(self) -> None:
         config: tapeout.Config = self.config('one')

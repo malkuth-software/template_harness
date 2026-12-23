@@ -13,10 +13,6 @@ configuration file and the whole path.
       Print the entry's name, and with --explain everything its key is made of.
   tapeout.py ensure  --target T [--part sdk|tools|runtime] [--app DIR]
       Print the directory of the entry: the cache's, else one built here.
-  tapeout.py compare --target T [--part sdk|tools|runtime] [--app DIR]
-      Build the entry again and name every file that differs from the
-      cache's, the headers, icons and font packs its tools wrote included.
-      Exit status 1 when any does.
   tapeout.py status  [--app DIR]
       Each target's entry: whether it is here, when it was built, and what
       its build compiled.
@@ -69,8 +65,8 @@ import time
 import tomllib
 from typing import Any, BinaryIO
 
-from tapeout_store import (CONTENT_NAME, RECORD_NAME, Copies, StoreError, checked_host, file_sha256, held, problems_of,
-                           read_record, remove_tree, write_record)
+from tapeout_store import (CONTENT_NAME, Copies, StoreError, checked_host, file_sha256, held, problems_of, remove_tree,
+                           write_record)
 
 CONFIG_VARIABLE: str = 'HARNESS_TAPEOUT_CONFIG'
 CONFIG_SCHEMA: int = 2
@@ -821,61 +817,6 @@ def ensure(config: Config, spec: Spec, options: Options, build: Builder = build_
     return placed / CONTENT_NAME
 
 
-# --- compare ------------------------------------------------------------------------------------------
-
-def generated_of(entry: Path) -> dict[str, str]:
-    """The hashes of what an entry's build-time tools wrote (GUI.Forms tools/sdk_cross.py, write_generated);
-    only an SDK has them."""
-    path: Path = entry / CONTENT_NAME / GENERATED_NAME
-    result: dict[str, str] = {}
-    if path.is_file():
-        result = json.loads(path.read_text(encoding='utf-8'))['files']
-    return result
-
-
-def differences(first: dict[str, Any], second: dict[str, Any]) -> list[str]:
-    result: list[str] = [name for name in sorted(set(first) | set(second)) if first.get(name) != second.get(name)]
-    return result
-
-
-def compare_entries(stored: Path, built: Path) -> dict[str, list[str]]:
-    """The files that differ between two builds of one entry, and the generated ones among their inputs."""
-    files: list[str] = differences(read_record(stored)['files'], read_record(built)['files'])
-    result: dict[str, list[str]] = {
-        'files': [name for name in files if name != GENERATED_NAME],
-        'generated': differences(generated_of(stored), generated_of(built))}
-    return result
-
-
-def compare(config: Config, spec: Spec, options: Options, build: Builder = build_entry) -> dict[str, Any]:
-    """Build the cache's entry again, from the entry's own commits, and say what differs. A build that differs is
-    left in its folder's entry/."""
-    if cached(config, spec.name) is None:
-        raise TapeoutError(f'the cache has no {spec.name} to compare with')
-    stored: Path = ensure(config, spec, Options(options.jobs, may_build=False), build).parent
-    record: dict[str, Any] = read_record(stored)
-    # The commit is in the SDK (docs/api/REVISION), and two commits may have one tree.
-    again: Spec = Spec(spec.part, spec.target, pins_of(config, record['source']['gui_forms']), spec.fields)
-    check_build_inputs(config, again)
-    job: Job = job_of(config, again, options, build)
-    with workplace(config, again) as work:
-        built: Path = build(config, again, work, job)
-        found: dict[str, Any] = dict(compare_entries(stored, built), host=config.host, against=record['built_by'])
-        if not found['files'] and not found['generated']:
-            remove_tree(built)
-    return found
-
-
-def compare_report(name: str, found: dict[str, Any]) -> list[str]:
-    if not found['files'] and not found['generated']:
-        return [f'{name}: every file is the same on {found["host"]} and {found["against"]}']
-    lines: list[str] = [f'{name}: {len(found["files"])} files and {len(found["generated"])} generated inputs differ '
-                        f'between {found["host"]} and {found["against"]}']
-    lines.extend('  generated ' + path for path in found['generated'])
-    lines.extend('  ' + path for path in found['files'])
-    return lines
-
-
 # --- status and prune ------------------------------------------------------------------------------------
 
 def moment(seconds: Any) -> str:
@@ -937,16 +878,16 @@ def parser_of() -> argparse.ArgumentParser:
                                                               formatter_class=argparse.RawDescriptionHelpFormatter)
     commands: argparse._SubParsersAction = parser.add_subparsers(dest='command', required=True)
     name: str
-    for name in ('key', 'ensure', 'compare', 'status', 'prune'):
+    for name in ('key', 'ensure', 'status', 'prune'):
         command: argparse.ArgumentParser = commands.add_parser(name)
         if name != 'prune':
             command.add_argument('--app', type=Path, help="an application's checkout, whose GUI.Forms pin is used "
                                                           "(default: the configured GUI.Forms clone's HEAD)")
-        if name in ('key', 'ensure', 'compare'):
+        if name in ('key', 'ensure'):
             command.add_argument('--target', choices=TARGETS, default=host_label(),
                                  help="default: this host's own platform")
             command.add_argument('--part', choices=PARTS, default='sdk')
-        if name in ('ensure', 'compare'):
+        if name == 'ensure':
             command.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
         if name == 'key':
             command.add_argument('--explain', action='store_true', help='print the fields the key is made of')
@@ -983,12 +924,7 @@ def run(arguments: argparse.Namespace) -> int:
         if arguments.explain:
             print(json.dumps(spec.fields, indent=2, sort_keys=True))
         return 0
-    options: Options = Options(arguments.jobs)
-    if arguments.command == 'compare':
-        found: dict[str, Any] = compare(config, spec, options)
-        print('\n'.join(compare_report(spec.name, found)))
-        return 1 if found['files'] or found['generated'] else 0
-    print(ensure(config, spec, options))
+    print(ensure(config, spec, Options(arguments.jobs)))
     return 0
 
 

@@ -634,7 +634,6 @@ compiler package, and each Linux target's sysroot and runtime.
 ```sh
 python3 harness/tapeout.py ensure --target linux-x64   # the cache's entry, or one built now
 python3 harness/tapeout.py status                      # each target: here or not, and what its build compiled
-python3 harness/tapeout.py compare --target linux-x64  # build it here too and name every file that differs
 python3 harness/tapeout.py key --target linux-x64 --explain
 python3 harness/tapeout.py prune                       # all but the 3 newest of each part and target; --apply drops them
 ```
@@ -656,7 +655,7 @@ is not in the key.
 **Three parts.** The `sdk` part is a target's. The `tools` part is the
 host's own: the form compilers, the theme check and the icon and font tools
 that a cross build runs. `ensure` builds the tools before the SDK when they
-are missing. `compare` also covers what the tools wrote. The `runtime`
+are missing. The `runtime`
 part is the C++ runtime of a macOS or Windows target, built from LLVM's
 source; `ensure` builds it before the SDK too. Its key names only the files of
 STXlib and GUI.Forms that its build reads, and the build runs in checkouts

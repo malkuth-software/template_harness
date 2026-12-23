@@ -25,6 +25,9 @@ and new form. Provisional rows there may change without an entry.
 - `tapeout.py prune [--keep N]` keeps the N newest entries of each part and
   target (default 3) and nothing else decides. Old form: the cache dropped
   its least recently used entries beyond `[cache] limit_gib`, which is gone.
+- `tapeout.py compare` is removed: with one host building every target it
+  could only build an entry again where it was built. Two finished programs
+  are still compared with GUI.Forms' `tools/compare_builds.py`.
 - Windows builds no longer use MSYS2 (owner, 2026-12-06).
   `harness/windows_toolchain.json` (schema 2) pins, for each Windows host
   architecture (`x64`, `arm64`), the official release archives of LLVM
