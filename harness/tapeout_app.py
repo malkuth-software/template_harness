@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import subprocess
@@ -42,11 +43,28 @@ from tapeout_store import StoreError, read_record
 MARKER_NAME: str = 'tapeout-entry.txt'
 TOOLCHAIN_FILE: str = 'tapeout-toolchain.cmake'
 RECEIPT_NAME: str = 'tapeout.json'
+# In the build directory: what the SDK is, without the host that built it, for a packager that ships a record of it.
+SDK_RECORD_NAME: str = 'tapeout-sdk.json'
 MACOS_SDK_MAJOR: str = '15'
 # What a toolkit checkout has at its root, and an installed SDK does not.
 TOOLKIT_ROOTS: tuple[tuple[str, ...], ...] = (('CMakeLists.txt', 'include/gui_forms'), ('CMakeLists.txt', 'include/stxlib'),
                                               ('stxlib.lock', 'stx_zlib'))
 FETCHED_TOOLKIT: tuple[str, ...] = ('gui_forms', 'stx')
+# Names this folder to the applications' scripts: their in-house build finds this module through it, and their
+# macOS packagers the audit beside it.
+FOLDER_VARIABLE: str = 'HARNESS_TAPEOUT_TOOLS'
+# An ELF file's machine (e_machine, bytes 18 and 19), its library folder and its Debian architecture.
+ELF_MACHINES: dict[str, int] = {'linux-x64': 0x3E, 'linux-arm64': 0xB7}
+LIBRARY_FOLDERS: dict[str, tuple[str, ...]] = {
+    'linux-x64': ('usr/lib/x86_64-linux-gnu', 'usr/lib64'), 'linux-arm64': ('usr/lib/aarch64-linux-gnu', 'usr/lib')}
+# The C library's shared objects, all in libc6, and the package of every other library GUI.Forms' Linux host links.
+C_LIBRARY: re.Pattern[str] = re.compile(r'lib(?:c|m|dl|pthread|rt|resolv|util)\.so\.\d+|ld-linux[\w.-]*\.so\.\d+')
+DEBIAN_PACKAGES: dict[str, str] = {
+    'libX11.so.6': 'libx11-6', 'libXcursor.so.1': 'libxcursor1', 'libXext.so.6': 'libxext6',
+    'libXfixes.so.3': 'libxfixes3', 'libXi.so.6': 'libxi6', 'libXrandr.so.2': 'libxrandr2',
+    'libXrender.so.1': 'libxrender1', 'libatk-1.0.so.0': 'libatk1.0-0t64',
+    'libatk-bridge-2.0.so.0': 'libatk-bridge2.0-0t64', 'libgio-2.0.so.0': 'libglib2.0-0t64',
+    'libglib-2.0.so.0': 'libglib2.0-0t64', 'libgobject-2.0.so.0': 'libglib2.0-0t64', 'libgcc_s.so.1': 'libgcc-s1'}
 
 
 @dataclass(frozen=True)
@@ -65,6 +83,7 @@ class Built:
     sysroot: Path | None
     commits: dict[str, str]
     revision: str
+    sources: dict[str, Path]
 
     @property
     def system(self) -> str:
@@ -83,7 +102,8 @@ def nothing(built: Built) -> list[Any]:
 @dataclass(frozen=True)
 class App:
     """An application: its checkout, the CMake targets it ships, and its own configure options, package commands
-    and arguments. `platforms` are the targets it is released for."""
+    and arguments. `platforms` are the targets it is released for, and `products` the folder of the build directory
+    its packagers write to."""
     name: str
     root: Path
     targets: tuple[str, ...]
@@ -92,6 +112,7 @@ class App:
     arguments: Callable[[argparse.ArgumentParser], None] | None = None
     version: Callable[[], str] | None = None
     platforms: tuple[str, ...] = ('linux-x64', 'linux-arm64', 'macos-arm64', 'windows-x64')
+    products: str = 'packages'
     environment: Callable[[Built], dict[str, str]] = field(default=lambda built: {})
 
 
@@ -132,8 +153,10 @@ def toolchain_text(target: str, content: Path, llvm_bin: Path, sysroot: Path | N
         else:
             route = content / tapeout.SDK_NAME / 'lib/cmake/GUIForms/llvm.cmake'
     lines += [f'include([==[{route.as_posix()}]==])',
-              '# The harness toolchain file\'s name for the same fact, which an application may read.',
-              'set(HARNESS_STATIC_CXX_RUNTIME ${GUI_FORMS_STATIC_CXX_RUNTIME})']
+              '# The harness toolchain file\'s name for the same fact, which applications and their packagers read.',
+              'if(GUI_FORMS_STATIC_CXX_RUNTIME)',
+              '    set(HARNESS_STATIC_CXX_RUNTIME ON CACHE BOOL "The C++ runtime is linked statically" FORCE)',
+              'endif()']
     return '\n'.join(lines) + '\n'
 
 
@@ -250,7 +273,99 @@ def check_macos(build: Path, content: Path, record: dict[str, Any], compiler: di
         raise TapeoutError('this build does not match its SDK: ' + '; '.join(problems))
 
 
+# --- what a Linux package needs ---------------------------------------------------------------
+
+def linux_needs(program: Path, target: str, readelf: str = 'llvm-readelf') -> tuple[list[str], str]:
+    """The libraries an ELF program for `target` names, and the newest glibc version it uses ('' for none).
+
+    Read from the file alone, so any host answers for any architecture (ldd runs only its own programs)."""
+    header: bytes
+    with program.open('rb') as stream:
+        header = stream.read(20)
+    if header[:4] != b'\x7fELF' or int.from_bytes(header[18:20], 'little') != ELF_MACHINES[target]:
+        raise TapeoutError(f'{program} is not a program for {target}')
+    listing: str = subprocess.run([readelf, '--dynamic', '--version-info', str(program)], check=True,
+                                  capture_output=True, text=True).stdout
+    if re.search(r'\((?:RPATH|RUNPATH)\)', listing):
+        raise TapeoutError(f'{program} has a run path into the build machine')
+    versions: list[tuple[int, ...]] = [tuple(int(part) for part in found.split('.'))
+                                       for found in re.findall(r'\bGLIBC_(\d+(?:\.\d+)+)', listing)]
+    return (re.findall(r'\(NEEDED\)\s+Shared library: \[([^\]]+)\]', listing),
+            '.'.join(str(part) for part in max(versions)) if versions else '')
+
+
+def debian_depends(needs: list[tuple[list[str], str]], target: str, sysroot: Path) -> str:
+    """The Depends line of a package whose programs have these needs, from the sysroot they were linked against.
+
+    Every library must be in the sysroot, and its package in the sysroot's own list: a name neither knows is an
+    error, not a guess. A package renamed for 64-bit time also accepts its earlier name, as Debian 12 has it."""
+    record: dict[str, Any] = json.loads((sysroot / 'sysroot.json').read_text(encoding='utf-8'))
+    installed: set[str] = {line.split()[0].partition(':')[0] for line in record['packages']}
+    packages: set[str] = set()
+    glibc: list[tuple[int, ...]] = []
+    names: list[str]
+    version: str
+    for names, version in needs:
+        if version:
+            glibc.append(tuple(int(part) for part in version.split('.')))
+        name: str
+        for name in names:
+            package: str | None = 'libc6' if C_LIBRARY.fullmatch(name) else DEBIAN_PACKAGES.get(name)
+            if package is None:
+                raise TapeoutError(f'{name} is not a library of the system a package may need')
+            if package not in installed or not any(
+                    (sysroot / folder / name).exists() for folder in LIBRARY_FOLDERS[target]):
+                raise TapeoutError(f'the sysroot {sysroot} has no {name} of {package}')
+            packages.add(package)
+    result: list[str] = []
+    for package in sorted(packages):
+        if package == 'libc6' and glibc:
+            result.append('libc6 (>= ' + '.'.join(str(part) for part in max(glibc)) + ')')
+        elif package.endswith('t64'):
+            result.append(f'{package} | {package[:-3]}')
+        else:
+            result.append(package)
+    return ', '.join(result)
+
+
+def package_depends(built: Built, programs: tuple[str, ...]) -> str:
+    """The Depends line for these programs of the build directory; '' for a target other than Linux."""
+    if built.system != 'linux':
+        return ''
+    if built.sysroot is None:
+        raise TapeoutError(f'the configuration names no sysroot for {built.target}')
+    readelf: str = str(built.llvm_bin / 'llvm-readelf')
+    return debian_depends([linux_needs(built.build / name, built.target, readelf) for name in programs],
+                          built.target, built.sysroot)
+
+
+def place_checkout(built: Built, name: str, folder: Path) -> Path:
+    """A checkout of a pinned source at the entry's commit, from this host's clone: an application's documentation
+    pack reads one. Nothing in it is compiled."""
+    if folder.exists():
+        if tapeout.git(folder, 'rev-parse', 'HEAD') == built.commits[name]:
+            return folder
+        shutil.rmtree(folder)
+    tapeout.git(built.sources[name], 'clone', '--quiet', '--shared', '--no-checkout', str(built.sources[name]),
+                str(folder))
+    tapeout.git(folder, 'checkout', '--quiet', '--detach', built.commits[name])
+    return folder
+
+
 # --- the build ------------------------------------------------------------------------------------
+
+def binary_tools(built: Built) -> Path:
+    """A folder naming the pinned LLVM's tools as packagers call them: they read and strip any target's programs,
+    where a host's own binutils know only its architecture."""
+    folder: Path = built.build / 'binary-tools'
+    folder.mkdir(exist_ok=True)
+    name: str
+    for name in ('strip', 'objdump', 'readelf'):
+        link: Path = folder / name
+        link.unlink(missing_ok=True)
+        link.symlink_to(built.llvm_bin / ('llvm-' + name))
+    return folder
+
 
 def run_logged(command: list[str], cwd: Path, environment: dict[str, str]) -> None:
     print('+ ' + shlex.join(command), flush=True)
@@ -272,6 +387,7 @@ def app_environment(app: App, built: Built, content: Path) -> dict[str, str]:
         result[name] = maps
     if built.system != 'windows':
         result['GUI_FORMS_LLVM_RUNTIME'] = str(built.runtime)
+    result[FOLDER_VARIABLE] = str(Path(__file__).resolve().parent)
     result.update(app.environment(built))
     return result
 
@@ -310,14 +426,29 @@ def parser_of(app: App) -> argparse.ArgumentParser:
     return parser
 
 
-def write_receipt(app: App, built: Built, record: dict[str, Any], count: int) -> None:
+def deliver(products: Path, output: Path) -> list[Path]:
+    """Copy the finished packages to `output`: the files the packagers left at the top of `products`, without the
+    folders they staged and the installer scripts, which name this machine's paths."""
+    output.mkdir(parents=True, exist_ok=True)
+    result: list[Path] = [path for path in sorted(products.iterdir()) if path.is_file() and path.suffix != '.nsi']
+    path: Path
+    for path in result:
+        shutil.copy2(path, output / path.name)
+    return result
+
+
+def sdk_record(built: Built, record: dict[str, Any]) -> dict[str, Any]:
+    result: dict[str, Any] = {'target': built.target, 'tapeout': record['name'], 'tapeout_digest': record['digest'],
+                              'sources': built.commits, 'compiler': record['made_of']['compiler']}
+    return result
+
+
+def write_receipt(app: App, built: Built, record: dict[str, Any], count: int, output: Path) -> None:
     """What the packages were made from. It names no host: it may be published beside them."""
     receipt: dict[str, Any] = {
-        'application': app.name, 'revision': built.revision, 'version': built.version, 'target': built.target,
-        'tapeout': record['name'], 'tapeout_digest': record['digest'], 'gui_forms': built.commits,
-        'compiler': record['made_of']['compiler'], 'application_sources_compiled': count,
-        'toolkit_sources_compiled': 0}
-    (built.output / RECEIPT_NAME).write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+        'application': app.name, 'revision': built.revision, 'version': built.version,
+        **sdk_record(built, record), 'application_sources_compiled': count, 'toolkit_sources_compiled': 0}
+    (output / RECEIPT_NAME).write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n', encoding='utf-8')
 
 
 def build(app: App, arguments: argparse.Namespace) -> None:
@@ -338,18 +469,22 @@ def build(app: App, arguments: argparse.Namespace) -> None:
     built: Built = Built(
         arguments, app.root, arguments.target,
         (arguments.build or app.root / '.build/in-house' / arguments.target).resolve(),
-        (arguments.output or app.root / 'dist' / arguments.target).resolve(), version, content / tapeout.SDK_NAME,
+        (arguments.build or app.root / '.build/in-house' / arguments.target).resolve() / app.products, version, content / tapeout.SDK_NAME,
         content / tapeout.RUNTIME_NAME, tools, config.llvm / 'bin', settings.sysroot, dict(record['source']),
-        tapeout.git(app.root, 'rev-parse', 'HEAD'))
+        tapeout.git(app.root, 'rev-parse', 'HEAD'), config.sources)
     fresh_build(built.build, spec.name)
     toolchain: Path = built.build / TOOLCHAIN_FILE
     toolchain.write_text(toolchain_text(built.target, content, built.llvm_bin, built.sysroot), encoding='utf-8')
+    (built.build / SDK_RECORD_NAME).write_text(json.dumps(sdk_record(built, record), indent=2, sort_keys=True) + '\n',
+                                               encoding='utf-8')
     environment: dict[str, str] = app_environment(app, built, content)
     sdk: str = built.sdk.as_posix()
     run_logged(['cmake', '-S', str(app.root), '-B', str(built.build), '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
                 '-DCMAKE_TOOLCHAIN_FILE=' + toolchain.as_posix(), '-DCMAKE_PREFIX_PATH=' + sdk,
                 '-DGUIForms_DIR=' + sdk + '/lib/cmake/GUIForms', '-DGUI_FORMS_STX_PREFIX=' + sdk,
                 '-DGUI_FORMS_HOST_TOOLS_DIR=' + ';'.join([tools.as_posix(), *host_tools_of(arguments)]),
+                # A shipped Linux program carries no run path, and cross hosts have no tool to remove one.
+                *(['-DCMAKE_SKIP_RPATH=ON'] if built.system == 'linux' else []),
                 *app.options(built)], app.root, environment)
     check_linked(built.build, content)
     if built.system == 'macos':
@@ -360,12 +495,19 @@ def build(app: App, arguments: argparse.Namespace) -> None:
     print(f'{app.name}: {count} of its own sources compiled, none of GUI.Forms, stx or STXlib', flush=True)
     if arguments.no_package:
         return
-    built.output.mkdir(parents=True, exist_ok=True)
+    if built.output.exists():
+        shutil.rmtree(built.output)
+    built.output.mkdir()
+    if built.system != 'macos':
+        environment['PATH'] = str(binary_tools(built)) + os.pathsep + environment['PATH']
     command: list[str]
     for command in app.package(built):
         run_logged(command, app.root, environment)
-    write_receipt(app, built, record, count)
-    print(f'{app.name}: packages in {built.output}', flush=True)
+    output: Path = (arguments.output or app.root / 'dist' / built.target).resolve()
+    if not deliver(built.output, output):
+        raise TapeoutError(f'the packagers left nothing in {built.output}')
+    write_receipt(app, built, record, count, output)
+    print(f'{app.name}: packages in {output}', flush=True)
 
 
 def host_tools_of(arguments: argparse.Namespace) -> list[str]:
@@ -374,11 +516,15 @@ def host_tools_of(arguments: argparse.Namespace) -> list[str]:
     return result
 
 
-def main(app: App, argv: list[str] | None = None) -> int:
-    arguments: argparse.Namespace = parser_of(app).parse_args(argv)
+def main_with(app: App, arguments: argparse.Namespace) -> int:
+    """build() with its errors printed: for a script that makes its arguments itself, as one of two stages does."""
     try:
         build(app, arguments)
-    except (TapeoutError, StoreError, subprocess.CalledProcessError, RuntimeError) as error:
+    except (TapeoutError, StoreError, OSError, subprocess.CalledProcessError, RuntimeError) as error:
         print(f'{app.name}: {error}', file=sys.stderr)
         return 1
     return 0
+
+
+def main(app: App, argv: list[str] | None = None) -> int:
+    return main_with(app, parser_of(app).parse_args(argv))

@@ -603,6 +603,64 @@ class CompiledTests(Scratch):
             tapeout_app.check_linked(build, self.root / 'entry')
 
 
+class LinuxNeedsTests(Scratch):
+    """A Linux package's dependencies, read from the program and its sysroot on any host."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.libraries: Path = self.root / 'usr/lib/aarch64-linux-gnu'
+        self.libraries.mkdir(parents=True)
+        name: str
+        for name in ('libc.so.6', 'libm.so.6', 'libX11.so.6', 'libatk-1.0.so.0', 'libssl.so.3'):
+            (self.libraries / name).write_text('', encoding='utf-8')
+        (self.root / 'sysroot.json').write_text(json.dumps({'packages': [
+            'libc6 2.39', 'libx11-6:arm64 2:1.8', 'libatk1.0-0t64 2.52', 'libssl3t64 3']}), encoding='utf-8')
+
+    def depends(self, *names: str) -> str:
+        return tapeout_app.debian_depends([(list(names), '2.9'), (['libm.so.6'], '2.38')], 'linux-arm64', self.root)
+
+    def test_each_library_is_its_package_and_glibc_has_its_version(self) -> None:
+        self.assertEqual(self.depends('libX11.so.6', 'libatk-1.0.so.0', 'libc.so.6'),
+                         'libatk1.0-0t64 | libatk1.0-0, libc6 (>= 2.38), libx11-6')
+
+    def test_a_library_no_one_answers_for_is_refused(self) -> None:
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'libssl.so.3 is not a library of the system'):
+            self.depends('libssl.so.3')
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'has no libXi.so.6 of libxi6'):
+            self.depends('libXi.so.6')
+
+    def program(self, machine: int) -> Path:
+        path: Path = self.root / 'program'
+        path.write_bytes(b'\x7fELF' + bytes(14) + machine.to_bytes(2, 'little'))
+        return path
+
+    def test_a_program_of_another_architecture_is_refused(self) -> None:
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'not a program for linux-arm64'):
+            tapeout_app.linux_needs(self.program(0x3E), 'linux-arm64')
+
+    def test_the_listing_is_read(self) -> None:
+        listing: str = (' 0x01 (NEEDED)  Shared library: [libc.so.6]\n 0x01 (NEEDED)  Shared library: [libm.so.6]\n'
+                        '  0x0010:   Name: GLIBC_2.9  Flags: none  Version: 3\n  0x0020:   Name: GLIBC_2.38  Flags: none\n')
+        done: subprocess.CompletedProcess[str] = subprocess.CompletedProcess([], 0, listing, '')
+        with mock.patch.object(tapeout_app.subprocess, 'run', return_value=done):
+            self.assertEqual(tapeout_app.linux_needs(self.program(0xB7), 'linux-arm64'),
+                             (['libc.so.6', 'libm.so.6'], '2.38'))
+        done.stdout += ' 0x1d (RUNPATH)  Library runpath: [/build/lib]\n'
+        with mock.patch.object(tapeout_app.subprocess, 'run', return_value=done), \
+                self.assertRaisesRegex(tapeout.TapeoutError, 'run path'):
+            tapeout_app.linux_needs(self.program(0xB7), 'linux-arm64')
+
+
+class CheckoutTests(Workspace):
+    def test_the_checkout_is_at_the_entrys_commit_whatever_the_clone_is_at(self) -> None:
+        commit_files(self.root / 'sources/gui_forms', {'later': ''})
+        built: Any = mock.Mock(commits={'gui_forms': self.gui_forms}, sources={'gui_forms': self.root / 'sources/gui_forms'})
+        folder: Path = tapeout_app.place_checkout(built, 'gui_forms', self.root / 'docs')
+        self.assertEqual(tapeout.git(folder, 'rev-parse', 'HEAD'), self.gui_forms)
+        self.assertFalse((folder / 'later').exists())
+        self.assertEqual(tapeout_app.place_checkout(built, 'gui_forms', folder), folder)
+
+
 class MacosTests(Scratch):
     """A macOS application against the shared SDK: each condition it must meet, broken in turn."""
 

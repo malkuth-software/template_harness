@@ -667,7 +667,11 @@ over.
 **An application** describes itself in a short script and calls
 `tapeout_app.main`. The build links the stored SDK, compiles the
 application's sources, runs its packager, and writes `tapeout.json` beside
-the packages. It stops when the tapeout is missing, and it fails when
+the packages. The application's script finds the module through
+`HARNESS_TAPEOUT_TOOLS`, else in a `template_harness` checkout in or beside
+the application. A Debian package's dependencies come from the program and
+the target's sysroot, so any host can work them out. The build stops when the
+tapeout is missing, and it fails when
 Ninja's log names a source of GUI.Forms, stx or STXlib. A macOS application
 is compiled on a Mac against Apple's SDK; its compiler, C++ runtime,
 deployment target and macOS SDK version must match what the entry records.
