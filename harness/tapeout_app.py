@@ -1,0 +1,384 @@
+"""An application's in-house build over a tapeout (tapeout.py): link GUI.Forms as it was stored, compile the
+application's own sources, package with the application's own packager.
+
+An application keeps a short script that describes itself and calls main():
+
+    import tapeout_app
+    APP = tapeout_app.App(name='example', root=ROOT, targets=('example',), options=configure_options,
+                          package=package_commands)
+    raise SystemExit(tapeout_app.main(APP))
+
+The build stops when there is no tapeout for the application's GUI.Forms pin,
+and never makes one. It fails when Ninja's log shows that a source of
+GUI.Forms, stx or STXlib was compiled, whatever a cache made of it. What an
+installed SDK gives a program to compile as its own (share/GUIForms: the
+program's allocator and its link page) is the program's.
+
+A macOS application is compiled on a Mac against Apple's SDK, linked to the
+shared macOS SDK, which is not. The build refuses to go on unless the
+compiler, the C++ runtime, the deployment target and the macOS SDK's major
+version are the ones the entry records or the harness pins. Its objects stay
+in the build directory: only the finished package goes further.
+"""
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable
+from dataclasses import dataclass, field
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+from typing import Any
+
+import macos_sdk
+import tapeout
+from tapeout import TapeoutError
+from tapeout_store import StoreError, read_record
+
+MARKER_NAME: str = 'tapeout-entry.txt'
+TOOLCHAIN_FILE: str = 'tapeout-toolchain.cmake'
+RECEIPT_NAME: str = 'tapeout.json'
+MACOS_SDK_MAJOR: str = '15'
+# What a toolkit checkout has at its root, and an installed SDK does not.
+TOOLKIT_ROOTS: tuple[tuple[str, ...], ...] = (('CMakeLists.txt', 'include/gui_forms'), ('CMakeLists.txt', 'include/stxlib'),
+                                              ('stxlib.lock', 'stx_zlib'))
+FETCHED_TOOLKIT: tuple[str, ...] = ('gui_forms', 'stx')
+
+
+@dataclass(frozen=True)
+class Built:
+    """What an application's own functions are given: the paths and settings of this build."""
+    arguments: argparse.Namespace
+    root: Path
+    target: str
+    build: Path
+    output: Path
+    version: str
+    sdk: Path
+    runtime: Path
+    tools: Path
+    llvm_bin: Path
+    sysroot: Path | None
+    commits: dict[str, str]
+    revision: str
+
+    @property
+    def system(self) -> str:
+        return tapeout.system_of(self.target)
+
+    @property
+    def arch(self) -> str:
+        return self.target.partition('-')[2]
+
+
+def nothing(built: Built) -> list[Any]:
+    """The default of App's functions: an application that adds nothing there."""
+    return []
+
+
+@dataclass(frozen=True)
+class App:
+    """An application: its checkout, the CMake targets it ships, and its own configure options, package commands
+    and arguments. `platforms` are the targets it is released for."""
+    name: str
+    root: Path
+    targets: tuple[str, ...]
+    options: Callable[[Built], list[str]] = nothing
+    package: Callable[[Built], list[list[str]]] = nothing
+    arguments: Callable[[argparse.ArgumentParser], None] | None = None
+    version: Callable[[], str] | None = None
+    platforms: tuple[str, ...] = ('linux-x64', 'linux-arm64', 'macos-arm64', 'windows-x64')
+    environment: Callable[[Built], dict[str, str]] = field(default=lambda built: {})
+
+
+# --- the toolchain ------------------------------------------------------------------------
+
+def cmake_set(name: str, value: str) -> str:
+    return f'set({name} [==[{value}]==])'
+
+
+def toolchain_text(target: str, content: Path, llvm_bin: Path, sysroot: Path | None) -> str:
+    """The toolchain file of an application's build: the entry's own files with the settings they read.
+
+    It is read again by every try_compile, so the settings are in the file and not on the command line."""
+    system: str = tapeout.system_of(target)
+    arch: str = target.partition('-')[2]
+    runtime: Path = content / tapeout.RUNTIME_NAME
+    files: Path = content / tapeout.TOOLCHAIN_NAME / 'gui_forms/cmake'
+    lines: list[str] = ['# Written by tapeout_app.py; the entry it names is in ' + MARKER_NAME + '.']
+    route: Path
+    if system == 'windows':
+        route = files / 'llvm-windows-msvc.cmake'
+        lines += ['set(CMAKE_SYSTEM_NAME Windows)',
+                  'set(CMAKE_SYSTEM_PROCESSOR ' + ('ARM64' if arch == 'arm64' else 'AMD64') + ')',
+                  cmake_set('GUI_FORMS_WINDOWS_ARCH', arch), cmake_set('GUI_FORMS_MSVC_RUNTIME', 'OWN'),
+                  cmake_set('GUI_FORMS_OWN_RUNTIME_SOURCE', (runtime / 'stxlib').as_posix()),
+                  cmake_set('GUI_FORMS_OWN_RUNTIME_PREFIX', (runtime / 'own-runtime').as_posix()),
+                  cmake_set('GUI_FORMS_LIBCXX_PREFIX', (runtime / 'libcxx').as_posix())]
+        variable: str
+        program: str
+        for variable, program in (('_gf_clang', 'clang'), ('_gf_clangxx', 'clang++'), ('_gf_lld_link', 'lld-link')):
+            lines.append(f'set({variable} [==[{(llvm_bin / program).as_posix()}]==] CACHE FILEPATH "LLVM {program}")')
+    else:
+        lines += [f'set(ENV{{GUI_FORMS_LLVM_RUNTIME}} [==[{runtime.as_posix()}]==])',
+                  f'set(ENV{{HARNESS_LLVM_RUNTIME}} [==[{runtime.as_posix()}]==])']
+        if system == 'linux':
+            route = files / 'llvm-linux.cmake'
+            lines += [cmake_set('GUI_FORMS_LINUX_TARGET', arch), cmake_set('GUI_FORMS_LINUX_SYSROOT', str(sysroot))]
+        else:
+            route = content / tapeout.SDK_NAME / 'lib/cmake/GUIForms/llvm.cmake'
+    lines += [f'include([==[{route.as_posix()}]==])',
+              '# The harness toolchain file\'s name for the same fact, which an application may read.',
+              'set(HARNESS_STATIC_CXX_RUNTIME ${GUI_FORMS_STATIC_CXX_RUNTIME})']
+    return '\n'.join(lines) + '\n'
+
+
+# --- what the build compiled ------------------------------------------------------------------
+
+def toolkit_root(source: Path) -> Path | None:
+    """The toolkit checkout a source file lies in, or None: one of TOOLKIT_ROOTS, or a FetchContent copy."""
+    folder: Path
+    for folder in source.parents:
+        if folder.parent.name == '_deps' and folder.name.startswith(FETCHED_TOOLKIT):
+            return folder
+        names: tuple[str, ...]
+        for names in TOOLKIT_ROOTS:
+            if all((folder / name).exists() for name in names):
+                return folder
+    return None
+
+
+def logged_outputs(log: Path) -> set[str]:
+    """The outputs of a .ninja_log: tab-separated start, end, mtime, output, command hash."""
+    result: set[str] = set()
+    line: str
+    for line in log.read_text(encoding='utf-8', errors='replace').splitlines():
+        parts: list[str] = line.split('\t')
+        if len(parts) >= 5:
+            result.add(parts[3])
+    return result
+
+
+def compile_commands(tree: Path) -> list[dict[str, str]]:
+    listing: str = subprocess.run(['ninja', '-C', str(tree), '-t', 'compdb'], check=True, capture_output=True,
+                                  text=True).stdout
+    result: list[dict[str, str]] = json.loads(listing)
+    return result
+
+
+def compiled_sources(entries: list[dict[str, str]], outputs: set[str]) -> list[Path]:
+    """The sources a tree compiled: a compile command whose output is in Ninja's log."""
+    result: set[Path] = set()
+    entry: dict[str, str]
+    for entry in entries:
+        if entry.get('output') not in outputs or not entry['output'].endswith(('.o', '.obj', '.pch', '.gch')):
+            continue
+        result.add(Path(os.path.normpath(Path(entry['directory']) / entry['file'])))
+    return sorted(result)
+
+
+def check_compiled(build: Path, commands: Callable[[Path], list[dict[str, str]]] = compile_commands) -> int:
+    """How many sources the build compiled; TapeoutError when one of them is the toolkit's.
+
+    Every Ninja log below the build is read, so a nested build is not missed."""
+    logs: list[Path] = sorted(build.rglob('.ninja_log'))
+    if not logs:
+        raise TapeoutError(f'{build} has no .ninja_log, so what it compiled is unknown')
+    count: int = 0
+    found: list[str] = []
+    log: Path
+    for log in logs:
+        source: Path
+        for source in compiled_sources(commands(log.parent), logged_outputs(log)):
+            count += 1
+            if toolkit_root(source) is not None:
+                found.append(str(source))
+    if found:
+        raise TapeoutError(f'the build compiled {len(found)} toolkit sources, which the tapeout already holds: '
+                           + ', '.join(found[:5]))
+    return count
+
+
+def cache_values(build: Path) -> dict[str, str]:
+    result: dict[str, str] = {}
+    line: str
+    for line in (build / 'CMakeCache.txt').read_text(encoding='utf-8', errors='replace').splitlines():
+        name: str
+        separator: str
+        value: str
+        name, separator, value = line.partition('=')
+        if separator and not line.startswith(('#', '//')):
+            result[name.partition(':')[0]] = value
+    return result
+
+
+def check_linked(build: Path, content: Path) -> None:
+    """The configure found GUI.Forms in the entry and nowhere else."""
+    found: str = cache_values(build).get('GUIForms_DIR', '')
+    if not found or not Path(found).resolve().is_relative_to(content.resolve()):
+        raise TapeoutError(f'the build took GUI.Forms from {found or "its own tree"}, not from the tapeout {content}')
+
+
+def check_macos(build: Path, content: Path, record: dict[str, Any], compiler: dict[str, str],
+                commands: Callable[[Path], list[dict[str, str]]] = compile_commands) -> None:
+    """Hold a macOS application's configure to what the entry records and the harness pins."""
+    made_of: dict[str, Any] = record['made_of']
+    problems: list[str] = []
+    if compiler != made_of['compiler']:
+        problems.append(f'the compiler is {compiler}, the SDK was built with {made_of["compiler"]}')
+    values: dict[str, str] = cache_values(build)
+    minimum: str = values.get('CMAKE_OSX_DEPLOYMENT_TARGET', '')
+    if minimum != made_of['minimum_system']:
+        problems.append(f'the deployment target is {minimum or "not set"}, the SDK\'s is {made_of["minimum_system"]}')
+    sysroot: str = values.get('CMAKE_OSX_SYSROOT', '')
+    version: str = macos_sdk.sdk_version(Path(sysroot)) if sysroot else ''
+    if version.partition('.')[0] != MACOS_SDK_MAJOR:
+        problems.append(f'the macOS SDK is {version or "not set"}, and the pinned one is {MACOS_SDK_MAJOR}.x')
+    headers: str = str(content / tapeout.RUNTIME_NAME / 'include/c++/v1')
+    entry: dict[str, str]
+    for entry in commands(build):
+        if not entry['file'].endswith(('.cpp', '.cc', '.cxx', '.mm')) or not entry['output'].endswith('.o'):
+            continue
+        if headers not in entry['command']:
+            problems.append(f'{entry["file"]} is not compiled with the entry\'s libc++ ({headers})')
+            break
+    if problems:
+        raise TapeoutError('this build does not match its SDK: ' + '; '.join(problems))
+
+
+# --- the build ------------------------------------------------------------------------------------
+
+def run_logged(command: list[str], cwd: Path, environment: dict[str, str]) -> None:
+    print('+ ' + shlex.join(command), flush=True)
+    completed: subprocess.CompletedProcess[bytes] = subprocess.run(command, cwd=cwd, env=environment, check=False)
+    if completed.returncode != 0:
+        raise TapeoutError(f'{Path(command[0]).name} failed with exit status {completed.returncode}')
+
+
+def app_environment(app: App, built: Built, content: Path) -> dict[str, str]:
+    """The caller's environment less what would reach the compile, the pinned compiler first on PATH, and this
+    machine's folders mapped out of __FILE__ and debug paths."""
+    result: dict[str, str] = {name: value for name, value in os.environ.items()
+                              if tapeout.BUILD_VARIABLES.fullmatch(name) is None or name in tapeout.KEPT_VARIABLES}
+    result['PATH'] = str(built.llvm_bin) + os.pathsep + result.get('PATH', '')
+    maps: str = ' '.join(f'-ffile-prefix-map={folder.as_posix()}={name}'
+                         for folder, name in ((app.root, app.name), (built.build, 'build'), (content, 'tapeout')))
+    name: str
+    for name in ('CFLAGS', 'CXXFLAGS', 'OBJCFLAGS', 'OBJCXXFLAGS'):
+        result[name] = maps
+    if built.system != 'windows':
+        result['GUI_FORMS_LLVM_RUNTIME'] = str(built.runtime)
+    result.update(app.environment(built))
+    return result
+
+
+def fresh_build(build: Path, name: str) -> None:
+    """Empty a build directory this tool made for another entry; refuse one it did not make."""
+    marker: Path = build / MARKER_NAME
+    if build.exists() and any(build.iterdir()):
+        if not marker.is_file():
+            raise TapeoutError(f'{build} holds something this tool did not make; name another --build')
+        if marker.read_text(encoding='utf-8').strip() == name:
+            return
+        shutil.rmtree(build)
+    build.mkdir(parents=True, exist_ok=True)
+    marker.write_text(name + '\n', encoding='utf-8')
+
+
+def refuse_platform(app: App, target: str) -> None:
+    if target not in app.platforms:
+        raise TapeoutError(f'{app.name} is not released for {target}; its platforms are ' + ', '.join(app.platforms))
+    if tapeout.system_of(target) == 'macos' and tapeout.system_of(tapeout.host_label()) != 'macos':
+        raise TapeoutError(f"{app.name} for macOS is compiled and packaged on a Mac: it uses Apple's SDK and codesign")
+
+
+def parser_of(app: App) -> argparse.ArgumentParser:
+    parser: argparse.ArgumentParser = argparse.ArgumentParser(
+        description=f'Build and package {app.name} over the stored GUI.Forms tapeout.')
+    parser.add_argument('--target', choices=app.platforms, default=tapeout.host_label())
+    parser.add_argument('--build', type=Path, help='the build directory (default .build/in-house/<target>)')
+    parser.add_argument('--output', type=Path, help='where the packages go (default dist/<target>)')
+    parser.add_argument('--version', default='', help="the release version (default: the application's own)")
+    parser.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
+    parser.add_argument('--no-package', action='store_true', help='stop after the build and its checks')
+    if app.arguments is not None:
+        app.arguments(parser)
+    return parser
+
+
+def write_receipt(app: App, built: Built, record: dict[str, Any], count: int) -> None:
+    """What the packages were made from. It names no host: it may be published beside them."""
+    receipt: dict[str, Any] = {
+        'application': app.name, 'revision': built.revision, 'version': built.version, 'target': built.target,
+        'tapeout': record['name'], 'tapeout_digest': record['digest'], 'gui_forms': built.commits,
+        'compiler': record['made_of']['compiler'], 'application_sources_compiled': count,
+        'toolkit_sources_compiled': 0}
+    (built.output / RECEIPT_NAME).write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n', encoding='utf-8')
+
+
+def build(app: App, arguments: argparse.Namespace) -> None:
+    refuse_platform(app, arguments.target)
+    if not arguments.no_package:
+        changes: str = tapeout.git(app.root, 'status', '--porcelain', '--untracked-files=no')
+        if changes:
+            raise TapeoutError(f'{app.root} has changes to tracked files; a package is made from a commit:\n{changes}')
+    config: tapeout.Config = tapeout.load_config(tapeout.config_path())
+    pins: tapeout.Pins = tapeout.pins_of(config, tapeout.app_pin(app.root))
+    options: tapeout.Options = tapeout.Options(arguments.jobs, may_build=False)
+    spec: tapeout.Spec = tapeout.spec_of(config, 'sdk', arguments.target, pins)
+    content: Path = tapeout.ensure(config, spec, options)
+    tools: Path = tapeout.ensure(config, tapeout.spec_of(config, 'tools', tapeout.host_label(), pins), options)
+    record: dict[str, Any] = read_record(content.parent)
+    settings: tapeout.TargetConfig = config.targets.get(arguments.target, tapeout.TargetConfig('', None, None))
+    version: str = arguments.version or (app.version() if app.version is not None else '')
+    built: Built = Built(
+        arguments, app.root, arguments.target,
+        (arguments.build or app.root / '.build/in-house' / arguments.target).resolve(),
+        (arguments.output or app.root / 'dist' / arguments.target).resolve(), version, content / tapeout.SDK_NAME,
+        content / tapeout.RUNTIME_NAME, tools, config.llvm / 'bin', settings.sysroot, dict(record['source']),
+        tapeout.git(app.root, 'rev-parse', 'HEAD'))
+    fresh_build(built.build, spec.name)
+    toolchain: Path = built.build / TOOLCHAIN_FILE
+    toolchain.write_text(toolchain_text(built.target, content, built.llvm_bin, built.sysroot), encoding='utf-8')
+    environment: dict[str, str] = app_environment(app, built, content)
+    sdk: str = built.sdk.as_posix()
+    run_logged(['cmake', '-S', str(app.root), '-B', str(built.build), '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+                '-DCMAKE_TOOLCHAIN_FILE=' + toolchain.as_posix(), '-DCMAKE_PREFIX_PATH=' + sdk,
+                '-DGUIForms_DIR=' + sdk + '/lib/cmake/GUIForms', '-DGUI_FORMS_STX_PREFIX=' + sdk,
+                '-DGUI_FORMS_HOST_TOOLS_DIR=' + ';'.join([tools.as_posix(), *host_tools_of(arguments)]),
+                *app.options(built)], app.root, environment)
+    check_linked(built.build, content)
+    if built.system == 'macos':
+        check_macos(built.build, content, record, tapeout.compiler_identity(config.llvm))
+    run_logged(['cmake', '--build', str(built.build), '--parallel', str(arguments.jobs), '--target', *app.targets],
+               app.root, environment)
+    count: int = check_compiled(built.build)
+    print(f'{app.name}: {count} of its own sources compiled, none of GUI.Forms, stx or STXlib', flush=True)
+    if arguments.no_package:
+        return
+    built.output.mkdir(parents=True, exist_ok=True)
+    command: list[str]
+    for command in app.package(built):
+        run_logged(command, app.root, environment)
+    write_receipt(app, built, record, count)
+    print(f'{app.name}: packages in {built.output}', flush=True)
+
+
+def host_tools_of(arguments: argparse.Namespace) -> list[str]:
+    """More folders of build-time tools, for an application that makes its own (its script sets `host_tools`)."""
+    result: list[str] = [Path(folder).as_posix() for folder in getattr(arguments, 'host_tools', None) or []]
+    return result
+
+
+def main(app: App, argv: list[str] | None = None) -> int:
+    arguments: argparse.Namespace = parser_of(app).parse_args(argv)
+    try:
+        build(app, arguments)
+    except (TapeoutError, StoreError, subprocess.CalledProcessError, RuntimeError) as error:
+        print(f'{app.name}: {error}', file=sys.stderr)
+        return 1
+    return 0

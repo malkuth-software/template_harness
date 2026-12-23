@@ -1,0 +1,634 @@
+"""Unit tests for tapeout.py, tapeout_store.py and tapeout_app.py: local repositories stand in for the sources, a
+function for the build and a shell for ssh (no network, no compiler)."""
+from __future__ import annotations
+from dataclasses import replace
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+from typing import Any
+import unittest
+from unittest import mock
+
+import harness_testing
+import tapeout
+import tapeout_app
+from tapeout_store import (CONTENT_NAME, RECORD_NAME, Client, Store, StoreError, pack, problems_of, read_record,
+                           split_location, write_record)
+
+NAME: str = 'sdk-linux-x64-' + 'a' * 24
+OTHER: str = 'sdk-linux-x64-' + 'b' * 24
+TOOLS: str = 'tools-macos-arm64-' + 'c' * 24
+QUICK: tapeout.Options = tapeout.Options(1, stale=5.0, beat=0.05, wait=0.02)
+
+
+def make_entry(folder: Path, name: str, apple_sdk: Any = False, text: str = 'archive') -> Path:
+    """A finished entry directory with a program, a nested file and a link."""
+    content: Path = folder / CONTENT_NAME
+    (content / 'lib').mkdir(parents=True)
+    (content / 'lib/libx.a').write_text(text, encoding='utf-8')
+    (content / 'tool').write_text('#!/bin/sh\n', encoding='utf-8')
+    (content / 'tool').chmod(0o755)
+    (content / 'lib/liby.a').symlink_to('libx.a')
+    (content / tapeout.GENERATED_NAME).write_text(json.dumps({'schema': 1, 'files': {'form.hpp': text}}),
+                                                  encoding='utf-8')
+    fields: dict[str, Any] = {'name': name, 'part': name.partition('-')[0], 'target': 'linux-x64', 'built_by': 'one',
+                              'finished': 1.0, 'source': {'gui_forms': 'f' * 40}}
+    if apple_sdk is not None:
+        fields['apple_sdk'] = apple_sdk
+    write_record(folder, fields)
+    return folder
+
+
+def packed(entry: Path) -> io.BytesIO:
+    stream: io.BytesIO = io.BytesIO()
+    pack(entry, stream)
+    stream.seek(0)
+    return stream
+
+
+class Scratch(unittest.TestCase):
+    def setUp(self) -> None:
+        directory: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root: Path = Path(directory.name).resolve()
+        self.store: Store = Store(self.root / 'store')
+
+    def age(self, name: str, seconds: float) -> None:
+        """Make the claim on name look last heard from that long ago."""
+        then: float = time.time() - seconds
+        os.utime(self.store.claim_file(name), (then, then))
+
+
+class ClaimTests(Scratch):
+    def test_one_host_holds_a_claim_and_the_next_learns_who(self) -> None:
+        self.assertEqual(self.store.claim(NAME, 'one', 60)['state'], 'claimed')
+        second: dict[str, Any] = self.store.claim(NAME, 'two', 60)
+        self.assertEqual((second['state'], second['host']), ('held', 'one'))
+        self.assertAlmostEqual(second['started'], time.time(), delta=30)
+
+    def test_a_claim_not_heard_from_is_taken_over_and_its_holder_can_do_nothing_more(self) -> None:
+        first: str = self.store.claim(NAME, 'one', 60)['token']
+        self.age(NAME, 61)
+        second: dict[str, Any] = self.store.claim(NAME, 'two', 60)
+        self.assertEqual((second['state'], second['took_over']), ('claimed', 'one'))
+        self.assertEqual(self.store.beat(NAME, first), {'state': 'lost'})
+        self.assertEqual(self.store.release(NAME, first), {'state': 'lost'})
+        entry: Path = make_entry(self.root / 'late', NAME)
+        self.assertEqual(self.store.publish(NAME, first, packed(entry)), {'state': 'lost'})
+        self.assertIsNone(self.store.record(NAME))
+        self.assertEqual(self.store.publish(NAME, second['token'], packed(entry)), {'state': 'published'})
+
+    def test_a_beat_keeps_a_claim_and_a_release_gives_it_up(self) -> None:
+        token: str = self.store.claim(NAME, 'one', 60)['token']
+        self.age(NAME, 59)
+        self.store.beat(NAME, token)
+        self.assertLess(self.store.read_claim(NAME)['age'], 30)
+        self.store.release(NAME, token)
+        self.assertEqual(self.store.claim(NAME, 'two', 60)['took_over'], None)
+
+    def test_an_unreadable_claim_or_one_from_the_future_does_not_hold_for_ever(self) -> None:
+        self.store.claim(NAME, 'one', 60)
+        self.age(NAME, -3600)
+        self.assertEqual(self.store.claim(NAME, 'two', 60)['state'], 'claimed')
+        self.store.claim_file(NAME).write_text('{', encoding='utf-8')
+        self.assertEqual(self.store.claim(NAME, 'three', 60)['state'], 'claimed')
+
+    def test_two_processes_never_both_get_a_claim(self) -> None:
+        script: str = ('import sys, pathlib; sys.path.insert(0, sys.argv[1]); import tapeout_store as s; '
+                       'print(s.Store(pathlib.Path(sys.argv[2])).claim(sys.argv[3], sys.argv[4], 60)["state"])')
+        processes: list[subprocess.Popen[str]] = [
+            subprocess.Popen([sys.executable, '-B', '-c', script, str(harness_testing.HARNESS), str(self.store.root),
+                              NAME, f'host{index}'], stdout=subprocess.PIPE, text=True) for index in range(6)]
+        states: list[str] = [process.communicate()[0].strip() for process in processes]
+        self.assertEqual(sorted(states), ['claimed'] + ['held'] * 5)
+
+
+class EntryTests(Scratch):
+    def publish(self, name: str = NAME, **fields: Any) -> None:
+        token: str = self.store.claim(name, 'one', 60)['token']
+        entry: Path = make_entry(self.root / ('made-' + name), name, **fields)
+        self.assertEqual(self.store.publish(name, token, packed(entry)), {'state': 'published'})
+
+    def test_what_is_published_is_what_was_built(self) -> None:
+        self.publish()
+        self.assertEqual(problems_of(self.store.entry(NAME), NAME), [])
+        self.assertEqual(self.store.claim(NAME, 'two', 60), {'state': 'entry'})
+        content: Path = self.store.entry(NAME) / CONTENT_NAME
+        self.assertTrue((content / 'tool').stat().st_mode & 0o100)
+        self.assertEqual(os.readlink(content / 'lib/liby.a'), 'libx.a')
+
+    def test_a_transfer_that_breaks_off_leaves_no_entry(self) -> None:
+        token: str = self.store.claim(NAME, 'one', 60)['token']
+        whole: bytes = packed(make_entry(self.root / 'made', NAME)).getvalue()
+        length: int
+        for length in (0, 700, len(whole) // 2):
+            with self.subTest(length=length), self.assertRaises(StoreError):
+                self.store.publish(NAME, token, io.BytesIO(whole[:length]))
+            self.assertIsNone(self.store.record(NAME))
+            self.assertEqual(list((self.store.root / 'incoming').glob('*')), [])
+
+    def test_a_directory_without_its_whole_record_is_no_entry_and_gives_way(self) -> None:
+        self.publish()
+        record: Path = self.store.entry(NAME) / RECORD_NAME
+        text: str = record.read_text(encoding='utf-8')
+        damaged: str
+        for damaged in ('', text[:100], text.replace('"built_by": "one"', '"built_by": "two"')):
+            with self.subTest(length=len(damaged)):
+                record.write_text(damaged, encoding='utf-8')
+                self.assertIsNone(self.store.record(NAME))
+        token: str = self.store.claim(NAME, 'two', 60)['token']
+        again: Path = make_entry(self.root / 'again', NAME)
+        self.assertEqual(self.store.publish(NAME, token, packed(again)), {'state': 'published'})
+        self.assertEqual(problems_of(self.store.entry(NAME), NAME), [])
+
+    def test_every_kind_of_damage_is_named(self) -> None:
+        def change(content: Path) -> None:
+            (content / 'lib/libx.a').write_text('Archive', encoding='utf-8')
+
+        def remove(content: Path) -> None:
+            (content / 'tool').unlink()
+
+        def add(content: Path) -> None:
+            (content / 'extra').write_text('', encoding='utf-8')
+
+        def redirect(content: Path) -> None:
+            (content / 'lib/liby.a').unlink()
+            (content / 'lib/liby.a').symlink_to('../tool')
+
+        for damage, expected in ((change, 'lib/libx.a differs'), (remove, 'tool is missing'),
+                                 (add, 'extra is not in the record'), (redirect, 'lib/liby.a differs')):
+            with self.subTest(damage=damage.__name__):
+                entry: Path = make_entry(self.root / damage.__name__, NAME)
+                damage(entry / CONTENT_NAME)
+                self.assertIn(expected, '; '.join(problems_of(entry, NAME)))
+                token: str = self.store.claim(NAME, 'one', 0)['token']
+                with self.assertRaisesRegex(StoreError, 'arrived damaged'):
+                    self.store.publish(NAME, token, packed(entry))
+
+    def test_a_link_out_of_the_entry_is_refused(self) -> None:
+        entry: Path = make_entry(self.root / 'made', NAME)
+        (entry / CONTENT_NAME / 'out').symlink_to('/etc/hosts')
+        with self.assertRaisesRegex(StoreError, 'outside the entry'):
+            write_record(entry, {'name': NAME})
+
+    def test_the_shared_store_takes_nothing_built_against_apples_sdk(self) -> None:
+        value: Any
+        for value in (True, None):
+            with self.subTest(value=value):
+                entry: Path = make_entry(self.root / f'apple-{value}', TOOLS, apple_sdk=value)
+                token: str = self.store.claim(TOOLS, 'one', 0)['token']
+                with self.assertRaisesRegex(StoreError, "Apple's SDK"):
+                    self.store.publish(TOOLS, token, packed(entry))
+        cache: Store = Store(self.root / 'cache', shared=False)
+        token = cache.claim(TOOLS, 'one', 60)['token']
+        self.assertEqual(cache.publish(TOOLS, token, packed(entry))['state'], 'published')
+
+    def test_a_name_cannot_leave_the_store(self) -> None:
+        name: str
+        for name in ('../x', 'sdk/../../x', '', NAME + '/x'):
+            with self.subTest(name=name), self.assertRaises(StoreError):
+                self.store.claim(name, 'one', 60)
+
+    def test_sweeping_keeps_an_upload_whose_claim_lives(self) -> None:
+        token: str = self.store.claim(NAME, 'one', 60)['token']
+        live: Path = self.store.root / 'incoming' / f'{NAME}.{token}'
+        dead: Path = self.store.root / 'incoming' / (NAME + '.' + '0' * 32)
+        live.mkdir(parents=True)
+        dead.mkdir()
+        self.store.sweep()
+        self.assertEqual((live.exists(), dead.exists()), (True, False))
+
+
+@unittest.skipIf(os.name == 'nt', 'the stand-in for ssh is a shell script')
+class ClientTests(Scratch):
+    """The program sent to where the store is, over a stand-in for ssh that runs its command here."""
+
+    def client(self) -> Client:
+        shell: Path = self.root / 'ssh'
+        python: str = f'python3() {{ "{sys.executable}" "$@"; }}\n'
+        shell.write_text('#!/bin/sh\nshift\n' + python + 'eval "$1"\n', encoding='utf-8')
+        shell.chmod(0o755)
+        return Client('elsewhere:' + str(self.store.root), transport=(str(shell),))
+
+    def test_an_entry_goes_there_and_back_unchanged(self) -> None:
+        for client in (self.client(), Client(str(self.root / 'local store'))):
+            with self.subTest(location=client.location):
+                entry: Path = make_entry(self.root / ('made' + str(len(client.location))), NAME)
+                token: str = client.claim(NAME, 'one', 60)['token']
+                self.assertEqual(client.beat(NAME, token), {'state': 'claimed'})
+                self.assertEqual(client.publish(NAME, token, entry), {'state': 'published'})
+                back: Path = self.root / ('back' + str(len(client.location)))
+                back.mkdir()
+                client.fetch(NAME, back)
+                self.assertEqual(problems_of(back, NAME), [])
+                self.assertEqual(client.note(NAME, 'two', '{"files": []}'), {'state': 'noted'})
+                self.assertEqual(client.listing()['comparisons'], {NAME: {'two': {'files': []}}})
+
+    def test_a_refusal_there_is_an_error_here(self) -> None:
+        with self.assertRaisesRegex(StoreError, 'the store has no'):
+            self.client().fetch(NAME, self.root)
+
+    def test_nothing_of_apples_sdk_is_even_sent(self) -> None:
+        client: Client = self.client()
+        with mock.patch.object(client, 'run') as sent, self.assertRaisesRegex(StoreError, 'stays on this Mac'):
+            client.publish(TOOLS, '0' * 32, make_entry(self.root / 'made', TOOLS, apple_sdk=True))
+        sent.assert_not_called()
+
+    def test_locations(self) -> None:
+        self.assertEqual(split_location('build-host:/srv/store'), ('build-host', '/srv/store'))
+        self.assertEqual(split_location('/srv/store'), ('', '/srv/store'))
+        self.assertEqual(split_location('D:/store'), ('', 'D:/store'))
+        location: str
+        for location in ('-oProxyCommand=x:/srv', 'build-host:store'):
+            with self.subTest(location=location), self.assertRaises(StoreError):
+                split_location(location)
+
+
+def commit_files(checkout: Path, files: dict[str, str]) -> str:
+    if not checkout.exists():
+        checkout.mkdir(parents=True)
+        harness_testing.git(checkout, 'init', '--quiet')
+    name: str
+    for name in files:
+        (checkout / name).parent.mkdir(parents=True, exist_ok=True)
+        (checkout / name).write_text(files[name], encoding='utf-8')
+    harness_testing.git(checkout, 'add', '-A')
+    harness_testing.git(checkout, 'commit', '--quiet', '--allow-empty', '-m', 'fixture')
+    return tapeout.git(checkout, 'rev-parse', 'HEAD')
+
+
+class Workspace(Scratch):
+    """The four sources, a compiler package, a sysroot and a runtime, and hosts configured over them."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        sources: Path = self.root / 'sources'
+        self.harness: str = commit_files(sources / 'template_harness', {'harness/x': ''})
+        self.stxlib: str = commit_files(sources / 'stxlib', {'x.hpp': '1'})
+        self.stx: str = commit_files(sources / 'stx', {'stxlib.lock': self.lock('stxlib', self.stxlib)})
+        self.gui_forms: str = commit_files(sources / 'gui_forms', {
+            'stx.lock': self.lock('stx', self.stx), 'harness.lock': self.lock('harness', self.harness),
+            'tools/sdk_cross.py': ''})
+        self.llvm: Path = self.root / 'llvm'
+        self.write(self.llvm / 'toolchain.json', '{"release": "23.1.7", "patchset": "p1", "host": "one"}')
+        self.write(self.root / 'sysroot/sysroot.json', '{"packages": ["libc6 1"]}')
+        self.write(self.root / 'runtime/include/c++/v1/vector', 'v')
+        self.write(self.root / 'runtime/lib/libc++.a', 'a')
+        self.builds: list[str] = []
+
+    @staticmethod
+    def lock(table: str, commit: str) -> str:
+        return f'[{table}]\nrepository = "owner/{table}"\ncommit = "{commit}"\n'
+
+    @staticmethod
+    def write(path: Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+
+    def config(self, host: str, builder: str = 'one') -> tapeout.Config:
+        sources: dict[str, Path] = {name: self.root / 'sources' / name for name in tapeout.SOURCES}
+        settings: tapeout.TargetConfig = tapeout.TargetConfig(builder, self.root / 'sysroot', self.root / 'runtime')
+        return tapeout.Config(host, str(self.store.root), self.root / ('cache-' + host), 1 << 30, sources, self.llvm,
+                              None, None, {'linux-x64': settings, 'linux-arm64': settings})
+
+    def spec(self, config: tapeout.Config, part: str = 'sdk', target: str = 'linux-x64') -> tapeout.Spec:
+        return tapeout.spec_of(config, part, target, tapeout.pins_of(config))
+
+    def build(self, config: tapeout.Config, spec: tapeout.Spec, work: Path, jobs: int, tools: Path | None) -> Path:
+        """The stand-in for build_entry: the same bytes on every host."""
+        self.builds.append(f'{config.host} {spec.part}')
+        entry: Path = work / 'entry'
+        make_entry(entry, spec.name, apple_sdk=spec.apple_sdk)
+        record: dict[str, Any] = read_record(entry)
+        record.update(built_by=config.host, source={name: pin.commit for name, pin in spec.pins.items()},
+                      made_of=spec.fields)
+        write_record(entry, record)
+        return entry
+
+    def ensure(self, config: tapeout.Config, options: tapeout.Options = QUICK) -> Path:
+        with mock.patch.object(tapeout, 'host_label', return_value='linux-x64'):
+            return tapeout.ensure(config, self.spec(config), options, self.build)
+
+
+class KeyTests(Workspace):
+    def test_the_host_its_paths_and_its_builder_are_not_in_the_key(self) -> None:
+        one: tapeout.Spec = self.spec(self.config('one'))
+        moved: Path = self.root / 'elsewhere'
+        self.write(moved / 'toolchain.json', '{"release": "23.1.7", "patchset": "p1", "host": "two", "files": 1}')
+        two: tapeout.Spec = self.spec(replace(self.config('two', 'any'), llvm=moved))
+        self.assertEqual(one.name, two.name)
+        self.assertNotIn(str(self.root), json.dumps(one.fields))
+
+    def test_everything_that_decides_the_bytes_changes_the_key(self) -> None:
+        config: tapeout.Config = self.config('one')
+        names: list[str] = [self.spec(config).name, self.spec(config, target='linux-arm64').name,
+                            self.spec(config, part='tools').name]
+        self.write(self.llvm / 'toolchain.json', '{"release": "23.1.7", "patchset": "p2"}')
+        names.append(self.spec(config).name)
+        self.write(self.root / 'runtime/lib/libc++.a', 'b')
+        names.append(self.spec(config).name)
+        self.write(self.root / 'sysroot/sysroot.json', '{"packages": ["libc6 2"]}')
+        names.append(self.spec(config).name)
+        with mock.patch.object(tapeout, 'RECIPE', tapeout.RECIPE + 1):
+            names.append(self.spec(config).name)
+        # A new STXlib commit reaches the key through stx's pin and GUI.Forms' alone.
+        stxlib: str = commit_files(self.root / 'sources/stxlib', {'x.hpp': '2'})
+        self.assertEqual(self.spec(config).name, names[-2])
+        stx: str = commit_files(self.root / 'sources/stx', {'stxlib.lock': self.lock('stxlib', stxlib)})
+        commit_files(self.root / 'sources/gui_forms', {'stx.lock': self.lock('stx', stx)})
+        names.append(self.spec(config).name)
+        self.assertEqual(len(set(names)), len(names))
+
+    def test_another_commit_of_the_same_tree_is_the_same_entry(self) -> None:
+        before: str = self.spec(self.config('one')).name
+        commit_files(self.root / 'sources/gui_forms', {})
+        self.assertEqual(self.spec(self.config('one')).name, before)
+
+    def test_what_the_key_cannot_know_is_an_error(self) -> None:
+        config: tapeout.Config = self.config('one')
+        (self.llvm / 'toolchain.json').unlink()
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'patch set is unknown'):
+            self.spec(config)
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'fetch it there'):
+            tapeout.pins_of(config, '1' * 40)
+
+    def test_each_applications_pin_file_is_read(self) -> None:
+        for name, text in (('gui_forms.lock', f'commit = "{"1" * 40}"\n'),
+                           ('third_party/gui-forms.lock.json', json.dumps({'commit': '1' * 40})),
+                           ('ci/dependencies.json', json.dumps({'revision': '1' * 40}))):
+            with self.subTest(name=name):
+                app: Path = self.root / name.replace('/', '-')
+                self.write(app / name, text)
+                self.assertEqual(tapeout.app_pin(app), '1' * 40)
+        self.assertEqual(tapeout.app_pin(self.root), '')
+
+
+class EnsureTests(Workspace):
+    def test_the_builder_builds_once_and_every_other_host_inherits(self) -> None:
+        self.ensure(self.config('one'))
+        self.ensure(self.config('one'))
+        content: Path = self.ensure(self.config('two'))
+        self.assertEqual(self.builds, ['one tools', 'one sdk'])
+        self.assertEqual((content / 'lib/libx.a').read_text(encoding='utf-8'), 'archive')
+        self.assertFalse((self.root / 'cache-one/work' / self.spec(self.config('one')).name).exists())
+
+    def test_a_host_that_is_not_the_builder_stops_and_says_who_is(self) -> None:
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'this host does not build linux-x64: one does'):
+            self.ensure(self.config('two'))
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'names no builder'):
+            self.ensure(self.config('two', builder=''))
+        self.assertEqual(self.builds, [])
+
+    def test_an_application_never_starts_a_build(self) -> None:
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'tapeout.py ensure --part sdk --target linux-x64 first'):
+            self.ensure(self.config('one'), replace(QUICK, may_build=False))
+        self.assertEqual(self.builds, [])
+
+    def test_a_damaged_copy_is_fetched_again(self) -> None:
+        config: tapeout.Config = self.config('one')
+        content: Path = self.ensure(config)
+        (content / 'lib/libx.a').write_text('rotten', encoding='utf-8')
+        self.assertEqual((self.ensure(config) / 'lib/libx.a').read_text(encoding='utf-8'), 'archive')
+        self.assertEqual(self.builds, ['one tools', 'one sdk'])
+
+    def test_a_damaged_store_is_an_error_and_not_an_entry(self) -> None:
+        self.ensure(self.config('one'))
+        name: str = self.spec(self.config('one')).name
+        (self.store.entry(name) / CONTENT_NAME / 'lib/libx.a').write_text('rotten', encoding='utf-8')
+        with self.assertRaisesRegex(StoreError, 'lib/libx.a differs'):
+            self.ensure(self.config('two'))
+        self.assertFalse(Store(self.root / 'cache-two', shared=False).entry(name).exists())
+
+    def test_a_host_waits_for_the_one_that_is_building(self) -> None:
+        config: tapeout.Config = self.config('two', builder='any')
+        spec: tapeout.Spec = self.spec(config)
+        token: str = self.store.claim(spec.name, 'one', 60)['token']
+        waits: list[float] = []
+
+        def finish(seconds: float) -> None:
+            waits.append(seconds)
+            if len(waits) == 3:
+                entry: Path = self.build(self.config('one'), spec, self.root / 'by-one', 1, None)
+                self.store.publish(spec.name, token, packed(entry))
+
+        with mock.patch.object(tapeout.time, 'sleep', finish):
+            self.ensure(config, replace(QUICK, stale=60.0))
+        self.assertEqual(self.builds, ['one sdk'])
+        self.assertEqual(len(waits), 3)
+
+    def test_a_dead_builders_claim_is_taken_over(self) -> None:
+        config: tapeout.Config = self.config('two', builder='any')
+        name: str = self.spec(config).name
+        self.store.claim(name, 'one', 60)
+        self.age(name, 3600)
+        self.ensure(config)
+        self.assertEqual(self.builds, ['two tools', 'two sdk'])
+        self.assertEqual(self.store.record(name)['built_by'], 'two')
+
+    def test_a_failed_build_gives_its_claim_back(self) -> None:
+        config: tapeout.Config = self.config('one')
+        with mock.patch.object(self, 'build', side_effect=tapeout.TapeoutError('no')), \
+                self.assertRaisesRegex(tapeout.TapeoutError, '^no$'):
+            self.ensure(config)
+        self.assertEqual(self.store.listing()['claims'], [])
+
+    def test_a_macs_tools_stay_on_the_mac(self) -> None:
+        config: tapeout.Config = self.config('mac')
+        with mock.patch.object(tapeout, 'host_label', return_value='macos-arm64'):
+            spec: tapeout.Spec = self.spec(config, 'tools', 'macos-arm64')
+            self.assertTrue(spec.apple_sdk)
+            tapeout.ensure(config, spec, QUICK, self.build)
+            tapeout.ensure(config, spec, QUICK, self.build)
+        self.assertEqual(self.builds, ['mac tools'])
+        self.assertEqual(self.store.listing()['entries'], [])
+
+
+class CompareTests(Workspace):
+    def compare(self, text: str) -> dict[str, Any]:
+        def build(config: tapeout.Config, spec: tapeout.Spec, work: Path, jobs: int, tools: Path | None) -> Path:
+            entry: Path = self.build(config, spec, work, jobs, tools)
+            (entry / CONTENT_NAME / 'lib/libx.a').write_text(text, encoding='utf-8')
+            generated: dict[str, Any] = {'schema': 1, 'files': {'form.hpp': text}}
+            (entry / CONTENT_NAME / tapeout.GENERATED_NAME).write_text(json.dumps(generated), encoding='utf-8')
+            write_record(entry, read_record(entry) or json.loads((entry / RECORD_NAME).read_text(encoding='utf-8')))
+            return entry
+
+        config: tapeout.Config = self.config('two')
+        with mock.patch.object(tapeout, 'host_label', return_value='linux-x64'):
+            return tapeout.compare(config, self.spec(config), QUICK, build)
+
+    def test_equal_and_different_bytes(self) -> None:
+        self.ensure(self.config('one'))
+        name: str = self.spec(self.config('one')).name
+        self.assertEqual(tapeout.compare_report(name, self.compare('archive')),
+                         [f'{name}: every file is the same on two and one'])
+        found: dict[str, Any] = self.compare('other')
+        self.assertEqual((found['files'], found['generated']), (['lib/libx.a'], ['form.hpp']))
+        self.assertEqual(self.store.listing()['comparisons'][name]['two']['files'], ['lib/libx.a'])
+
+
+class PruneTests(unittest.TestCase):
+    def test_the_cache_drops_the_least_recently_used_and_a_macs_tools_last(self) -> None:
+        entries: list[dict[str, Any]] = [{'name': TOOLS, 'bytes': 10, 'used': 1}, {'name': NAME, 'bytes': 10, 'used': 3},
+                                         {'name': OTHER, 'bytes': 10, 'used': 2}]
+        self.assertEqual(tapeout.beyond_limit(entries, 30), [])
+        self.assertEqual(tapeout.beyond_limit(entries, 20), [OTHER])
+        self.assertEqual(tapeout.beyond_limit(entries, 5), [OTHER, NAME, TOOLS])
+
+    def test_the_store_keeps_the_newest_of_each_target(self) -> None:
+        entries: list[dict[str, Any]] = [{'name': f'{target}{number}', 'part': 'sdk', 'target': target,
+                                          'finished': number} for target in ('a', 'b') for number in (1, 2, 3)]
+        self.assertEqual(tapeout.beyond_newest(entries, 2), ['a1', 'b1'])
+
+
+class BuildTests(Workspace):
+    def test_a_build_fetches_its_pins_from_the_clones_and_nothing_else(self) -> None:
+        config: tapeout.Config = self.config('one')
+        work: Path = self.root / 'work'
+        pins: tapeout.Pins = tapeout.pins_of(config)
+        tapeout.place_sources(config, pins, work)
+        self.assertEqual(tapeout.git(work / 'gui_forms', 'rev-parse', 'HEAD'), self.gui_forms)
+        with mock.patch.dict(os.environ, {'CXXFLAGS': '-O0', 'GUI_FORMS_LLVM_RUNTIME': '/x'}):
+            environment: dict[str, str] = tapeout.build_environment(config, pins, work)
+        self.assertNotIn('CXXFLAGS', environment)
+        self.assertNotIn('GUI_FORMS_LLVM_RUNTIME', environment)
+        name: str
+        commit: str
+        for name, commit in (('stx', self.stx), ('stxlib', self.stxlib)):
+            clone: Path = self.root / ('fetched-' + name)
+            subprocess.run(['git', 'clone', '--quiet', f'https://github.com/owner/{name}.git', str(clone)], check=True,
+                           env=environment)
+            self.assertEqual(tapeout.git(clone, 'rev-parse', 'HEAD'), commit)
+        refused: subprocess.CompletedProcess[str] = subprocess.run(
+            ['git', 'ls-remote', 'https://github.com/owner/other.git'], env=environment, capture_output=True, text=True)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("transport 'https' not allowed", refused.stderr)
+
+    def test_a_pin_without_the_cross_builds_is_named(self) -> None:
+        harness_testing.git(self.root / 'sources/gui_forms', 'rm', '--quiet', 'tools/sdk_cross.py')
+        commit_files(self.root / 'sources/gui_forms', {})
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'move the pin'):
+            tapeout.check_build_inputs(self.config('one'), self.spec(self.config('one')))
+
+    def test_a_file_that_names_this_machine_is_found(self) -> None:
+        self.write(self.root / 'content/lib/cmake/X.cmake', f'set(X "{self.root}/work/lib")')
+        self.write(self.root / 'content/lib/libx.a', str(self.root))
+        self.assertEqual(tapeout.machine_paths(self.root / 'content', [self.root / 'work']),
+                         [f'lib/cmake/X.cmake names {self.root}/work'])
+
+
+class ConfigTests(Scratch):
+    def test_the_example_is_read(self) -> None:
+        example: Path = harness_testing.REPOSITORY / 'docs/tapeout.example.toml'
+        config: tapeout.Config = tapeout.load_config(example)
+        self.assertEqual(sorted(config.sources), sorted(tapeout.SOURCES))
+        self.assertTrue(set(config.targets) <= set(tapeout.TARGETS))
+
+    def test_what_is_missing_is_named(self) -> None:
+        path: Path = self.root / 'tapeout.toml'
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'tapeout.example.toml'):
+            tapeout.load_config(path)
+        path.write_text('schema = 1\nhost = "one"\n[cache]\npath = "/c"\n', encoding='utf-8')
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'store is missing'):
+            tapeout.load_config(path)
+
+
+class CompiledTests(Scratch):
+    """The application's proof that it compiled nothing of the toolkit: Ninja's log against its commands."""
+
+    def tree(self, folder: str, sources: tuple[str, ...], logged: tuple[str, ...]) -> None:
+        build: Path = self.root / 'app/build' / folder
+        build.mkdir(parents=True, exist_ok=True)
+        self.commands = getattr(self, 'commands', {})
+        self.commands[build] = [{'directory': str(build), 'file': source, 'output': f'{index}.o', 'command': 'clang'}
+                                for index, source in enumerate(sources)]
+        lines: list[str] = ['# ninja log v7'] + [f'1\t2\t3\t{index}.o\tabc' for index, source in enumerate(sources)
+                                                 if source in logged]
+        (build / '.ninja_log').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+
+    def check(self) -> int:
+        return tapeout_app.check_compiled(self.root / 'app/build', lambda tree: self.commands[tree])
+
+    def toolkit(self, folder: str, *names: str) -> str:
+        name: str
+        for name in names:
+            path: Path = self.root / folder / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('', encoding='utf-8')
+        return str(self.root / folder / 'src/a.cpp')
+
+    def test_an_applications_own_sources_and_the_sdks_pass(self) -> None:
+        allocator: str = self.toolkit('entry/gui-forms-sdk', 'include/gui_forms/core.hpp',
+                                      'share/GUIForms/program_allocator.cpp')
+        self.tree('', ('../src/main.cpp', allocator), ('../src/main.cpp', allocator))
+        self.assertEqual(self.check(), 2)
+
+    def test_every_way_in_is_found(self) -> None:
+        sources: dict[str, str] = {
+            'checkout': self.toolkit('gui_forms', 'CMakeLists.txt', 'include/gui_forms/core.hpp'),
+            'stxlib': self.toolkit('stxlib', 'CMakeLists.txt', 'include/stxlib/text.hpp'),
+            'stx': self.toolkit('stx', 'stxlib.lock', 'stx_zlib/CMakeLists.txt'),
+            'fetched': str(self.root / 'app/build/_deps/gui_forms_stx-src/stx_png/a.cpp')}
+        name: str
+        source: str
+        for name, source in sources.items():
+            with self.subTest(way=name):
+                self.tree('', ('../src/main.cpp', source), ('../src/main.cpp', source))
+                with self.assertRaisesRegex(tapeout.TapeoutError, 'compiled 1 toolkit sources'):
+                    self.check()
+                # Described by the build but never compiled.
+                self.tree('', ('../src/main.cpp', source), ('../src/main.cpp',))
+                self.assertEqual(self.check(), 1)
+                # Compiled by a build nested in it.
+                self.tree('stx-package-build', (source,), (source,))
+                with self.assertRaisesRegex(tapeout.TapeoutError, 'toolkit sources'):
+                    self.check()
+                self.tree('stx-package-build', (), ())
+
+    def test_a_build_without_a_log_proves_nothing(self) -> None:
+        (self.root / 'app/build').mkdir(parents=True)
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'no .ninja_log'):
+            self.check()
+
+    def test_a_toolkit_found_elsewhere_is_refused(self) -> None:
+        build: Path = self.root / 'app/build'
+        build.mkdir(parents=True)
+        (build / 'CMakeCache.txt').write_text('GUIForms_DIR:PATH=/usr/local/lib/cmake/GUIForms\n', encoding='utf-8')
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'not from the tapeout'):
+            tapeout_app.check_linked(build, self.root / 'entry')
+
+
+class MacosTests(Scratch):
+    """A macOS application against the shared SDK: each condition it must meet, broken in turn."""
+
+    def check(self, compiler: str = 'p1', minimum: str = '14.0', version: str = '15.5', headers: str = '') -> None:
+        content: Path = self.root / 'content'
+        build: Path = self.root / 'build'
+        sysroot: Path = self.root / 'MacOSX.sdk'
+        build.mkdir(exist_ok=True)
+        sysroot.mkdir(exist_ok=True)
+        (sysroot / 'SDKSettings.json').write_text(json.dumps({'Version': version}), encoding='utf-8')
+        (build / 'CMakeCache.txt').write_text(f'CMAKE_OSX_DEPLOYMENT_TARGET:STRING={minimum}\n'
+                                              f'CMAKE_OSX_SYSROOT:PATH={sysroot}\n', encoding='utf-8')
+        used: str = headers or str(content / 'runtime/include/c++/v1')
+        record: dict[str, Any] = {'made_of': {'compiler': {'release': '23', 'patchset': 'p1'}, 'minimum_system': '14.0'}}
+        tapeout_app.check_macos(build, content, record, {'release': '23', 'patchset': compiler}, lambda tree: [
+            {'directory': str(build), 'file': 'a.mm', 'output': 'a.o', 'command': f'clang++ -isystem "{used}" -c a.mm'}])
+
+    def test_each_mismatch_is_refused(self) -> None:
+        self.check()
+        fields: dict[str, str]
+        message: str
+        for fields, message in (({'compiler': 'p2'}, 'the compiler is'), ({'minimum': '13.0'}, 'deployment target'),
+                                ({'version': '26.0'}, 'the macOS SDK is 26.0'), ({'headers': '/usr/include/c++/v1'}, "libc\\+\\+")):
+            with self.subTest(fields=fields), self.assertRaisesRegex(tapeout.TapeoutError, message):
+                self.check(**fields)
+
+
+if __name__ == '__main__':
+    unittest.main()

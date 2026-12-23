@@ -1,0 +1,52 @@
+# The configuration of harness/tapeout.py on one host. Copy it to
+# ~/.config/template_harness/tapeout.toml, or name its path in
+# HARNESS_TAPEOUT_CONFIG, and replace every value. It stays outside the
+# repositories: it names this host, its paths and where the store is.
+schema = 1
+
+# This host's name in the records and claims: letters, digits, dot, dash, underscore.
+host = "workshop"
+
+[store]
+# A directory of this host, or host:/absolute/path over ssh (keys only, no
+# prompt). The far side needs python3 3.11 or later and nothing else.
+location = "store-host:/srv/tapeout"
+
+[cache]
+# This host's own copies, and the builds in progress under work/.
+path = "/var/cache/tapeout"
+limit_gib = 20
+
+[sources]
+# Clones holding the pinned commits. Their branches and working trees are not
+# read, but for GUI.Forms' HEAD, which is the commit when no application's pin is named.
+gui_forms = "/src/gui_forms"
+stx = "/src/stx"
+stxlib = "/src/stxlib"
+template_harness = "/src/template_harness"
+
+[toolchain]
+# The project's compiler package: bin/ and toolchain.json, which states its patch set.
+llvm = "/opt/llvm"
+# LLVM's release source, llvm-project-<release>.src.tar.xz, for the macOS and Windows runtimes.
+llvm_source = "/opt/llvm-project.src.tar.xz"
+# A Mac's own C++ runtime (harness/build_macos_runtimes.py), for its build-time tools.
+native_runtime = "/opt/llvm-runtime"
+
+# builder: the one host that builds the target, or "any" once
+# `tapeout.py compare` shows equal bytes. The others only inherit it.
+[targets.linux-x64]
+builder = "workshop"
+sysroot = "/opt/sysroots/linux-x64"
+runtime = "/opt/runtimes/linux-x64"
+
+[targets.linux-arm64]
+builder = "workshop"
+sysroot = "/opt/sysroots/linux-arm64"
+runtime = "/opt/runtimes/linux-arm64"
+
+[targets.macos-arm64]
+builder = "workshop"
+
+[targets.windows-x64]
+builder = "workshop"

@@ -85,6 +85,13 @@ and new form. Provisional rows there may change without an entry.
   `macos-15` image, whose default Xcode may move to 26.
 
 ### Added
+- `harness/tapeout.py`: GUI.Forms, stx and STXlib built once for a target,
+  stored under a key that names what decides the bytes and never the host,
+  and fetched by every other host (`key`, `ensure`, `publish`, `compare`,
+  `status`, `prune`). `harness/tapeout_app.py` builds an application over the
+  stored SDK and fails when a toolkit source was compiled. The local builds'
+  path; CI is unchanged (`docs/adopting.md`, "One tapeout for every
+  application").
 - The house rule `HS-function-object` (`claude/rules/house.json`, owner
   2026-12-13): in STXlib's public headers (`include/stxlib/*.hpp`), every
   free function of namespace `stxlib` and its nested namespaces other than

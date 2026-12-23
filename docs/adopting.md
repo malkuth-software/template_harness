@@ -612,6 +612,66 @@ file `cache/lockstep/current-<target>.json`:
 Before it uses a record, the override checks that `source`'s HEAD is
 `commit`. `prefix` makes the same check.
 
+### One tapeout for every application
+
+The applications' in-house builds share GUI.Forms across hosts as well as
+across products. A *tapeout* is GUI.Forms, stx and STXlib built once for a
+target, with the C++ runtime they were built against, and stored.
+`harness/tapeout.py` makes, stores and fetches tapeouts, and
+`harness/tapeout_app.py` builds an application over one. CI does not use this
+path: it keeps its caches and its own checks.
+
+Each host has one configuration file, outside every repository:
+`~/.config/template_harness/tapeout.toml`, or the file `HARNESS_TAPEOUT_CONFIG`
+names. [`tapeout.example.toml`](https://github.com/malkuth-software/template_harness/blob/main/docs/tapeout.example.toml)
+describes every setting: the store's location, this host's cache, the clones
+the pins are read from, the compiler package, and for each target its builder
+and its Linux sysroot and runtime.
+
+```sh
+python3 harness/tapeout.py ensure --target linux-x64   # fetch it, wait for it, or build it
+python3 harness/tapeout.py status                      # each target: here, stored, being built, compared
+python3 harness/tapeout.py compare --target linux-x64  # build it here too and name every file that differs
+python3 harness/tapeout.py key --target linux-x64 --explain
+python3 harness/tapeout.py prune                       # what this host's cache would drop; --apply drops it
+```
+
+**The pins choose the commit.** `--app DIR` takes the GUI.Forms commit that
+an application pins; without it, the configured clone's HEAD is used.
+`stx.lock`, `stxlib.lock` and `harness.lock` at those commits give the rest.
+The clones must hold the commits: a build fetches from them, and every other
+fetch it tries is refused.
+
+**The key** is made of what decides the bytes: the three source trees, the
+target and its minimum system, the compiler's release and patch set (its
+package's `toolchain.json`), the build's options, and on Linux the sysroot's
+package list and the runtime's files. The building host is recorded in the
+entry and is not in the key. A target therefore has one named builder until
+`compare` finds no difference on a second host; then its builder may be
+`any`.
+
+**Two parts.** The `sdk` part is a target's. The `tools` part is a building
+host's: the form compilers, the theme check and the icon and font tools that
+a cross build runs. `ensure` builds the tools a host lacks before the SDK.
+`compare` also covers what the tools wrote. A Mac's tools are built against
+Apple's SDK, so they stay in that Mac's cache, and the store refuses any
+entry whose record does not say it was built without that SDK.
+
+**Entries** are complete or absent. An upload is checked against the
+SHA-256 of every file before it is renamed into place, a host checks its copy
+at every use and fetches a damaged one again, and no entry changes after it
+is stored. A builder holds a claim while it works, and other hosts wait,
+naming it. A claim that has not been heard from for five minutes is taken
+over.
+
+**An application** describes itself in a short script and calls
+`tapeout_app.main`. The build links the stored SDK, compiles the
+application's sources, runs its packager, and writes `tapeout.json` beside
+the packages. It stops when the tapeout is missing, and it fails when
+Ninja's log names a source of GUI.Forms, stx or STXlib. A macOS application
+is compiled on a Mac against Apple's SDK; its compiler, C++ runtime,
+deployment target and macOS SDK version must match what the entry records.
+
 ## 7. The gate for each product
 
 A product has adopted the harness when all three of these hold:
