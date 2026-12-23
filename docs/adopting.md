@@ -629,7 +629,8 @@ The host has one configuration file, outside every repository:
 `~/.config/template_harness/tapeout.toml`, or the file `HARNESS_TAPEOUT_CONFIG`
 names. [`tapeout.example.toml`](https://github.com/malkuth-software/template_harness/blob/main/docs/tapeout.example.toml)
 describes every setting: the cache, the clones the pins are read from, the
-compiler package, and each Linux target's sysroot and runtime.
+compiler package, and each Linux target's sysroot and runtime. [Setting up
+the build host](tapeout-setup.md) gives the commands from an empty host.
 
 ```sh
 python3 harness/tapeout.py ensure --target linux-x64   # the cache's entry, or one built now
@@ -689,8 +690,12 @@ the application. Its build folder is kept as well: the entry's files are
 copied by content to a fixed folder beside it, so a new entry changes no
 compile command, and only a file that differs gets a new time, and Ninja
 recompiles only the application's files that read it. A Debian package's dependencies come from the program and
-the target's sysroot, so any host can work them out. The build stops when the
-tapeout is missing, and it fails when
+the target's sysroot, so any host can work them out. Without `--target` the
+script builds each of the application's platforms in turn, each with every
+processor; a target that fails is named, the others go on, and the command
+fails at the end naming them. Each target's build first ensures its tapeout,
+building a missing one in its kept folder, which compiles only what changed;
+the application's own build fails when
 Ninja's log names a source of GUI.Forms, stx or STXlib.
 For macOS it also reads every finished program's imports, with
 `--no-package` too: it fails on a system symbol that STXlib's table lacks,

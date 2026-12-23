@@ -8,9 +8,14 @@ An application keeps a short script that describes itself and calls main():
                           package=package_commands)
     raise SystemExit(tapeout_app.main(APP))
 
-The build stops when there is no tapeout for the application's GUI.Forms pin,
-and never makes one. It fails when Ninja's log shows that a source of
-GUI.Forms, stx or STXlib was compiled, whatever a cache made of it. What an
+With no --target the build runs for each of the application's platforms in
+turn, each with every processor; a target that fails is named, the others go
+on, and the command fails at the end naming them. Each first ensures the
+tapeout for the application's GUI.Forms pin (tapeout.py ensure): the cache's,
+or one built in its kept folder, which compiles only what changed since its
+last build. The application's own build fails when Ninja's log shows that a
+source of GUI.Forms, stx or STXlib was compiled in it, whatever a cache made
+of it. What an
 installed SDK gives a program to compile as its own (share/GUIForms: the
 program's allocator and its link page) is the program's.
 
@@ -489,10 +494,12 @@ def refuse_platform(app: App, target: str) -> None:
 
 def parser_of(app: App) -> argparse.ArgumentParser:
     parser: argparse.ArgumentParser = argparse.ArgumentParser(
-        description=f'Build and package {app.name} over the stored GUI.Forms tapeout.')
-    parser.add_argument('--target', choices=app.platforms, default=tapeout.host_label())
-    parser.add_argument('--build', type=Path, help='the build directory (default .build/in-house/<target>)')
-    parser.add_argument('--output', type=Path, help='where the packages go (default dist/<target>)')
+        description=f'Build and package {app.name} over the GUI.Forms tapeout its pin names.')
+    parser.add_argument('--target', choices=app.platforms,
+                        help='one target (default: each of ' + ', '.join(app.platforms) + ', in turn)')
+    parser.add_argument('--build', type=Path, help='the build directory (default .build/in-house/<target>); '
+                                                   'with --target only')
+    parser.add_argument('--output', type=Path, help='where the packages go (default dist/<target>); with --target only')
     parser.add_argument('--version', default='', help="the release version (default: the application's own)")
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     parser.add_argument('--no-package', action='store_true', help='stop after the build and its checks')
@@ -535,7 +542,7 @@ def build(app: App, arguments: argparse.Namespace) -> None:
             raise TapeoutError(f'{app.root} has changes to tracked files; a package is made from a commit:\n{changes}')
     config: tapeout.Config = tapeout.load_config(tapeout.config_path())
     pins: tapeout.Pins = tapeout.pins_of(config, tapeout.app_pin(app.root))
-    options: tapeout.Options = tapeout.Options(arguments.jobs, may_build=False)
+    options: tapeout.Options = tapeout.Options(arguments.jobs)
     entry: Path = tapeout.ensure(config, tapeout.spec_of(config, 'sdk', arguments.target, pins), options)
     host_tools: Path = tapeout.ensure(config, tapeout.spec_of(config, 'tools', tapeout.host_label(), pins), options)
     record: dict[str, Any] = read_record(entry.parent)
@@ -603,14 +610,37 @@ def host_tools_of(arguments: argparse.Namespace) -> list[str]:
     return result
 
 
+def targets_of(app: App, arguments: argparse.Namespace) -> tuple[str, ...]:
+    """The targets a command builds: the one it names, else every platform of the application."""
+    if arguments.target:
+        return (arguments.target,)
+    if arguments.build is not None or arguments.output is not None:
+        raise TapeoutError('--build and --output name one target\'s folders: give --target with them')
+    return app.platforms
+
+
 def main_with(app: App, arguments: argparse.Namespace) -> int:
-    """build() with its errors printed: for a script that makes its arguments itself, as one of two stages does."""
+    """build() for each target the arguments name, one after another, with the errors printed: a target that fails is
+    named and the others go on, and the status is 1 when any failed. For a script that makes its arguments itself, as
+    one of two stages does."""
+    failed: list[str] = []
     try:
-        build(app, arguments)
-    except (TapeoutError, StoreError, OSError, subprocess.CalledProcessError, RuntimeError) as error:
+        targets: tuple[str, ...] = targets_of(app, arguments)
+    except TapeoutError as error:
         print(f'{app.name}: {error}', file=sys.stderr)
         return 1
-    return 0
+    target: str
+    for target in targets:
+        one: argparse.Namespace = argparse.Namespace(**vars(arguments))
+        one.target = target
+        try:
+            build(app, one)
+        except (TapeoutError, StoreError, OSError, subprocess.CalledProcessError, RuntimeError) as error:
+            print(f'{app.name} {target}: {error}', file=sys.stderr)
+            failed.append(target)
+    if failed and len(targets) > 1:
+        print(f'{app.name}: not built for ' + ', '.join(failed) + '; the errors are above', file=sys.stderr)
+    return 1 if failed else 0
 
 
 def main(app: App, argv: list[str] | None = None) -> int:

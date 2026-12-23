@@ -71,7 +71,10 @@ from tapeout_store import (CONTENT_NAME, Copies, StoreError, checked_host, file_
 CONFIG_VARIABLE: str = 'HARNESS_TAPEOUT_CONFIG'
 CONFIG_SCHEMA: int = 2
 # Raised when this file changes what an entry holds or how it is built, in a
-# way the source trees do not show.
+# way the source trees do not show. Raising it starts every folder afresh, so
+# small leftovers wait for a raise with another reason: when it is next raised,
+# assemble_sdk stops copying generated.json, which nothing reads since compare
+# was removed.
 RECIPE: int = 3
 FEATURES: str = 'all'
 TARGETS: tuple[str, ...] = ('linux-x64', 'linux-arm64', 'macos-arm64', 'windows-x64', 'windows-arm64')
@@ -753,9 +756,8 @@ def compiles_text(record: dict[str, Any]) -> str:
 
 @dataclass(frozen=True)
 class Options:
-    """How a command builds: with how many jobs, and whether it may build at all."""
+    """How a command builds: with how many jobs."""
     jobs: int
-    may_build: bool = True
 
 
 Builder = Callable[[Config, Spec, Path, Job], Path]
@@ -779,14 +781,6 @@ def cached(config: Config, name: str) -> Path | None:
     return entry / CONTENT_NAME
 
 
-def refuse_to_build(spec: Spec, options: Options) -> None:
-    """Raise when the caller may not build spec."""
-    if not options.may_build:
-        raise TapeoutError(f'there is no {spec.name} ({spec.part} for {spec.target}, GUI.Forms '
-                           f'{spec.pins["gui_forms"].commit[:12]}): run tapeout.py ensure --part {spec.part} --target '
-                           f'{spec.target} first')
-
-
 def job_of(config: Config, spec: Spec, options: Options, build: Builder) -> Job:
     """The parts spec's build needs, each made first when it is missing."""
     if spec.part != 'sdk':
@@ -804,7 +798,6 @@ def ensure(config: Config, spec: Spec, options: Options, build: Builder = build_
     found: Path | None = cached(config, spec.name)
     if found is not None:
         return found
-    refuse_to_build(spec, options)
     check_build_inputs(config, spec)
     job: Job = job_of(config, spec, options, build)
     with workplace(config, spec) as work:

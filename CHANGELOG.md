@@ -25,6 +25,13 @@ and new form. Provisional rows there may change without an entry.
 - `tapeout.py prune [--keep N]` keeps the N newest entries of each part and
   target (default 3) and nothing else decides. Old form: the cache dropped
   its least recently used entries beyond `[cache] limit_gib`, which is gone.
+- An application's in-house script (`tapeout_app.main`) with no `--target`
+  builds every platform of the application in turn and fails at the end
+  naming those that failed; `--build` and `--output` need `--target`. Each
+  target ensures its tapeout first, building a missing one. Removed:
+  `tapeout.Options.may_build`. Old form: `--target` defaulted to the host's
+  platform and the build stopped when the tapeout was missing.
+  `docs/tapeout-setup.md` sets up the build host.
 - `tapeout.py compare` is removed: with one host building every target it
   could only build an entry again where it was built. Two finished programs
   are still compared with GUI.Forms' `tools/compare_builds.py`.

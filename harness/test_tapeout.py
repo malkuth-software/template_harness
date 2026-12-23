@@ -317,11 +317,6 @@ class EnsureTests(Workspace):
         self.assertEqual(self.builds, ['one tools', 'one sdk'])
         self.assertEqual((content / 'lib/libx.a').read_text(encoding='utf-8'), 'archive')
 
-    def test_an_application_never_starts_a_build(self) -> None:
-        with self.assertRaisesRegex(tapeout.TapeoutError, 'tapeout.py ensure --part sdk --target linux-x64 first'):
-            self.ensure(self.config('one'), tapeout.Options(1, may_build=False))
-        self.assertEqual(self.builds, [])
-
     def test_a_damaged_copy_is_removed_and_built_again(self) -> None:
         config: tapeout.Config = self.config('one')
         content: Path = self.ensure(config)
@@ -736,16 +731,22 @@ class ApplicationTests(Workspace):
             ['--target', 'linux-x64', '--build', str(folder), '--no-package'])
         quiet: Any = mock.Mock(return_value='')
         fixed: Path = folder.with_name(folder.name + tapeout_app.FIXED_SUFFIX)
+        ensure: Any = tapeout.ensure
+
+        def ensure_here(config: tapeout.Config, spec: tapeout.Spec, options: tapeout.Options) -> Path:
+            return ensure(config, spec, options, self.build)
+
         with mock.patch.multiple(tapeout_app, run_logged=quiet, check_linked=quiet, toolchain_text=quiet,
                                  check_compiled=mock.Mock(return_value=1), binary_tools=quiet), \
                 mock.patch.object(tapeout, 'drop_dead_outputs'), \
                 mock.patch.object(tapeout, 'load_config', return_value=config), \
                 mock.patch.object(tapeout, 'config_path'), \
-                mock.patch.object(tapeout, 'host_label', return_value='linux-x64'), mock.patch('builtins.print'):
-            with self.assertRaisesRegex(tapeout.TapeoutError, 'there is no sdk-linux-x64'):
-                tapeout_app.build(app, arguments)
-            tapeout.ensure(config, self.spec(config), QUICK, self.build)
+                mock.patch.object(tapeout, 'host_label', return_value='linux-x64'), \
+                mock.patch.object(tapeout, 'ensure', ensure_here), mock.patch('builtins.print'):
+            # The first build makes the tapeout it lacks; the second takes the cache's.
             tapeout_app.build(app, arguments)
+            tapeout_app.build(app, arguments)
+            self.assertEqual(self.builds, ['one tools', 'one sdk'])
             (folder / 'object.o').write_text('built', encoding='utf-8')
             then: float = time.time() - 3600
             os.utime(fixed / 'content/tool', (then, then))
@@ -761,7 +762,7 @@ class ApplicationTests(Workspace):
                 write_record(entry, json.loads((entry / RECORD_NAME).read_text(encoding='utf-8')))
                 return entry
 
-            tapeout.ensure(config, self.spec(config), QUICK, changed)
+            ensure(config, self.spec(config), QUICK, changed)
             tapeout_app.build(app, arguments)
         self.assertEqual((folder / 'object.o').read_text(encoding='utf-8'), 'built')
         self.assertEqual((fixed / 'content/tool').stat().st_mtime, then)
@@ -769,6 +770,29 @@ class ApplicationTests(Workspace):
         self.assertEqual((fixed / 'content/lib/libx.a').read_text(encoding='utf-8'), 'changed')
         self.assertEqual((folder / tapeout_app.MARKER_NAME).read_text(encoding='utf-8').strip(),
                          self.spec(config).name)
+
+    def test_every_target_is_built_in_turn_and_one_that_fails_is_named_at_the_end(self) -> None:
+        app: tapeout_app.App = tapeout_app.App('sample', self.root, ('sample',), package=lambda built: [])
+        built: list[str] = []
+
+        def build(app: tapeout_app.App, arguments: Any) -> None:
+            built.append(arguments.target)
+            if arguments.target == 'linux-arm64':
+                raise tapeout.TapeoutError('the tapeout configuration needs [targets.linux-arm64] sysroot')
+
+        with mock.patch.object(tapeout_app, 'build', build), mock.patch('sys.stderr') as stderr:
+            self.assertEqual(tapeout_app.main_with(app, tapeout_app.parser_of(app).parse_args([])), 1)
+            said: str = ''.join(call.args[0] for call in stderr.write.call_args_list)
+            self.assertEqual(built, list(app.platforms))
+            self.assertIn('sample linux-arm64: the tapeout configuration needs', said)
+            self.assertIn('not built for linux-arm64', said)
+            built.clear()
+            self.assertEqual(tapeout_app.main_with(app, tapeout_app.parser_of(app).parse_args(
+                ['--target', 'macos-arm64'])), 0)
+            self.assertEqual(built, ['macos-arm64'])
+            self.assertEqual(tapeout_app.main_with(app, tapeout_app.parser_of(app).parse_args(
+                ['--build', str(self.root / 'b')])), 1)
+            self.assertEqual(built, ['macos-arm64'])
 
     def test_a_folder_this_tool_did_not_make_is_refused(self) -> None:
         folder: Path = self.root / 'theirs'
