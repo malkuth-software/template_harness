@@ -731,21 +731,15 @@ class ApplicationTests(Workspace):
             ['--target', 'linux-x64', '--build', str(folder), '--no-package'])
         quiet: Any = mock.Mock(return_value='')
         fixed: Path = folder.with_name(folder.name + tapeout_app.FIXED_SUFFIX)
-        ensure: Any = tapeout.ensure
-
-        def ensure_here(config: tapeout.Config, spec: tapeout.Spec, options: tapeout.Options) -> Path:
-            return ensure(config, spec, options, self.build)
-
         with mock.patch.multiple(tapeout_app, run_logged=quiet, check_linked=quiet, toolchain_text=quiet,
                                  check_compiled=mock.Mock(return_value=1), binary_tools=quiet), \
                 mock.patch.object(tapeout, 'drop_dead_outputs'), \
                 mock.patch.object(tapeout, 'load_config', return_value=config), \
                 mock.patch.object(tapeout, 'config_path'), \
-                mock.patch.object(tapeout, 'host_label', return_value='linux-x64'), \
-                mock.patch.object(tapeout, 'ensure', ensure_here), mock.patch('builtins.print'):
+                mock.patch.object(tapeout, 'host_label', return_value='linux-x64'), mock.patch('builtins.print'):
             # The first build makes the tapeout it lacks; the second takes the cache's.
-            tapeout_app.build(app, arguments)
-            tapeout_app.build(app, arguments)
+            tapeout_app.build(app, arguments, self.build)
+            tapeout_app.build(app, arguments, self.build)
             self.assertEqual(self.builds, ['one tools', 'one sdk'])
             (folder / 'object.o').write_text('built', encoding='utf-8')
             then: float = time.time() - 3600
@@ -762,8 +756,7 @@ class ApplicationTests(Workspace):
                 write_record(entry, json.loads((entry / RECORD_NAME).read_text(encoding='utf-8')))
                 return entry
 
-            ensure(config, self.spec(config), QUICK, changed)
-            tapeout_app.build(app, arguments)
+            tapeout_app.build(app, arguments, changed)
         self.assertEqual((folder / 'object.o').read_text(encoding='utf-8'), 'built')
         self.assertEqual((fixed / 'content/tool').stat().st_mtime, then)
         self.assertGreater((fixed / 'content/lib/libx.a').stat().st_mtime, then)

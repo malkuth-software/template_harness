@@ -534,7 +534,8 @@ def write_receipt(app: App, built: Built, record: dict[str, Any], count: int, ou
     (output / RECEIPT_NAME).write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n', encoding='utf-8')
 
 
-def build(app: App, arguments: argparse.Namespace) -> None:
+def build(app: App, arguments: argparse.Namespace, builder: tapeout.Builder = tapeout.build_entry) -> None:
+    """Build and package one target, arguments.target, making its tapeout first with builder when it is missing."""
     refuse_platform(app, arguments.target)
     if not arguments.no_package:
         changes: str = tapeout.git(app.root, 'status', '--porcelain', '--untracked-files=no')
@@ -543,8 +544,9 @@ def build(app: App, arguments: argparse.Namespace) -> None:
     config: tapeout.Config = tapeout.load_config(tapeout.config_path())
     pins: tapeout.Pins = tapeout.pins_of(config, tapeout.app_pin(app.root))
     options: tapeout.Options = tapeout.Options(arguments.jobs)
-    entry: Path = tapeout.ensure(config, tapeout.spec_of(config, 'sdk', arguments.target, pins), options)
-    host_tools: Path = tapeout.ensure(config, tapeout.spec_of(config, 'tools', tapeout.host_label(), pins), options)
+    entry: Path = tapeout.ensure(config, tapeout.spec_of(config, 'sdk', arguments.target, pins), options, builder)
+    host_tools: Path = tapeout.ensure(config, tapeout.spec_of(config, 'tools', tapeout.host_label(), pins), options,
+                                      builder)
     record: dict[str, Any] = read_record(entry.parent)
     settings: tapeout.TargetConfig = config.targets.get(arguments.target, tapeout.TargetConfig(None, None))
     version: str = arguments.version or (app.version() if app.version is not None else '')
