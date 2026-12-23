@@ -636,7 +636,7 @@ python3 harness/tapeout.py ensure --target linux-x64   # the cache's entry, or o
 python3 harness/tapeout.py status                      # each target: here or not, and what its build compiled
 python3 harness/tapeout.py compare --target linux-x64  # build it here too and name every file that differs
 python3 harness/tapeout.py key --target linux-x64 --explain
-python3 harness/tapeout.py prune                       # what this host's cache would drop; --apply drops it
+python3 harness/tapeout.py prune                       # all but the 3 newest of each part and target; --apply drops them
 ```
 
 **The pins choose the commit.** `--app DIR` takes the GUI.Forms commit that

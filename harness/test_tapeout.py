@@ -23,8 +23,6 @@ from tapeout_store import (CONTENT_NAME, RECORD_NAME, Copies, StoreError, held, 
                            write_record)
 
 NAME: str = 'sdk-linux-x64-' + 'a' * 24
-OTHER: str = 'sdk-linux-x64-' + 'b' * 24
-TOOLS: str = 'tools-linux-x64-' + 'c' * 24
 QUICK: tapeout.Options = tapeout.Options(1)
 
 
@@ -220,7 +218,7 @@ class Workspace(Scratch):
     def config(self, host: str) -> tapeout.Config:
         sources: dict[str, Path] = {name: self.root / 'sources' / name for name in tapeout.SOURCES}
         settings: tapeout.TargetConfig = tapeout.TargetConfig(self.root / 'sysroot', self.root / 'runtime')
-        return tapeout.Config(host, self.root / ('cache-' + host), 1 << 30, sources, self.llvm,
+        return tapeout.Config(host, self.root / ('cache-' + host), sources, self.llvm,
                               self.root / 'llvm.src.tar.xz', {name: settings for name in tapeout.TARGETS})
 
     def spec(self, config: tapeout.Config, part: str = 'sdk', target: str = 'linux-x64') -> tapeout.Spec:
@@ -572,12 +570,12 @@ class SyncTests(Scratch):
 
 
 class PruneTests(unittest.TestCase):
-    def test_the_cache_drops_the_least_recently_used(self) -> None:
-        entries: list[dict[str, Any]] = [{'name': TOOLS, 'bytes': 10, 'used': 1}, {'name': NAME, 'bytes': 10, 'used': 3},
-                                         {'name': OTHER, 'bytes': 10, 'used': 2}]
-        self.assertEqual(tapeout.beyond_limit(entries, 30), [])
-        self.assertEqual(tapeout.beyond_limit(entries, 20), [TOOLS])
-        self.assertEqual(tapeout.beyond_limit(entries, 5), [TOOLS, OTHER, NAME])
+    def test_the_newest_of_each_part_and_target_are_kept(self) -> None:
+        entries: list[dict[str, Any]] = [{'name': f'{part}-{target}{number}', 'part': part, 'target': target,
+                                          'finished': number}
+                                         for part in ('sdk', 'tools') for target in ('a', 'b') for number in (1, 2, 3)]
+        self.assertEqual(tapeout.beyond_newest(entries, 2), ['sdk-a1', 'sdk-b1', 'tools-a1', 'tools-b1'])
+        self.assertEqual(tapeout.beyond_newest(entries, 3), [])
 
 
 class BuildTests(Workspace):

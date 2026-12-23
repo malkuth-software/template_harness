@@ -22,6 +22,9 @@ and new form. Provisional rows there may change without an entry.
   entry's record, the Mac's own tools part, and the Windows-host branches.
   Old form: each target named a builder, other hosts fetched entries from a
   store at `host:/path`, and a Mac kept its own tools.
+- `tapeout.py prune [--keep N]` keeps the N newest entries of each part and
+  target (default 3) and nothing else decides. Old form: the cache dropped
+  its least recently used entries beyond `[cache] limit_gib`, which is gone.
 - Windows builds no longer use MSYS2 (owner, 2026-12-06).
   `harness/windows_toolchain.json` (schema 2) pins, for each Windows host
   architecture (`x64`, `arm64`), the official release archives of LLVM

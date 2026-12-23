@@ -20,8 +20,8 @@ configuration file and the whole path.
   tapeout.py status  [--app DIR]
       Each target's entry: whether it is here, when it was built, and what
       its build compiled.
-  tapeout.py prune   [--apply]
-      Drop the least recently used entries beyond the cache's limit.
+  tapeout.py prune   [--keep N] [--apply]
+      Drop all but the N newest entries of each part and target.
 
 Three parts:
   sdk      a target's: the installed SDK with every optional component, the
@@ -93,7 +93,6 @@ TOOLCHAIN_NAME: str = 'toolchain'
 GENERATED_NAME: str = 'generated.json'
 # In a part's folder: the build-time tools an SDK's build runs, at one path for every commit.
 HOST_TOOLS_NAME: str = 'host-tools'
-GIB: int = 1 << 30
 # Settings of the calling shell that would reach a build, and so its bytes.
 BUILD_VARIABLES: re.Pattern[str] = re.compile(
     r'(GUI_FORMS|STXMAC|HARNESS|CMAKE|CCACHE|STXLIB)_.*|CC|CXX|OBJC|OBJCXX|CFLAGS|CXXFLAGS|OBJCFLAGS|OBJCXXFLAGS|'
@@ -146,7 +145,6 @@ class TargetConfig:
 class Config:
     host: str
     cache: Path
-    limit_bytes: int
     sources: dict[str, Path]
     llvm: Path | None
     llvm_source: Path | None
@@ -192,8 +190,7 @@ def load_config(path: Path) -> Config:
         cache_root: Path | None = table_path(cache, 'path')
         if cache_root is None:
             raise TapeoutError(f'{path}: [cache] path is empty')
-        result: Config = Config(checked_host(str(data['host'])), cache_root,
-                                int(float(cache.get('limit_gib', 20)) * GIB), sources, table_path(toolchain, 'llvm'),
+        result: Config = Config(checked_host(str(data['host'])), cache_root, sources, table_path(toolchain, 'llvm'),
                                 table_path(toolchain, 'llvm_source'), targets)
     except KeyError as error:
         raise TapeoutError(f'{path}: {error.args[0]} is missing') from error
@@ -783,8 +780,6 @@ def cached(config: Config, name: str) -> Path | None:
         say(f"this host's copy of {name} is damaged ({'; '.join(problems[:3])}); it is removed")
         copies.remove(name)
         return None
-    # The record's time is when the entry was last used; prune reads it.
-    os.utime(entry / RECORD_NAME)
     return entry / CONTENT_NAME
 
 
@@ -913,23 +908,22 @@ def status_lines(config: Config, pins: Pins) -> list[str]:
     return lines
 
 
-def beyond_limit(entries: list[dict[str, Any]], limit: int) -> list[str]:
-    """The entries to drop for the rest to fit: least recently used first."""
-    total: int = sum(entry['bytes'] for entry in entries)
-    order: list[dict[str, Any]] = sorted(entries, key=lambda entry: entry['used'])
+def beyond_newest(entries: list[dict[str, Any]], keep: int) -> list[str]:
+    """All but the keep newest entries of each part and target."""
     result: list[str] = []
+    counts: dict[tuple[str, str], int] = {}
     entry: dict[str, Any]
-    for entry in order:
-        if total <= limit:
-            break
-        result.append(entry['name'])
-        total -= entry['bytes']
-    return result
+    for entry in sorted(entries, key=lambda item: -float(item['finished'] or 0)):
+        kind: tuple[str, str] = (entry['part'], entry['target'])
+        counts[kind] = counts.get(kind, 0) + 1
+        if counts[kind] > keep:
+            result.append(entry['name'])
+    return sorted(result)
 
 
-def prune(config: Config, apply: bool) -> list[str]:
+def prune(config: Config, keep: int, apply: bool) -> list[str]:
     copies: Copies = copies_of(config)
-    names: list[str] = beyond_limit(copies.listing(), config.limit_bytes)
+    names: list[str] = beyond_newest(copies.listing(), keep)
     name: str
     for name in names if apply else []:
         copies.remove(name)
@@ -957,6 +951,8 @@ def parser_of() -> argparse.ArgumentParser:
         if name == 'key':
             command.add_argument('--explain', action='store_true', help='print the fields the key is made of')
         if name == 'prune':
+            command.add_argument('--keep', type=int, default=3,
+                                 help='entries of each part and target to keep, the newest (default 3)')
             command.add_argument('--apply', action='store_true', help='remove them; without it they are only named')
     return parser
 
@@ -973,7 +969,7 @@ def pins_for(config: Config, app: Path | None) -> Pins:
 def run(arguments: argparse.Namespace) -> int:
     config: Config = load_config(config_path())
     if arguments.command == 'prune':
-        names: list[str] = prune(config, arguments.apply)
+        names: list[str] = prune(config, arguments.keep, arguments.apply)
         print('\n'.join(('removed ' if arguments.apply else 'would remove ') + name for name in names) or
               'nothing to remove')
         return 0

@@ -216,7 +216,7 @@ class Copies:
         remove_tree(gone)
 
     def listing(self) -> list[dict[str, Any]]:
-        """Every placed entry in brief, with its size and the time it was last used."""
+        """Every placed entry in brief."""
         result: list[dict[str, Any]] = []
         path: Path
         for path in sorted((self.root / 'entries').glob('*')):
@@ -225,8 +225,6 @@ class Copies:
                 continue
             brief: dict[str, Any] = {field: record.get(field) for field in ('name', 'part', 'target', 'built_by',
                                                                            'started', 'finished', 'compiled')}
-            brief['bytes'] = sum(item.get('size', 0) for item in record['files'].values())
-            brief['used'] = (path / RECORD_NAME).stat().st_mtime
             result.append(brief)
         return result
 

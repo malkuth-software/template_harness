@@ -8,10 +8,10 @@ schema = 2
 host = "workshop"
 
 [cache]
-# The entries (limit_gib), which are the store, and under work/ the kept
-# folders the builds run in, one a part and target.
+# The entries, which are the store, and under work/ the kept folders the
+# builds run in, one a part and target. `tapeout.py prune` keeps the newest
+# entries of each part and target.
 path = "/var/cache/tapeout"
-limit_gib = 20
 
 [sources]
 # Clones holding the pinned commits. Their branches and working trees are not
