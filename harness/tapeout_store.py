@@ -30,6 +30,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import uuid
 from typing import Any, BinaryIO
 
 SCHEMA: int = 1
@@ -195,7 +196,8 @@ class Copies:
 
     def place(self, name: str, fill: Callable[[Path], None]) -> Path:
         """Make an entry of what fill puts at the path it is given, which does not exist yet: checked in incoming/,
-        then renamed into entries/. An entry placed meanwhile by another process is kept, and this one dropped."""
+        then renamed into entries/. An entry placed meanwhile by another process is kept, and this one dropped; a
+        directory in the way that is no whole entry is an error naming it (cached() removes a damaged copy first)."""
         incoming: Path = self.root / 'incoming' / f'{checked_name(name)}.{os.getpid()}'
         remove_tree(incoming)
         incoming.parent.mkdir(parents=True, exist_ok=True)
@@ -205,14 +207,14 @@ class Copies:
             if problems:
                 raise StoreError(f'{name} arrived damaged: ' + '; '.join(problems[:10]))
             if self.record(name) is None:
-                self.remove(name)
                 self.entry(name).parent.mkdir(parents=True, exist_ok=True)
                 try:
                     # A rename onto an entry another process placed meanwhile fails on every system, and keeps it.
                     os.rename(incoming, self.entry(name))
-                except OSError:
+                except OSError as error:
                     if self.record(name) is None:
-                        raise
+                        raise StoreError(f'{self.entry(name)} is in the way of {name} and is no whole entry; '
+                                         'remove it') from error
         finally:
             remove_tree(incoming)
         return self.entry(name)
@@ -311,9 +313,22 @@ class Store:
         record: dict[str, Any] | None = read_record(entry)
         if record is None or record.get('apple_sdk') is not False:
             raise StoreError(f"{name} was built against Apple's SDK or does not say it was not: it stays on its Mac")
-        quoted: str = shlex.quote(checked_name(name))
+        # A name of this run's own, so two publishers never share an incoming folder.
+        run: str = f'{checked_name(name)}.{uuid.uuid4().hex}'
         self.shell('mkdir -p incoming entries')
-        self.rsync(str(entry), self.where('incoming', name))
-        answer: str = self.shell(f'if test -e entries/{quoted}; then rm -rf incoming/{quoted}; echo present; '
-                                 f'else mv incoming/{quoted} entries/{quoted} && echo published; fi')
+        self.rsync(str(entry), self.where('incoming', run))
+        # mkdir is the one test-and-make that sh has on every system (mv -T is GNU's alone): the entry's directory
+        # is made by one publisher only. Its files go in first and its record last, so present() and fetch see a
+        # whole entry or none.
+        final: str = shlex.quote('entries/' + checked_name(name))
+        source: str = shlex.quote('incoming/' + run)
+        record: str = shlex.quote(RECORD_NAME)
+        content: str = shlex.quote(CONTENT_NAME)
+        # rmdir fails when the entry held anything else, which a published entry never does.
+        answer: str = self.shell(
+            f'if mkdir {final} 2>/dev/null; then '
+            f'mv {source}/{content} {final}/{content} && mv {source}/{record} {final}/{record} && rmdir {source} && '
+            f'echo published; '
+            f'elif test -f {final}/{record}; then rm -rf {source}; echo present; '
+            f'else rm -rf {source}; echo "{final} holds no record: remove it" >&2; exit 1; fi')
         return answer.strip()

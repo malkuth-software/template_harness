@@ -1,10 +1,12 @@
 """Unit tests for tapeout.py, tapeout_store.py and tapeout_app.py: local repositories stand in for the sources, a
-function or a script for the build and a shell for ssh (no network, no compiler)."""
+function or a script for the build and a shell for ssh (no network). KeptTreeTests alone runs CMake, Ninja and cc on
+a small project of its own."""
 from __future__ import annotations
 from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -78,7 +80,7 @@ class EntryTests(Scratch):
         self.assertIsNone(self.store.record(NAME))
         self.assertEqual(list((self.store.root / 'incoming').iterdir()), [])
 
-    def test_a_directory_without_its_whole_record_is_no_entry_and_gives_way(self) -> None:
+    def test_a_directory_without_its_whole_record_is_no_entry_and_is_never_replaced_unseen(self) -> None:
         self.place()
         record: Path = self.store.entry(NAME) / RECORD_NAME
         text: str = record.read_text(encoding='utf-8')
@@ -87,6 +89,10 @@ class EntryTests(Scratch):
             with self.subTest(length=len(damaged)):
                 record.write_text(damaged, encoding='utf-8')
                 self.assertIsNone(self.store.record(NAME))
+                with self.assertRaisesRegex(StoreError, 'is in the way of .* and is no whole entry'):
+                    self.place()
+        # What removes a damaged copy (cached()) makes the way free.
+        self.store.remove(NAME)
         self.place()
         self.assertEqual(problems_of(self.store.entry(NAME), NAME), [])
 
@@ -189,6 +195,19 @@ class StoreTests(Scratch):
                 store.fetch(NAME, back)
                 self.assertEqual(problems_of(back, NAME), [])
                 self.assertEqual(os.readlink(back / CONTENT_NAME / 'lib/liby.a'), 'libx.a')
+
+    def test_a_directory_in_the_store_without_a_record_is_an_error_and_each_publish_has_its_own_incoming(self) -> None:
+        store: Store
+        for index, store in enumerate(self.stores()):
+            with self.subTest(location=store.location):
+                entry: Path = make_entry(self.root / f'made{index}', NAME)
+                (Path(store.path) / 'entries' / NAME).mkdir(parents=True)
+                with self.assertRaisesRegex(StoreError, 'holds no record'):
+                    store.publish(NAME, entry)
+                self.assertEqual(store.present([NAME]), set())
+                (Path(store.path) / 'entries' / NAME).rmdir()
+                self.assertEqual(store.publish(NAME, entry), 'published')
+                self.assertEqual(list((Path(store.path) / 'incoming').iterdir()), [])
 
     def test_what_the_store_lacks_is_an_error_here(self) -> None:
         with self.assertRaisesRegex(StoreError, 'rsync at elsewhere'):
@@ -596,6 +615,24 @@ class SyncTests(Scratch):
         self.assertEqual(os.readlink(destination / 'lib/link.a'), '../include/changed.hpp')
         self.assertTrue((destination / 'bin/tool').stat().st_mode & 0o100)
 
+    def test_a_source_that_cannot_be_read_fails_the_copy_and_deletes_nothing(self) -> None:
+        source: Path = self.root / 'source'
+        destination: Path = self.root / 'destination'
+        (source / 'include').mkdir(parents=True)
+        (source / 'include/kept.hpp').write_text('kept', encoding='utf-8')
+        tapeout.sync_by_content(source, destination)
+        (source / 'include').chmod(0)
+        self.addCleanup((source / 'include').chmod, 0o755)
+        if os.access(source / 'include', os.R_OK):
+            self.skipTest('this user reads any folder')
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'could not be read'):
+            tapeout.sync_by_content(source, destination)
+        self.assertTrue((destination / 'include/kept.hpp').is_file())
+        remove_tree(source)
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'is gone'):
+            tapeout.sync_by_content(source, destination)
+        self.assertTrue((destination / 'include/kept.hpp').is_file())
+
     def test_what_a_build_compiled_is_counted_from_ninjas_logs_without_cmakes_probes(self) -> None:
         tree: Path = self.root / 'build'
         (tree / 'CMakeFiles/CMakeScratch/TryCompile-x').mkdir(parents=True)
@@ -808,6 +845,7 @@ class ApplicationTests(Workspace):
         fixed: Path = folder.with_name(folder.name + tapeout_app.FIXED_SUFFIX)
         with mock.patch.multiple(tapeout_app, run_logged=quiet, check_linked=quiet, toolchain_text=quiet,
                                  check_compiled=mock.Mock(return_value=1), binary_tools=quiet), \
+                mock.patch.object(tapeout, 'drop_dead_outputs'), \
                 mock.patch.object(tapeout, 'load_config', return_value=config), \
                 mock.patch.object(tapeout, 'config_path'), \
                 mock.patch.object(tapeout, 'host_label', return_value='linux-x64'), mock.patch('builtins.print'):
@@ -845,6 +883,98 @@ class ApplicationTests(Workspace):
         (folder / 'notes.txt').write_text('mine', encoding='utf-8')
         with self.assertRaisesRegex(tapeout.TapeoutError, 'did not make'):
             tapeout_app.own_folder(folder, NAME)
+
+
+class SparseTests(Scratch):
+    def test_a_kept_sparse_checkout_follows_a_changed_list(self) -> None:
+        source: Path = self.root / 'source'
+        commit: str = commit_files(source, {'a/x': 'x', 'b/y': 'y', 'c/z': 'z'})
+        checkout: Path = self.root / 'checkout'
+        listed: tuple[str, ...]
+        for listed in (('a',), ('a', 'b'), ('b',)):
+            with self.subTest(listed=listed):
+                tapeout.check_out(source, checkout, commit, listed)
+                found: list[str] = sorted(path.relative_to(checkout).as_posix() for path in checkout.rglob('*')
+                                          if path.is_file() and '.git' not in path.relative_to(checkout).parts)
+                self.assertEqual(found, sorted({'a': 'a/x', 'b': 'b/y'}[name] for name in listed))
+
+
+# A small CMake project in two commits. B drops a generated header, renames a source, replaces a resource, turns
+# an option's default off and, on a Mac, replaces a bundle's icon (plan-paint.icns beside app-icon.icns).
+STANDIN_A: dict[str, str] = {
+    'CMakeLists.txt': (
+        'cmake_minimum_required(VERSION 3.20)\nproject(standin C)\n'
+        'option(STANDIN_EXTRA "an extra output" ON)\n'
+        'add_custom_command(OUTPUT gen.h COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/gen.h.in gen.h '
+        'DEPENDS gen.h.in)\n'
+        'add_custom_command(OUTPUT res/a.txt COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/a.txt '
+        'res/a.txt DEPENDS a.txt)\n'
+        'add_executable(standin main.c ${CMAKE_CURRENT_BINARY_DIR}/gen.h ${CMAKE_CURRENT_BINARY_DIR}/res/a.txt)\n'
+        'target_include_directories(standin PRIVATE ${CMAKE_CURRENT_BINARY_DIR})\n'
+        'if(STANDIN_EXTRA)\n  add_custom_command(OUTPUT extra.txt COMMAND ${CMAKE_COMMAND} -E touch extra.txt)\n'
+        '  add_custom_target(extra ALL DEPENDS extra.txt)\nendif()\n'
+        'if(APPLE)\n  add_executable(bundled MACOSX_BUNDLE program.c plan-paint.icns)\n'
+        '  set_source_files_properties(plan-paint.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)\nendif()\n'),
+    'main.c': '#include "gen.h"\nint main(void) { return GEN; }\n', 'gen.h.in': '#define GEN 0\n', 'a.txt': 'a\n',
+    'program.c': 'int main(void) { return 0; }\n', 'plan-paint.icns': 'old icon\n'}
+STANDIN_B: dict[str, str] = {
+    'CMakeLists.txt': (
+        'cmake_minimum_required(VERSION 3.20)\nproject(standin C)\n'
+        'option(STANDIN_EXTRA "an extra output" OFF)\n'
+        'add_custom_command(OUTPUT res/b.txt COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/b.txt '
+        'res/b.txt DEPENDS b.txt)\n'
+        'add_executable(standin renamed.c ${CMAKE_CURRENT_BINARY_DIR}/res/b.txt)\n'
+        'if(STANDIN_EXTRA)\n  add_custom_command(OUTPUT extra.txt COMMAND ${CMAKE_COMMAND} -E touch extra.txt)\n'
+        '  add_custom_target(extra ALL DEPENDS extra.txt)\nendif()\n'
+        'if(APPLE)\n  add_executable(bundled MACOSX_BUNDLE program.c app-icon.icns)\n'
+        '  set_source_files_properties(app-icon.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)\nendif()\n'),
+    'renamed.c': 'int main(void) { return 0; }\n', 'b.txt': 'b\n', 'program.c': 'int main(void) { return 0; }\n',
+    'app-icon.icns': 'new icon\n'}
+# What CMake and Ninja write about a run, not what it built.
+BOOKKEEPING: frozenset[str] = frozenset({'.ninja_log', '.ninja_deps', 'CMakeFiles/CMakeConfigureLog.yaml',
+                                         'CMakeFiles/CMakeOutput.log', 'CMakeFiles/CMakeError.log'})
+
+
+@unittest.skipUnless(all(shutil.which(tool) for tool in ('cmake', 'ninja', 'cc')), 'needs CMake, Ninja and cc')
+class KeptTreeTests(Scratch):
+    """The class of a kept build directory holding what a fresh one would not: whatever a kept tree holds after
+    commit A and then B, a fresh tree of B holds the same files."""
+
+    def source(self, files: dict[str, str]) -> Path:
+        source: Path = self.root / 'source'
+        if source.exists():
+            remove_tree(source)
+        source.mkdir()
+        name: str
+        for name in files:
+            (source / name).write_text(files[name], encoding='utf-8')
+        return source
+
+    def build(self, source: Path, tree: Path) -> None:
+        # As tapeout_app.build configures a kept tree.
+        tapeout.forget_configuration(tree)
+        subprocess.run(['cmake', '-S', str(source), '-B', str(tree), '-G', 'Ninja'], check=True, capture_output=True)
+        tapeout.drop_dead_outputs(tree)
+        subprocess.run(['cmake', '--build', str(tree)], check=True, capture_output=True)
+
+    @staticmethod
+    def files(tree: Path) -> set[str]:
+        return {path.relative_to(tree).as_posix() for path in tree.rglob('*')
+                if (path.is_file() or path.is_symlink()) and path.relative_to(tree).as_posix() not in BOOKKEEPING}
+
+    def test_a_kept_tree_after_a_and_b_holds_what_a_fresh_tree_of_b_holds(self) -> None:
+        kept: Path = self.root / 'kept'
+        self.build(self.source(STANDIN_A), kept)
+        self.assertTrue((kept / 'gen.h').is_file() and (kept / 'extra.txt').is_file())
+        source: Path = self.source(STANDIN_B)
+        self.build(source, kept)
+        fresh: Path = self.root / 'fresh'
+        self.build(source, fresh)
+        self.assertEqual(sorted(self.files(kept) - self.files(fresh)), [])
+        self.assertEqual(sorted(self.files(fresh) - self.files(kept)), [])
+        name: str
+        for name in ('gen.h', 'res/a.txt', 'extra.txt', 'bundled.app/Contents/Resources/plan-paint.icns'):
+            self.assertFalse((kept / name).exists(), name)
 
 
 class CheckoutTests(Workspace):

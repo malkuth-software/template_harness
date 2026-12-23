@@ -201,6 +201,8 @@ def check_description(description: dict[str, Any]) -> None:
             plain_name(check['script'], '.py')
         elif not check['arguments'] or not inside_app(check['arguments'][0]):
             raise WorkerError(f'the description has a check that starts no program of the application: {check}')
+        if type(check['seconds']) is not int or check['seconds'] < 1:
+            raise WorkerError(f'the description has a check without a time limit in whole seconds: {check}')
 
 
 def inside_app(argument: str) -> bool:
@@ -329,18 +331,27 @@ def start_once(app: Path, tool: Runner) -> str:
     raise WorkerError(f'{app.name} ended with status {status} within {OBSERVED_SECONDS} seconds')
 
 
+def check_name(check: dict[str, Any]) -> str:
+    return shlex.join(([check['script']] if check['script'] is not None else []) + check['arguments'])
+
+
 def run_checks(app: Path, work: Path, description: dict[str, Any]) -> list[str]:
-    """Run the packager's checks on the application at `app`, in their order; what each showed."""
+    """Run the packager's checks on the application at `app`, in their order; what each showed. Each has the time
+    limit its packager gave, so a program that hangs (a terminal waiting on input) fails the check."""
     result: list[str] = []
     check: dict[str, Any]
     for check in description['checks']:
         arguments: list[str] = [argument.replace(APP_MARK, str(app)) for argument in check['arguments']]
         if check['script'] is not None:
             arguments = [sys.executable, '-B', str(work / CHECKS / check['script']), *arguments]
-        completed: subprocess.CompletedProcess[str] = subprocess.run(
-            arguments, input=check['input'], cwd=work, check=False, text=True, stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT)
-        named: str = shlex.join(([check['script']] if check['script'] is not None else []) + check['arguments'])
+        named: str = check_name(check)
+        completed: subprocess.CompletedProcess[str]
+        try:
+            completed = subprocess.run(arguments, input=check['input'], cwd=work, check=False, text=True,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=check['seconds'])
+        except subprocess.TimeoutExpired as error:
+            raise WorkerError(f'the check {named} did not end within {check["seconds"]} seconds:\n'
+                              + (error.output or '')) from error
         missing: list[str] = [text for text in check['expect'] if text not in completed.stdout]
         if completed.returncode != 0 or missing:
             raise WorkerError(f'the check {named} ended with status {completed.returncode}'
@@ -369,7 +380,7 @@ def assemble(archive: Path, digest: str, output: Path, work: Path, install: bool
     if description['package'] is not None:
         package = make_package(app, description['package'], output, work, tool)
     started: str = 'not asked for'
-    checked: list[str] = []
+    checked: list[str] = [check_name(check) + ': not run, nothing was installed' for check in description['checks']]
     if install:
         placed: Path = app if package is None else try_install(package, app, description['package'], signed, tool)
         started = start_once(placed, tool)

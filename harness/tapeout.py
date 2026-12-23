@@ -467,7 +467,10 @@ def sync_by_content(source: Path, destination: Path) -> None:
     folder: str
     names: list[str]
     files: list[str]
-    for folder, names, files in os.walk(source):
+    if not source.is_dir():
+        raise TapeoutError(f'{source} is gone; nothing is copied from it')
+    # A folder that cannot be read (or vanished meanwhile) fails the copy: a partial walk never deletes from the copy.
+    for folder, names, files in os.walk(source, onerror=walk_error):
         here: Path = Path(folder)
         relative: Path = here.relative_to(source)
         name: str
@@ -492,11 +495,36 @@ def sync_by_content(source: Path, destination: Path) -> None:
                 shutil.copymode(path, target)
         # os.walk does not enter a linked folder; the link itself was copied above.
         names[:] = [name for name in names if not (here / name).is_symlink()]
-    for folder, names, files in os.walk(destination, topdown=False):
+    for folder, names, files in os.walk(destination, topdown=False, onerror=walk_error):
         for name in names + files:
             path = Path(folder) / name
             if path.relative_to(destination).as_posix() not in wanted:
                 remove_tree(path)
+
+
+def walk_error(error: OSError) -> None:
+    raise TapeoutError(f'{error.filename} could not be read: {error.strerror}') from error
+
+
+def forget_configuration(tree: Path) -> None:
+    """What CMake keeps from a kept tree's last configure that a fresh tree would not have: the cache, whose values
+    outlive a changed default or an option no longer given, and the compiler and system it detected. Its objects and
+    Ninja's log stay, so the same commands rebuild nothing. (cmake --fresh removes all of CMakeFiles/, objects too.)"""
+    (tree / 'CMakeCache.txt').unlink(missing_ok=True)
+    detected: Path
+    for detected in sorted(tree.glob('CMakeFiles/*/CMakeSystem.cmake')):
+        remove_tree(detected.parent)
+
+
+def drop_dead_outputs(tree: Path) -> None:
+    """Delete what Ninja built in a kept tree and its new graph no longer makes (a generated file, a renamed source's
+    object, a resource copied into a bundle): run after every configure, before the build."""
+    program: str = 'ninja'
+    line: str
+    for line in (tree / 'CMakeCache.txt').read_text(encoding='utf-8', errors='replace').splitlines():
+        if line.startswith('CMAKE_MAKE_PROGRAM:'):
+            program = line.partition('=')[2]
+    subprocess.run([program, '-C', str(tree), '-t', 'cleandead'], check=True, capture_output=True, text=True)
 
 
 def make_mirror(clone: Path, commit: str, mirror: Path) -> None:
@@ -522,8 +550,10 @@ def check_out(mirror: Path, checkout: Path, commit: str, paths: tuple[str, ...] 
             text=True, check=False)
         if completed.returncode != 0:
             raise TapeoutError(f'checking out {checkout.name}: {completed.stderr.strip()}')
-        if paths:
-            git(checkout, 'sparse-checkout', 'set', '--no-cone', *('/' + path for path in paths))
+    if paths:
+        # Set at every checkout: a folder keeps its checkout when the list changes, and git then adds what is newly
+        # listed and removes what is no longer.
+        git(checkout, 'sparse-checkout', 'set', '--no-cone', *('/' + path for path in paths))
     git(checkout, '-c', 'core.autocrlf=false', 'checkout', '--quiet', '--force', '--detach', commit)
     # What a build wrote into a checkout and git does not ignore is not the commit's.
     git(checkout, 'clean', '-ffdq')
@@ -694,8 +724,7 @@ def compiled_since(before: dict[str, str], after: dict[str, str]) -> int:
 def build_entry(config: Config, spec: Spec, work: Path, job: Job) -> Path:
     """Build spec in its folder, work, which keeps what earlier builds made; the finished entry directory, with its
     record. Only the install is made afresh: an entry holds what this build installs and nothing an earlier one
-    left."""
-    check_build_inputs(config, spec)
+    left. The caller checked its inputs (check_build_inputs)."""
     work.mkdir(parents=True, exist_ok=True)
     # Resolved, so a mapped path is the one the compiler sees.
     work = work.resolve()

@@ -556,6 +556,8 @@ def build(app: App, arguments: argparse.Namespace) -> None:
                                                encoding='utf-8')
     environment: dict[str, str] = app_environment(app, built, content)
     sdk: str = built.sdk.as_posix()
+    # The kept build directory holds after its configure what a fresh one would (tapeout.forget_configuration).
+    tapeout.forget_configuration(built.build)
     run_logged(['cmake', '-S', str(app.root), '-B', str(built.build), '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
                 '-DCMAKE_TOOLCHAIN_FILE=' + toolchain.as_posix(), '-DCMAKE_PREFIX_PATH=' + sdk,
                 '-DGUIForms_DIR=' + sdk + '/lib/cmake/GUIForms', '-DGUI_FORMS_STX_PREFIX=' + sdk,
@@ -563,6 +565,7 @@ def build(app: App, arguments: argparse.Namespace) -> None:
                 # A shipped Linux program carries no run path, and cross hosts have no tool to remove one.
                 *(['-DCMAKE_SKIP_RPATH=ON'] if built.system == 'linux' else []),
                 *app.options(built)], app.root, environment)
+    tapeout.drop_dead_outputs(built.build)
     check_linked(built.build, content)
     if built.system == 'macos':
         check_macos(built.build, content, record, tapeout.compiler_identity(config.llvm))

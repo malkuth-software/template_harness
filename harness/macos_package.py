@@ -247,11 +247,14 @@ def handover_check(arguments: list[str], folder: Path) -> None:
     parser.add_argument('--script', type=Path, help='a Python script the archive carries, run with the arguments')
     parser.add_argument('--input', default='', help='the text given on standard input')
     parser.add_argument('--expect', action='append', default=[], help='text the output must hold (repeatable)')
+    parser.add_argument('--seconds', type=int, required=True, help='the time limit of the check')
     parser.add_argument('arguments', nargs='+')
     options: argparse.Namespace = parser.parse_args(arguments)
     script: str | None = options.script.name if options.script is not None else None
     check: dict[str, Any] = {'script': script, 'arguments': options.arguments, 'input': options.input,
-                             'expect': options.expect}
+                             'expect': options.expect, 'seconds': options.seconds}
+    if options.seconds < 1:
+        parser.error('--seconds is a positive number of seconds')
     if script is None and not macos_worker.inside_app(options.arguments[0]):
         parser.error(f'without --script the first argument is a program of the application: {macos_worker.APP_MARK}/...')
     calls: Calls = Calls(folder)

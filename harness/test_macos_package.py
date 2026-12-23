@@ -239,9 +239,10 @@ class HandOverTests(Scratch):
             {'app': '../Other.app'}, {'zip': {'name': '../x.zip', 'options': []}}, {'package': {'name': 'x.zip'}},
             {'sign': [{'path': '/bin/ls', 'options': ['--sign', '-']}]}, {'sign': [{'path': '../x', 'options': []}]},
             {'sign': [{'path': '.', 'options': ['--sign', 'Someone']}]}, {'schema': 1},
-            {'checks': [{'script': '../x.py', 'arguments': [], 'input': '', 'expect': []}]},
-            {'checks': [{'script': None, 'arguments': ['/bin/sh'], 'input': '', 'expect': []}]},
-            {'checks': [{'script': None, 'arguments': ['{app}/../../bin/sh'], 'input': '', 'expect': []}]}]
+            {'checks': [{'script': '../x.py', 'arguments': [], 'input': '', 'expect': [], 'seconds': 5}]},
+            {'checks': [{'script': None, 'arguments': ['/bin/sh'], 'input': '', 'expect': [], 'seconds': 5}]},
+            {'checks': [{'script': None, 'arguments': ['{app}/../../bin/sh'], 'input': '', 'expect': [], 'seconds': 5}]},
+            {'checks': [{'script': 'x.py', 'arguments': [], 'input': '', 'expect': [], 'seconds': 0}]}]
         change: dict[str, Any]
         for change in changes:
             with self.subTest(change=change), self.assertRaises(WorkerError):
@@ -256,8 +257,8 @@ class HandOverTests(Scratch):
         app: Path = self.root / 'Sample.app'
         statuses += [
             self.call(calls.parent, 'handover-check', '--app', str(app), '--script', str(script), '--input', 'info',
-                      '--expect', 'INFO', '--', '--executable', '{app}/Contents/MacOS/sample-cli'),
-            self.call(calls.parent, 'handover-check', '--app', str(app), '/bin/sh')]
+                      '--expect', 'INFO', '--seconds', '30', '--', '--executable', '{app}/Contents/MacOS/sample-cli'),
+            self.call(calls.parent, 'handover-check', '--app', str(app), '--seconds', '5', '/bin/sh')]
         self.assertEqual(statuses, [0] * 7 + [2])
         output: Path = self.root / 'output'
         output.mkdir()
@@ -271,6 +272,10 @@ class HandOverTests(Scratch):
                          ['smoke.py --executable {app}/Contents/MacOS/sample-cli: passed'])
         description['checks'][0]['expect'] = ['ready']
         with self.assertRaisesRegex(WorkerError, re.escape("without ['ready']:\nINFO --executable " + str(unpacked))):
+            macos_worker.run_checks(unpacked, work, description)
+        (work / macos_worker.CHECKS / 'smoke.py').write_text('import time\ntime.sleep(30)\n', encoding='utf-8')
+        description['checks'][0]['seconds'] = 1
+        with self.assertRaisesRegex(WorkerError, 'did not end within 1 seconds'):
             macos_worker.run_checks(unpacked, work, description)
 
     def test_the_same_application_gives_the_same_archive(self) -> None:

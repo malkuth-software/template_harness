@@ -712,10 +712,11 @@ are LLVM's or `harness/macos_package.py`'s, first on `PATH`. There is no
 `iconutil`: an application's `.icns` is made once with Apple's `iconutil`
 on a Mac and committed. A packager that cannot start its programs where it
 runs names what the worker is to run on the installed application with
-`handover-check --app X.app [--script FILE] [--input TEXT] [--expect TEXT]... -- ARG...`:
+`handover-check --app X.app --seconds N [--script FILE] [--input TEXT] [--expect TEXT]... -- ARG...`:
 a program of the application (`{app}/Contents/MacOS/...`), or a Python
 script the hand-over carries; the worker fails when one ends with an error
-or its output lacks an `--expect` text, and its record lists each check.
+or its output lacks an `--expect` text, or it runs past its `--seconds`; its record lists each check,
+and one it did not run (nothing installed) as not run.
 
 What Apple's checks look at on a user's Mac is made by Apple's tools alone:
 the signature with its seal, the zip and the installer package. The build
