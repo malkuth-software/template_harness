@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import json
 import os
 from pathlib import Path
@@ -457,6 +457,9 @@ def app_environment(app: App, built: Built, content: Path) -> dict[str, str]:
     return result
 
 
+TRIAL_TEXT: str = 'This is a trial build, which is never packaged or released: build it again without --trial.\n'
+
+
 def fresh_build(build: Path, name: str) -> None:
     """Empty a build directory this tool made for another entry; refuse one it did not make."""
     marker: Path = build / MARKER_NAME
@@ -484,6 +487,9 @@ def parser_of(app: App) -> argparse.ArgumentParser:
     parser.add_argument('--version', default='', help="the release version (default: the application's own)")
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
     parser.add_argument('--no-package', action='store_true', help='stop after the build and its checks')
+    parser.add_argument('--trial', action='store_true',
+                        help='a copy to try out: accept an entry of tapeout.py ensure --trial, stop after the build and '
+                             'its checks, and mark the build so that it is never packaged or released')
     if app.arguments is not None:
         app.arguments(parser)
     return parser
@@ -501,7 +507,8 @@ def deliver(products: Path, output: Path) -> list[Path]:
 
 
 def sdk_record(built: Built, record: dict[str, Any]) -> dict[str, Any]:
-    result: dict[str, Any] = {'target': built.target, 'tapeout': record['name'], 'tapeout_digest': record['digest'],
+    result: dict[str, Any] = {'target': built.target, 'trial': getattr(built.arguments, 'trial', False),
+                              'tapeout': record['name'], 'tapeout_digest': record['digest'],
                               'sources': built.commits, 'compiler': record['made_of']['compiler']}
     return result
 
@@ -516,26 +523,30 @@ def write_receipt(app: App, built: Built, record: dict[str, Any], count: int, ou
 
 def build(app: App, arguments: argparse.Namespace) -> None:
     refuse_platform(app, arguments.target)
-    if not arguments.no_package:
+    trial: bool = getattr(arguments, 'trial', False)
+    if not (arguments.no_package or trial):
         changes: str = tapeout.git(app.root, 'status', '--porcelain', '--untracked-files=no')
         if changes:
             raise TapeoutError(f'{app.root} has changes to tracked files; a package is made from a commit:\n{changes}')
     config: tapeout.Config = tapeout.load_config(tapeout.config_path())
     pins: tapeout.Pins = tapeout.pins_of(config, tapeout.app_pin(app.root))
     options: tapeout.Options = tapeout.Options(arguments.jobs, may_build=False)
-    spec: tapeout.Spec = tapeout.spec_of(config, 'sdk', arguments.target, pins)
-    content: Path = tapeout.ensure(config, spec, options)
-    tools: Path = tapeout.ensure(config, tapeout.spec_of(config, 'tools', tapeout.host_label(), pins), options)
+    content: Path = tapeout.ensure(config, replace(tapeout.spec_of(config, 'sdk', arguments.target, pins), trial=trial),
+                                   options)
+    tools: Path = tapeout.ensure(config, replace(tapeout.spec_of(config, 'tools', tapeout.host_label(), pins),
+                                                 trial=trial), options)
     record: dict[str, Any] = read_record(content.parent)
     settings: tapeout.TargetConfig = config.targets.get(arguments.target, tapeout.TargetConfig('', None, None))
     version: str = arguments.version or (app.version() if app.version is not None else '')
+    folder: Path = (arguments.build or app.root / '.build/in-house' / (arguments.target + ('-trial' if trial else ''))
+                    ).resolve()
     built: Built = Built(
-        arguments, app.root, arguments.target,
-        (arguments.build or app.root / '.build/in-house' / arguments.target).resolve(),
-        (arguments.build or app.root / '.build/in-house' / arguments.target).resolve() / app.products, version, content / tapeout.SDK_NAME,
+        arguments, app.root, arguments.target, folder, folder / app.products, version, content / tapeout.SDK_NAME,
         content / tapeout.RUNTIME_NAME, tools, config.llvm / 'bin', settings.sysroot, dict(record['source']),
         tapeout.git(app.root, 'rev-parse', 'HEAD'), config.sources)
-    fresh_build(built.build, spec.name)
+    fresh_build(built.build, record['name'] + (' trial' if trial else ''))
+    if trial:
+        (built.build / macos_package.TRIAL_NAME).write_text(TRIAL_TEXT, encoding='utf-8')
     toolchain: Path = built.build / TOOLCHAIN_FILE
     toolchain.write_text(toolchain_text(built.target, content, built.llvm_bin, built.sysroot), encoding='utf-8')
     (built.build / SDK_RECORD_NAME).write_text(json.dumps(sdk_record(built, record), indent=2, sort_keys=True) + '\n',
@@ -559,7 +570,9 @@ def build(app: App, arguments: argparse.Namespace) -> None:
     if built.system == 'macos':
         read: int = check_macos_imports(built.build, content, built.arch, built.llvm_bin / 'llvm-nm')
         print(f'{app.name}: the system symbols of {read} programs are in the table and on the minimum system', flush=True)
-    if arguments.no_package:
+    if trial:
+        print(f'{app.name}: a trial build, not to be packaged or released, in {built.build}', flush=True)
+    if arguments.no_package or trial:
         return
     if built.output.exists():
         shutil.rmtree(built.output)

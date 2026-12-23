@@ -332,6 +332,8 @@ class Store:
             if self.shared and (record is None or record.get('apple_sdk') is not False):
                 raise StoreError(f"{name} was built against Apple's SDK or does not say it was not: nothing of that "
                                  'SDK leaves the Mac that built it, so the store does not take it')
+            if self.shared and record.get('trial'):
+                raise StoreError(f'{name} is a trial, whose compiler cache is unchecked: it stays on its host')
             problems: list[str] = problems_of(incoming, name)
             if problems:
                 raise StoreError(f'{name} arrived damaged: ' + '; '.join(problems[:10]))

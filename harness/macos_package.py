@@ -41,6 +41,9 @@ import zlib
 import macos_worker
 
 STATE_FILE: str = 'calls.json'
+# The mark of a build that is only tried out, in its folder; tapeout_app.py writes it, and every packager and
+# macos_release.py refuse a folder that has it.
+TRIAL_NAME: str = 'TRIAL'
 STATE_FOLDER: str = 'handover'
 
 
@@ -250,8 +253,18 @@ def write_archive(app: Path, description: dict[str, Any], output: Path) -> None:
                     archive.addfile(entry, stream)
 
 
+def trial_text(folder: Path) -> str:
+    """Why nothing under folder may be packaged or released: the text of its trial mark, or ''."""
+    mark: Path = folder / TRIAL_NAME
+    return mark.read_text(encoding='utf-8').strip() if mark.is_file() else ''
+
+
 def hand_over(folder: Path, output: Path) -> list[Path]:
     """Write the archive of every application the packagers wrapped, named after its packages."""
+    parent: Path
+    for parent in folder.parents:
+        if trial_text(parent):
+            raise PackageError(trial_text(parent))
     calls: Calls = Calls(folder)
     result: list[Path] = []
     name: str

@@ -95,7 +95,8 @@ and new form. Provisional rows there may change without an entry.
   declarations on any building host, with no Apple SDK. An entry's compiles go
   through one ccache a host, the C++ runtime of a macOS or Windows target is an
   entry of its own, and each entry records how many files its build compiled;
-  `compare --compiler-cache` shows that the cache changes no byte.
+  `compare --compiler-cache` shows that the cache changes no byte, and `--trial`
+  makes a copy to try out before that, which is never packaged or released.
 - `harness-macos-package.yml` and `harness/macos_worker.py`: Apple's tools
   sign and wrap a macOS application on a GitHub runner from a finished build.
   `harness/macos_package.py` writes what is handed over and

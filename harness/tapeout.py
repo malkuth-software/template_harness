@@ -12,6 +12,9 @@ configuration file and the whole path.
       Print the directory of the entry on this host: its own copy, else the
       store's, else, waiting for a host that is building it, that host's, else
       one built here and published.
+      With --trial, what the store lacks is built here from the compiler cache
+      even before its check (compare --compiler-cache) has passed. Such an
+      entry is named trial-..., stays on this host and is never released.
   tapeout.py publish --target T [--part sdk|tools|runtime] [--app DIR]
       Send this host's copy to the store, after a build whose upload failed.
   tapeout.py compare --target T [--part sdk|tools|runtime] [--app DIR]
@@ -129,6 +132,7 @@ RUNTIME_SOURCES: dict[str, dict[str, tuple[str, ...]]] = {
                 'stxlib': ('include', 'src', 'tools/windows_libcxx')}}
 # The compiler cache of this host, its settings and the checks it has passed, beside the entries.
 CCACHE: str = 'ccache'
+TRIAL_PREFIX: str = 'trial-'
 CCACHE_NAME: str = 'compiler-cache'
 # Room for every part and target over many commits.
 CCACHE_LIMIT: str = '40G'
@@ -367,6 +371,8 @@ class Spec:
     target: str
     pins: Pins
     fields: dict[str, Any]
+    # Built from an unchecked compiler cache, to be tried out on this host alone.
+    trial: bool = False
 
     @property
     def key(self) -> str:
@@ -376,7 +382,7 @@ class Spec:
 
     @property
     def name(self) -> str:
-        return f'{self.kind}-{self.key[:24]}'
+        return f'{TRIAL_PREFIX if self.trial else ""}{self.kind}-{self.key[:24]}'
 
     @property
     def kind(self) -> str:
@@ -536,7 +542,7 @@ def cache_mode(config: Config, spec: Spec) -> str:
     if shutil.which(CCACHE) is None:
         say(f'no {CCACHE} on this host: every file of {spec.name} is compiled')
         return CACHE_OFF
-    if spec.kind in passed_checks(config):
+    if spec.trial or spec.kind in passed_checks(config):
         return CACHE_READ
     say(f'{spec.name} takes nothing from the compiler cache, only fills it, until this has passed: tapeout.py compare '
         f'--compiler-cache --part {spec.part} --target {spec.target}')
@@ -778,7 +784,7 @@ def build_entry(config: Config, spec: Spec, work: Path, job: Job) -> Path:
     counted: bool = job.cache != CACHE_OFF and shutil.which(CCACHE) is not None
     record: dict[str, Any] = write_record(entry, {
         'name': spec.name, 'key': spec.key, 'part': spec.part, 'target': spec.target, 'made_of': spec.fields,
-        'apple_sdk': spec.apple_sdk, 'source': {name: spec.pins[name].commit for name in SOURCES},
+        'apple_sdk': spec.apple_sdk, 'trial': spec.trial, 'source': {name: spec.pins[name].commit for name in SOURCES},
         'built_by': config.host, 'started': started, 'finished': time.time(),
         'compiles': count_compiles(work / 'ccache-stats.log') if counted else None})
     say(f'{spec.name}: {compiles_text(record)}')
@@ -843,8 +849,9 @@ def copy_entry(source: Path, destination: Path) -> None:
 
 
 def store_of(config: Config, spec: Spec) -> Store | Client:
-    """Where spec is claimed and published: the shared store, or for what stays on this Mac, its own cache."""
-    result: Store | Client = Store(config.cache, shared=False) if spec.apple_sdk else Client(config.store)
+    """Where spec is claimed and published: the shared store, or for what stays on this host, its own cache."""
+    own: bool = spec.apple_sdk or spec.trial
+    result: Store | Client = Store(config.cache, shared=False) if own else Client(config.store)
     return result
 
 
@@ -853,7 +860,7 @@ def refuse_to_build(config: Config, spec: Spec, options: Options) -> None:
     if not options.may_build:
         raise TapeoutError(f'there is no {spec.name} ({spec.part} for {spec.target}, GUI.Forms '
                            f'{spec.pins["gui_forms"].commit[:12]}): run tapeout.py ensure --part {spec.part} --target '
-                           f'{spec.target} first')
+                           f'{spec.target}{" --trial" if spec.trial else ""} first')
     if spec.part == 'tools':
         return
     settings: TargetConfig | None = config.targets.get(spec.target)
@@ -877,15 +884,22 @@ def job_of(config: Config, spec: Spec, options: Options, build: Builder) -> Job:
     """The parts spec's build needs, each made first when it is missing."""
     if spec.part != 'sdk':
         return Job(options.jobs)
-    tools: Path = ensure(config, spec_of(config, 'tools', host_label(), spec.pins), options, build)
+    tools: Path = ensure(config, replace(spec_of(config, 'tools', host_label(), spec.pins), trial=spec.trial), options,
+                         build)
     runtime: Path | None = None
     if system_of(spec.target) in RUNTIME_SOURCES:
-        runtime = ensure(config, spec_of(config, 'runtime', spec.target, spec.pins), options, build)
+        runtime = ensure(config, replace(spec_of(config, 'runtime', spec.target, spec.pins), trial=spec.trial), options,
+                         build)
     return Job(options.jobs, tools, runtime)
 
 
 def ensure(config: Config, spec: Spec, options: Options, build: Builder = build_entry) -> Path:
-    """The entry's files on this host; built here only when no host has it or is building it."""
+    """The entry's files on this host; built here only when no host has it or is building it. A trial is made only
+    when there is no real entry to use."""
+    if spec.trial:
+        real: Spec = replace(spec, trial=False)
+        if cached(config, real.name) is not None or store_of(config, real).look(real.name)['entry'] is not None:
+            return ensure(config, real, options, build)
     announced: str = ''
     refused: bool = False
     while True:
@@ -955,6 +969,8 @@ def publish(config: Config, spec: Spec, options: Options) -> str:
     """Send this host's copy of spec to the store; what the store answered."""
     if spec.apple_sdk:
         raise TapeoutError(f"{spec.name} was built against Apple's SDK: it stays on this Mac")
+    if spec.trial:
+        raise TapeoutError(f'{spec.name} is a trial: it stays on this host')
     if cached(config, spec.name) is None:
         raise TapeoutError(f'this host has no {spec.name}')
     client: Client = Client(config.store)
@@ -1099,6 +1115,8 @@ def status_lines(config: Config, pins: Pins) -> list[str]:
         states: list[str] = []
         if cache.record(spec.name) is not None:
             states.append('here')
+        if cache.record(replace(spec, trial=True).name) is not None:
+            states.append('a trial here, never released')
         entry: dict[str, Any] | None = entries.get(spec.name)
         if entry is not None:
             states.append(f'in the store, built by {entry["built_by"]}, {moment(entry["finished"])}, '
@@ -1178,6 +1196,9 @@ def parser_of() -> argparse.ArgumentParser:
             command.add_argument('--part', choices=PARTS, default='sdk')
         if name in ('ensure', 'compare'):
             command.add_argument('--jobs', type=int, default=os.cpu_count() or 4)
+        if name in ('ensure', 'publish'):
+            command.add_argument('--trial', action='store_true',
+                                 help='an entry from the unchecked compiler cache, for this host alone')
         if name == 'compare':
             command.add_argument('--compiler-cache', action='store_true',
                                  help="compare this host's builds with its compiler cache and without it")
@@ -1211,6 +1232,7 @@ def run(arguments: argparse.Namespace) -> int:
         print('\n'.join(status_lines(config, pins)))
         return 0
     spec: Spec = spec_of(config, arguments.part, arguments.target, pins)
+    spec = replace(spec, trial=getattr(arguments, 'trial', False))
     if arguments.command == 'key':
         print(spec.name)
         if arguments.explain:

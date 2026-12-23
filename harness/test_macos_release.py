@@ -118,6 +118,19 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(macos_release.ReleaseError, 'is published'):
             self.make(github)
 
+    def test_a_trial_build_is_refused_before_anything_is_sent(self) -> None:
+        github: GitHub = GitHub(self.root / 'draft', [('completed', 'success')])
+        name: str
+        text: str
+        for name, text in ((macos_package.TRIAL_NAME, 'a trial'), ('tapeout.json', '{"tapeout": "trial-sdk-macos-arm64-0"}')):
+            with self.subTest(name=name):
+                (self.dist / name).write_text(text, encoding='utf-8')
+                with self.assertRaisesRegex(macos_release.ReleaseError, 'never released'):
+                    self.make(github)
+                (self.dist / name).unlink()
+        self.assertEqual(list(github.folder.iterdir()), [])
+
+
 
 if __name__ == '__main__':
     unittest.main()

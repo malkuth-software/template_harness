@@ -16,6 +16,7 @@ from unittest import mock
 
 import harness_testing
 import tapeout
+import macos_package
 import macos_worker
 import tapeout_app
 from tapeout_store import (CONTENT_NAME, RECORD_NAME, Client, Store, StoreError, pack, problems_of, read_record,
@@ -188,6 +189,14 @@ class EntryTests(Scratch):
         cache: Store = Store(self.root / 'cache', shared=False)
         token = cache.claim(TOOLS, 'one', 60)['token']
         self.assertEqual(cache.publish(TOOLS, token, packed(entry))['state'], 'published')
+
+    def test_the_shared_store_takes_no_trial(self) -> None:
+        name: str = tapeout.TRIAL_PREFIX + NAME
+        entry: Path = make_entry(self.root / 'trial', name)
+        write_record(entry, dict(read_record(entry) or {}, trial=True))
+        token: str = self.store.claim(name, 'one', 60)['token']
+        with self.assertRaisesRegex(StoreError, 'is a trial'):
+            self.store.publish(name, token, packed(entry))
 
     def test_a_name_cannot_leave_the_store(self) -> None:
         name: str
@@ -616,6 +625,25 @@ class CompilerCacheTests(Workspace):
         self.release('4.13')
         self.assertEqual(tapeout.cache_mode(config, spec), 'fill')
 
+    def test_a_trial_reads_the_unchecked_cache_and_never_stands_for_the_real_entry(self) -> None:
+        config: tapeout.Config = self.config('one')
+        spec: tapeout.Spec = self.spec(config, target='macos-arm64')
+        trial: tapeout.Spec = replace(spec, trial=True)
+        with mock.patch.object(tapeout, 'host_label', return_value='linux-x64'):
+            with self.assertRaisesRegex(tapeout.TapeoutError, '--target macos-arm64 --trial first'):
+                tapeout.ensure(config, trial, replace(QUICK, may_build=False), self.build)
+            content: Path = tapeout.ensure(config, trial, QUICK, self.build)
+            self.assertEqual(self.modes(), ['read'] * 3)
+            self.assertTrue(content.parent.name.startswith('trial-sdk-macos-arm64-'))
+            self.assertEqual(self.store.listing()['entries'], [])
+            with self.assertRaisesRegex(tapeout.TapeoutError, 'is a trial'):
+                tapeout.publish(config, trial, QUICK)
+            # An ordinary build makes its own parts, in the same folders; a trial then uses the real entry.
+            real: Path = tapeout.ensure(config, spec, QUICK, self.build)
+            self.assertEqual(self.modes(), ['fill'] * 3)
+            self.assertNotEqual(real, content)
+            self.assertEqual(tapeout.ensure(config, trial, QUICK, self.build), real)
+
     def test_a_difference_withdraws_the_check_and_keeps_both_builds(self) -> None:
         config: tapeout.Config = self.config('one')
         spec: tapeout.Spec = self.spec(config)
@@ -857,6 +885,40 @@ class LinuxNeedsTests(Scratch):
         with mock.patch.object(tapeout_app.subprocess, 'run', return_value=done), \
                 self.assertRaisesRegex(tapeout.TapeoutError, 'run path'):
             tapeout_app.linux_needs(self.program(0xB7), 'linux-arm64')
+
+
+class TrialApplicationTests(Workspace):
+    def test_a_trial_is_marked_is_not_packaged_and_gives_way_to_a_real_build(self) -> None:
+        root: Path = self.root / 'app'
+        commit_files(root, {'gui_forms.lock': f'commit = "{self.gui_forms}"\n'})
+        config: tapeout.Config = self.config('one')
+        packaged: list[str] = []
+        app: tapeout_app.App = tapeout_app.App('sample', root, ('sample',),
+                                               package=lambda built: packaged.append('packager') or [['true']])
+        folder: Path = self.root / 'build'
+        arguments: Any = tapeout_app.parser_of(app)
+        quiet: Any = mock.Mock(return_value='')
+        with mock.patch.multiple(tapeout_app, run_logged=quiet, check_linked=quiet, toolchain_text=quiet,
+                                 check_compiled=mock.Mock(return_value=1), binary_tools=quiet), \
+                mock.patch.object(tapeout, 'load_config', return_value=config), \
+                mock.patch.object(tapeout, 'config_path'), \
+                mock.patch.object(tapeout, 'host_label', return_value='linux-x64'), mock.patch('builtins.print'):
+            spec: tapeout.Spec = replace(self.spec(config), trial=True)
+            tapeout.ensure(config, spec, QUICK, self.build)
+            command: list[str] = ['--target', 'linux-x64', '--build', str(folder), '--output', str(self.root / 'dist')]
+            with self.assertRaisesRegex(tapeout.TapeoutError, 'there is no sdk-linux-x64'):
+                tapeout_app.build(app, arguments.parse_args(command))
+            tapeout_app.build(app, arguments.parse_args([*command, '--trial']))
+            self.assertEqual(packaged, [])
+            self.assertTrue(json.loads((folder / tapeout_app.SDK_RECORD_NAME).read_text(encoding='utf-8'))['trial'])
+            with self.assertRaisesRegex(macos_package.PackageError, 'never packaged or released'):
+                macos_package.hand_over(folder / 'binary-tools/handover', self.root)
+            # Even over the same real entry, a trial build's folder is emptied before a real one.
+            tapeout.ensure(config, self.spec(config), QUICK, self.build)
+            tapeout_app.build(app, arguments.parse_args([*command, '--trial']))
+            self.assertTrue((folder / macos_package.TRIAL_NAME).is_file())
+            tapeout_app.build(app, arguments.parse_args([*command, '--no-package']))
+            self.assertFalse((folder / macos_package.TRIAL_NAME).exists())
 
 
 class CheckoutTests(Workspace):

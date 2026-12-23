@@ -694,6 +694,21 @@ python3 harness/tapeout.py compare --compiler-cache --part runtime --target maco
 python3 harness/tapeout.py compare --compiler-cache --target macos-arm64
 ```
 
+**A copy to try out** need not wait for that check:
+
+```sh
+python3 harness/tapeout.py ensure --target macos-arm64 --trial
+python3 tools/build_in_house.py --target macos-arm64 --trial   # the application's script
+```
+
+With `--trial`, `ensure` uses the real entry when there is one, and otherwise
+builds an entry that takes from the unchecked cache. That entry is named
+`trial-...` and marked in its record; it stays on its host, `publish` and the
+store refuse it, and an ordinary `ensure` never uses it. The application's
+build stops before its packages, in `.build/in-house/<target>-trial`, and a
+file `TRIAL` in that folder makes every packager and `macos_release.py` refuse
+it. The mark is on the folder: an application copied out of it carries none.
+
 The cache stays on its host. Its keys name the compiler binary and absolute
 paths, so another host would find nothing in it; hosts share finished entries.
 
