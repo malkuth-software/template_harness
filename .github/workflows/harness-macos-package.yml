@@ -1,0 +1,97 @@
+name: Harness macOS package
+# The last step of a macOS release (harness/macos_worker.py): Apple's tools
+# sign an application that was built elsewhere, wrap it in its zip and
+# installer package, install and start it, and the packages go to the draft
+# release the application came from. Nothing is compiled, and nothing is
+# published. An application starts it with a file of its own on its default
+# branch, .github/workflows/macos-package.yml; harness/macos_release.py finds
+# the run by its run-name:
+#
+#   name: macOS package
+#   run-name: 'macOS package: ${{ inputs.archive }} ${{ inputs.sha256 }}'
+#   on:
+#     workflow_dispatch:
+#       inputs:
+#         tag: {description: The draft release's tag, type: string, required: true}
+#         archive: {description: The hand-over archive on that draft, type: string, required: true}
+#         sha256: {description: Its SHA-256, type: string, required: true}
+#   permissions:
+#     contents: write
+#   jobs:
+#     package:
+#       uses: malkuth-software/template_harness/.github/workflows/harness-macos-package.yml@<commit>
+#       with:
+#         tag: ${{ inputs.tag }}
+#         archive: ${{ inputs.archive }}
+#         sha256: ${{ inputs.sha256 }}
+#         harness_commit: <the same commit>
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The tag of the draft release that holds the archive and receives the packages
+        type: string
+        required: true
+      archive:
+        description: The hand-over archive's name (*.macos-input.tar.gz)
+        type: string
+        required: true
+      sha256:
+        description: The archive's SHA-256
+        type: string
+        required: true
+      harness_commit:
+        description: The template_harness commit whose worker script runs; the one this workflow is called at
+        type: string
+        required: true
+permissions:
+  contents: write  # a draft release is read and written with no less
+jobs:
+  package:
+    runs-on: macos-15
+    timeout-minutes: 20
+    concurrency:
+      group: macos-package-${{ inputs.tag }}-${{ inputs.archive }}
+      cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+      ARCHIVE: ${{ inputs.archive }}
+      SHA256: ${{ inputs.sha256 }}
+      HARNESS_COMMIT: ${{ inputs.harness_commit }}
+    steps:
+      - name: Check the inputs
+        run: |
+          [[ "$ARCHIVE" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*\.macos-input\.tar\.gz$ ]] || { echo "archive: not a hand-over archive's name"; exit 1; }
+          [[ "$SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "sha256: 64 hexadecimal digits"; exit 1; }
+          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._+/-]*$ ]] || { echo "tag: not a release tag"; exit 1; }
+          [[ "$HARNESS_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "harness_commit: a full commit"; exit 1; }
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: malkuth-software/template_harness
+          ref: ${{ inputs.harness_commit }}
+          path: template_harness
+          sparse-checkout: harness/macos_worker.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - name: Download the archive from the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ] || { echo "$TAG is no draft release"; exit 1; }
+          gh release download "$TAG" --pattern "$ARCHIVE" --dir handover
+      - name: Sign, wrap, install and start
+        run: python3 -B template_harness/harness/macos_worker.py assemble --archive "handover/$ARCHIVE" --sha256 "$SHA256" --output packages
+      # Without --clobber: an asset that is there already is not replaced.
+      - name: Upload the packages to the same draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ] || { echo "$TAG was published meanwhile"; exit 1; }
+          gh release upload "$TAG" packages/*

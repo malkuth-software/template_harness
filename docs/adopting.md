@@ -679,11 +679,38 @@ building host. The entry holds STXlib's generated declarations of Apple's
 libraries, the files that link by name and the toolchain file, so nothing of
 Apple's SDK is read, on a Mac either. The build checks that the compiler, the
 C++ runtime, the declarations and the deployment target are the entry's.
-While the packager runs, the names it calls on a Mac (`codesign`, `ditto`,
-`pkgbuild`, `iconutil`, `lipo`, `otool`, `install_name_tool`, `strip`) come
-first on `PATH` and are `harness/macos_package.py`'s, or LLVM's under those
-names. The signature is ad hoc. A Mac is needed only to start the program and
-to have Apple's tools judge the package.
+While the packager runs, `otool`, `install_name_tool`, `strip`, `lipo` and
+`iconutil` are LLVM's or `harness/macos_package.py`'s, first on `PATH`.
+
+What Apple's checks look at on a user's Mac is made by Apple's tools alone:
+the signature with its seal, the zip and the installer package. The build
+writes down the `codesign`, `ditto` and `pkgbuild` calls the packager makes
+and hands over, for each application, one `*.macos-input.tar.gz`: the finished
+application, a manifest of every file in it, and those calls. A GitHub macOS
+runner makes them (`harness-macos-package.yml`, [CI templates](ci.md)). It
+compiles nothing, and it fails when anything but a signature changed.
+
+```sh
+python3 tools/build_in_house.py --target macos-arm64
+python3 template_harness/harness/macos_release.py send --dist dist/macos-arm64 \
+    --repository owner/example --tag v1.2.3       # the tag of a draft release
+```
+
+`send` puts the archives on the draft, starts the runner and brings the
+packages back. When no runner comes within 30 minutes (`--start-within`) it
+says so, exits with 3 and leaves the draft as it is; `collect`, with the same
+arguments, takes it up later. Publishing is done by hand, once every asset is
+on the draft and the hand-over archives are deleted from it.
+
+To try an unsigned application on a Mac, unpack it there and sign that copy
+first, since stripping and editing leave only the linker's kind of signature:
+
+```sh
+tar -xzf example-1.2.3.macos-input.tar.gz app
+codesign --force --deep --sign - app/Example.app && open app/Example.app
+```
+
+Such a copy is for that Mac and is never released.
 
 ## 7. The gate for each product
 

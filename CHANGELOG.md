@@ -92,8 +92,12 @@ and new form. Provisional rows there may change without an entry.
   stored SDK and fails when a toolkit source was compiled. The local builds'
   path; CI is unchanged (`docs/adopting.md`, "One tapeout for every
   application"). A macOS application is compiled from the entry's own
-  declarations and packaged by `harness/macos_package.py` on any building
-  host: no Apple SDK or tool takes part.
+  declarations on any building host, with no Apple SDK.
+- `harness-macos-package.yml` and `harness/macos_worker.py`: Apple's tools
+  sign and wrap a macOS application on a GitHub runner from a finished build.
+  `harness/macos_package.py` writes what is handed over and
+  `harness/macos_release.py` sends it through a draft release and collects
+  the packages.
 - The house rule `HS-function-object` (`claude/rules/house.json`, owner
   2026-12-13): in STXlib's public headers (`include/stxlib/*.hpp`), every
   free function of namespace `stxlib` and its nested namespaces other than

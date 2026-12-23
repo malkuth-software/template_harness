@@ -78,6 +78,20 @@ compile commands. Inputs: `product_path`, `project`, `configure_command`,
 shares the runtime and install caches with the native job of the same
 platform.
 
+### `harness-macos-package.yml`
+
+The last step of a macOS release: Apple's tools sign an application that was
+built elsewhere and wrap it (`harness/macos_worker.py`). It takes one archive
+from a draft release, checks its SHA-256, and puts the zip, the installer
+package, their SHA-256 files and a record of the run on the same draft. It
+compiles nothing and never publishes. It needs `contents: write` and nothing
+else. Inputs: `tag`, `archive`, `sha256` and `harness_commit`, the commit the
+workflow is called at. An application calls it from
+`.github/workflows/macos-package.yml` on its default branch; the head of the
+workflow file shows that file whole.
+[One tapeout for every application](adopting.md#one-tapeout-for-every-application)
+describes the command that starts it.
+
 ### `.github/actions/harness-checkout`
 
 A composite action for jobs that call harness tools directly: inputs
