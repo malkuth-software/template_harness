@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import struct
 import subprocess
@@ -227,7 +228,7 @@ class HandOverTests(Scratch):
         app: Path = self.root / 'commands folder' / macos_package.STATE_FOLDER / 'app/Sample.app'
         description: dict[str, Any] = macos_worker.read_description(archive)
         (app / 'Contents/Resources/data.txt').write_text('other', encoding='utf-8')
-        macos_package.write_archive(app, description, archive)
+        macos_package.write_archive(app, description, app.parent, archive)
         self.assertNotEqual(macos_worker.file_sha256(archive), digest)
         with self.assertRaisesRegex(WorkerError, 'data.txt differs'):
             self.assemble(archive, Mac())
@@ -237,11 +238,40 @@ class HandOverTests(Scratch):
         changes: list[dict[str, Any]] = [
             {'app': '../Other.app'}, {'zip': {'name': '../x.zip', 'options': []}}, {'package': {'name': 'x.zip'}},
             {'sign': [{'path': '/bin/ls', 'options': ['--sign', '-']}]}, {'sign': [{'path': '../x', 'options': []}]},
-            {'sign': [{'path': '.', 'options': ['--sign', 'Someone']}]}, {'schema': 2}]
+            {'sign': [{'path': '.', 'options': ['--sign', 'Someone']}]}, {'schema': 1},
+            {'checks': [{'script': '../x.py', 'arguments': [], 'input': '', 'expect': []}]},
+            {'checks': [{'script': None, 'arguments': ['/bin/sh'], 'input': '', 'expect': []}]},
+            {'checks': [{'script': None, 'arguments': ['{app}/../../bin/sh'], 'input': '', 'expect': []}]}]
         change: dict[str, Any]
         for change in changes:
             with self.subTest(change=change), self.assertRaises(WorkerError):
                 macos_worker.check_description({**good, **change})
+
+    def test_the_packagers_checks_travel_with_the_application_and_run_on_it(self) -> None:
+        script: Path = self.root / 'smoke.py'
+        script.write_text('import sys\nprint(sys.stdin.read().upper(), *sys.argv[1:])\n', encoding='utf-8')
+        calls: Path
+        statuses: list[int]
+        calls, statuses = self.packaged()
+        app: Path = self.root / 'Sample.app'
+        statuses += [
+            self.call(calls.parent, 'handover-check', '--app', str(app), '--script', str(script), '--input', 'info',
+                      '--expect', 'INFO', '--', '--executable', '{app}/Contents/MacOS/sample-cli'),
+            self.call(calls.parent, 'handover-check', '--app', str(app), '/bin/sh')]
+        self.assertEqual(statuses, [0] * 7 + [2])
+        output: Path = self.root / 'output'
+        output.mkdir()
+        archive: Path = macos_package.hand_over(calls, output)[0]
+        work: Path = self.root / 'unpacked'
+        work.mkdir()
+        unpacked: Path
+        description: dict[str, Any]
+        unpacked, description = macos_worker.unpack(archive, macos_worker.file_sha256(archive), work)
+        self.assertEqual(macos_worker.run_checks(unpacked, work, description),
+                         ['smoke.py --executable {app}/Contents/MacOS/sample-cli: passed'])
+        description['checks'][0]['expect'] = ['ready']
+        with self.assertRaisesRegex(WorkerError, re.escape("without ['ready']:\nINFO --executable " + str(unpacked))):
+            macos_worker.run_checks(unpacked, work, description)
 
     def test_the_same_application_gives_the_same_archive(self) -> None:
         first: bytes = self.handed().read_bytes()

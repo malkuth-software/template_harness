@@ -169,7 +169,8 @@ runner has not come or not finished in time.
 
 `assemble --archive FILE --sha256 DIGEST --output DIR [--no-install]`, on a
 Mac: checks a hand-over, signs the application with Apple's `codesign`, makes
-its zip and installer package, installs and starts it. Installing refuses to
+its zip and installer package, installs and starts it, and runs the
+packager's `handover-check` checks on it. Installing refuses to
 run outside GitHub Actions. `harness/macos_package.py` writes the hand-over;
 `tapeout_app.py` runs it.
 

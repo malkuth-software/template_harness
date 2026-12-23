@@ -13,6 +13,8 @@ every file in it, and the codesign, ditto and pkgbuild calls its packager made
 - checks that nothing but signatures changed;
 - repeats the ditto and pkgbuild calls on that one signed application;
 - installs the package, compares what was installed, and starts the program;
+- runs the packager's own checks on the installed application: a program of
+  it, or a script the archive carries, with the input and output they name;
 - writes the packages, their SHA-256 and a record of all this to --output.
 
 It compiles nothing and changes nothing else: an application that needs a
@@ -28,6 +30,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import plistlib
+import shlex
 import shutil
 import stat
 import struct
@@ -36,11 +39,14 @@ import sys
 import tarfile
 from typing import Any
 
-SCHEMA: int = 1
+SCHEMA: int = 2
 ARCHIVE_SUFFIX: str = '.macos-input.tar.gz'
 RECORD_SUFFIX: str = '.macos.json'
 DESCRIPTION: str = 'handover.json'
 APPLICATIONS: str = 'app'
+CHECKS: str = 'checks'
+# In a check's arguments, the path of the application it runs on.
+APP_MARK: str = '{app}'
 SEAL: str = 'Contents/_CodeSignature'
 SIGN_OPTIONS: frozenset[str] = frozenset({'--force', '--deep', '--verify', '--strict', '--sign', '-'})
 OBSERVED_SECONDS: int = 5
@@ -189,6 +195,17 @@ def check_description(description: dict[str, Any]) -> None:
         plain_name(description['zip']['name'], '.zip')
     if description['package'] is not None:
         plain_name(description['package']['name'], '.pkg')
+    check: dict[str, Any]
+    for check in description['checks']:
+        if check['script'] is not None:
+            plain_name(check['script'], '.py')
+        elif not check['arguments'] or not inside_app(check['arguments'][0]):
+            raise WorkerError(f'the description has a check that starts no program of the application: {check}')
+
+
+def inside_app(argument: str) -> bool:
+    path: PurePosixPath = PurePosixPath(argument)
+    return argument.startswith(APP_MARK + '/') and '..' not in path.parts
 
 
 def read_description(archive: Path) -> dict[str, Any]:
@@ -277,8 +294,8 @@ def option(options: list[str], name: str) -> str:
     return options[options.index(name) + 1]
 
 
-def try_install(package: Path, app: Path, call: dict[str, Any], signed: dict[str, Any], tool: Runner) -> str:
-    """Install the package on this machine, compare the result and start the program."""
+def try_install(package: Path, app: Path, call: dict[str, Any], signed: dict[str, Any], tool: Runner) -> Path:
+    """Install the package on this machine and compare the result; the installed application."""
     if os.environ.get('GITHUB_ACTIONS') != 'true':
         raise WorkerError('a package is installed only on a GitHub runner, which is discarded; give --no-install')
     installed: Path = Path(option(call['options'], '--install-location')) / app.name
@@ -287,7 +304,7 @@ def try_install(package: Path, app: Path, call: dict[str, Any], signed: dict[str
     tool(['sudo', 'installer', '-pkg', str(package), '-target', '/'])
     require_same(f'{installed} is not the signed application', signed, manifest_of(installed, present_mode))
     tool(['codesign', '--verify', '--deep', '--strict', str(installed)])
-    return start_once(installed, tool)
+    return installed
 
 
 def start_once(app: Path, tool: Runner) -> str:
@@ -312,6 +329,26 @@ def start_once(app: Path, tool: Runner) -> str:
     raise WorkerError(f'{app.name} ended with status {status} within {OBSERVED_SECONDS} seconds')
 
 
+def run_checks(app: Path, work: Path, description: dict[str, Any]) -> list[str]:
+    """Run the packager's checks on the application at `app`, in their order; what each showed."""
+    result: list[str] = []
+    check: dict[str, Any]
+    for check in description['checks']:
+        arguments: list[str] = [argument.replace(APP_MARK, str(app)) for argument in check['arguments']]
+        if check['script'] is not None:
+            arguments = [sys.executable, '-B', str(work / CHECKS / check['script']), *arguments]
+        completed: subprocess.CompletedProcess[str] = subprocess.run(
+            arguments, input=check['input'], cwd=work, check=False, text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT)
+        named: str = shlex.join(([check['script']] if check['script'] is not None else []) + check['arguments'])
+        missing: list[str] = [text for text in check['expect'] if text not in completed.stdout]
+        if completed.returncode != 0 or missing:
+            raise WorkerError(f'the check {named} ended with status {completed.returncode}'
+                              + (f' without {missing}' if missing else '') + ':\n' + completed.stdout)
+        result.append(named + ': passed')
+    return result
+
+
 def gatekeeper(app: Path) -> str:
     """What Gatekeeper answers for the application. It refuses an ad hoc signature, so its answer decides nothing."""
     completed: subprocess.CompletedProcess[str] = subprocess.run(
@@ -328,19 +365,21 @@ def assemble(archive: Path, digest: str, output: Path, work: Path, install: bool
     output.mkdir(parents=True, exist_ok=True)
     if description['zip'] is not None:
         make_zip(app, description['zip'], output, work, signed, tool)
-    started: str = 'not asked for'
+    package: Path | None = None
     if description['package'] is not None:
-        package: Path = make_package(app, description['package'], output, work, tool)
-        if install:
-            started = try_install(package, app, description['package'], signed, tool)
-    elif install:
-        started = start_once(app, tool)
+        package = make_package(app, description['package'], output, work, tool)
+    started: str = 'not asked for'
+    checked: list[str] = []
+    if install:
+        placed: Path = app if package is None else try_install(package, app, description['package'], signed, tool)
+        started = start_once(placed, tool)
+        checked = run_checks(placed, work, description)
     names: list[str] = output_names(description)
     record: dict[str, Any] = {
         'schema': SCHEMA, 'made_from': {'archive': archive.name, 'sha256': digest.lower()},
         'packages': {name: file_sha256(output / name) for name in names},
         'code': {name: entry['sha256'] for name, entry in signed.items() if 'code' in entry},
-        'installed': install and description['package'] is not None, 'start': started,
+        'installed': install and description['package'] is not None, 'start': started, 'checks': checked,
         'gatekeeper': gatekeeper(app) if tool is run else ''}
     name: str
     for name in names:

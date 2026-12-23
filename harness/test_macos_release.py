@@ -75,8 +75,8 @@ class ReleaseTests(unittest.TestCase):
         app: Path = self.root / 'Sample.app'
         app.mkdir()
         macos_package.write_archive(app, {
-            'schema': 1, 'app': 'Sample.app', 'sign': [], 'files': {}, 'package': None,
-            'zip': {'name': 'sample-1.0.zip', 'options': []}}, self.dist / ARCHIVE)
+            'schema': macos_worker.SCHEMA, 'app': 'Sample.app', 'sign': [], 'files': {}, 'package': None, 'checks': [],
+            'zip': {'name': 'sample-1.0.zip', 'options': []}}, self.root, self.dist / ARCHIVE)
 
     def make(self, github: GitHub, send: bool = True) -> None:
         release: macos_release.Release = macos_release.Release('owner/sample', 'v1.0', github, lambda: github.time,

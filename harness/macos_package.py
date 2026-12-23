@@ -11,6 +11,9 @@ commands of this file answer:
 - codesign, ditto and pkgbuild write down what the packager asks for and keep
   the application as it is at that moment. hand_over() then writes, for each
   application, one archive holding it, a manifest of its files and those calls;
+- handover-check, which is not Apple's, writes down a check the worker runs
+  on the installed application: a program of it, or a script carried in the
+  archive, with its arguments, input and the output it must show;
 - lipo -archs reads a file;
 - otool, install_name_tool and strip are LLVM's.
 
@@ -60,7 +63,7 @@ class Calls:
             self.apps = json.loads(self.path.read_text(encoding='utf-8'))
 
     def app(self, name: str) -> dict[str, Any]:
-        return self.apps.setdefault(name, {'sign': [], 'zip': None, 'package': None, 'files': None})
+        return self.apps.setdefault(name, {'sign': [], 'zip': None, 'package': None, 'files': None, 'checks': []})
 
     def save(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
@@ -79,6 +82,18 @@ class Calls:
             raise PackageError(f'{path} is signed after its application was wrapped')
         app['sign'].append({'path': '/'.join(parts[places[-1] + 1:]) or '.', 'options': options})
 
+    def add_check(self, bundle: Path, script: Path | None, check: dict[str, Any]) -> None:
+        """A check for the worker to run on the installed application, carrying its script."""
+        if bundle.suffix != '.app' or not bundle.is_dir():
+            raise PackageError(f'{bundle} is no application bundle')
+        if script is not None:
+            carried: Path = self.folder / macos_worker.CHECKS / script.name
+            if carried.exists() and carried.read_bytes() != script.read_bytes():
+                raise PackageError(f'two check scripts are named {script.name}')
+            carried.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(script, carried)
+        self.app(bundle.name)['checks'].append(check)
+
     def add_output(self, bundle: Path, kind: str, call: dict[str, Any]) -> None:
         """Keep the application for the worker, or prove that a second package holds the same one."""
         app: dict[str, Any] = self.app(bundle.name)
@@ -95,8 +110,8 @@ class Calls:
         app[kind] = call
 
 
-def write_archive(app: Path, description: dict[str, Any], output: Path) -> None:
-    """The hand-over of one application: its description, then the application."""
+def write_archive(app: Path, description: dict[str, Any], scripts: Path, output: Path) -> None:
+    """The hand-over of one application: its description, its checks' scripts, then the application."""
     raw: Any
     with output.open('wb') as raw, gzip.GzipFile('', 'wb', 9, raw, 0) as packed, tarfile.open(
             fileobj=packed, mode='w', format=tarfile.PAX_FORMAT) as archive:
@@ -104,6 +119,12 @@ def write_archive(app: Path, description: dict[str, Any], output: Path) -> None:
         entry: tarfile.TarInfo = tarfile.TarInfo(macos_worker.DESCRIPTION)
         entry.mode, entry.size = 0o644, len(text)
         archive.addfile(entry, io.BytesIO(text))
+        script: str
+        for script in sorted({check['script'] for check in description['checks'] if check['script'] is not None}):
+            entry = tarfile.TarInfo(f'{macos_worker.CHECKS}/{script}')
+            body: bytes = (scripts / script).read_bytes()
+            entry.mode, entry.size = 0o644, len(body)
+            archive.addfile(entry, io.BytesIO(body))
         path: Path
         for path in [app, *sorted(app.rglob('*'), key=lambda path: path.relative_to(app).parts)]:
             entry = tarfile.TarInfo(f'{macos_worker.APPLICATIONS}/{path.relative_to(app.parent).as_posix()}')
@@ -136,7 +157,7 @@ def hand_over(folder: Path, output: Path) -> list[Path]:
         archive: Path = output / (package.rpartition('.')[0] + macos_worker.ARCHIVE_SUFFIX)
         if archive.exists():
             raise PackageError(f'two applications would be handed over as {archive.name}')
-        write_archive(calls.kept(name), description, archive)
+        write_archive(calls.kept(name), description, calls.folder / macos_worker.CHECKS, archive)
         result.append(archive)
     if not result:
         raise PackageError('the packagers wrapped no application')
@@ -217,6 +238,27 @@ def pkgbuild(arguments: list[str], folder: Path) -> None:
     calls.save()
 
 
+def handover_check(arguments: list[str], folder: Path) -> None:
+    parser: argparse.ArgumentParser = argparse.ArgumentParser(
+        prog='handover-check', allow_abbrev=False,
+        description=f'A check the worker runs on the installed application; {macos_worker.APP_MARK} in an argument is '
+                    'its path. Without --script the first argument is a program of the application.')
+    parser.add_argument('--app', type=Path, required=True)
+    parser.add_argument('--script', type=Path, help='a Python script the archive carries, run with the arguments')
+    parser.add_argument('--input', default='', help='the text given on standard input')
+    parser.add_argument('--expect', action='append', default=[], help='text the output must hold (repeatable)')
+    parser.add_argument('arguments', nargs='+')
+    options: argparse.Namespace = parser.parse_args(arguments)
+    script: str | None = options.script.name if options.script is not None else None
+    check: dict[str, Any] = {'script': script, 'arguments': options.arguments, 'input': options.input,
+                             'expect': options.expect}
+    if script is None and not macos_worker.inside_app(options.arguments[0]):
+        parser.error(f'without --script the first argument is a program of the application: {macos_worker.APP_MARK}/...')
+    calls: Calls = Calls(folder)
+    calls.add_check(options.app, options.script, check)
+    calls.save()
+
+
 def lipo(arguments: list[str], folder: Path) -> None:
     parser: argparse.ArgumentParser = argparse.ArgumentParser(prog='lipo', allow_abbrev=False)
     parser.add_argument('-archs', type=Path, required=True, dest='path')
@@ -224,7 +266,7 @@ def lipo(arguments: list[str], folder: Path) -> None:
 
 
 COMMANDS: dict[str, Callable[[list[str], Path], None]] = {
-    'codesign': codesign, 'ditto': ditto, 'lipo': lipo, 'pkgbuild': pkgbuild}
+    'codesign': codesign, 'ditto': ditto, 'handover-check': handover_check, 'lipo': lipo, 'pkgbuild': pkgbuild}
 # LLVM's programs that answer to an Apple tool's name.
 LLVM_COMMANDS: dict[str, str] = {'otool': 'llvm-objdump', 'install_name_tool': 'llvm-objcopy', 'strip': 'llvm-strip'}
 
