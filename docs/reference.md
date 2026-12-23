@@ -157,6 +157,23 @@ and `--app DIR`. It prints its answer on standard output and progress on
 standard error, and exits with 1 on any error; `compare` also exits with 1
 when a file differs.
 
+### `harness/macos_package.py`
+
+A macOS package written without a Mac. The first argument is the Apple tool
+it stands for, and the rest are that tool's, in the forms the packagers use;
+any other form is refused:
+
+| Command | Does |
+|---|---|
+| `codesign --force --sign - [--deep] PATH` | signs a Mach-O file, or an application with every program and library in it, ad hoc |
+| `codesign --verify [--deep] [--strict] PATH` | checks every hash of that signature and of the bundle's seal |
+| `ditto -c -k --keepParent [--sequesterRsrc] FOLDER ZIP` | a zip with modes and symbolic links |
+| `iconutil -c icns ICONSET -o ICNS` | the icon file of an iconset's PNG files |
+| `lipo -archs FILE` | the architecture of a Mach-O file |
+
+It exits with 1 when an input cannot be packaged or does not verify. The same
+inputs give the same bytes on every host.
+
 ### `harness/lockstep.py`
 
 Global option `--root DIR` (default: `HARNESS_LOCKSTEP_ROOT`, else

@@ -91,7 +91,9 @@ and new form. Provisional rows there may change without an entry.
   `status`, `prune`). `harness/tapeout_app.py` builds an application over the
   stored SDK and fails when a toolkit source was compiled. The local builds'
   path; CI is unchanged (`docs/adopting.md`, "One tapeout for every
-  application").
+  application"). A macOS application is compiled from the entry's own
+  declarations and packaged by `harness/macos_package.py` on any building
+  host: no Apple SDK or tool takes part.
 - The house rule `HS-function-object` (`claude/rules/house.json`, owner
   2026-12-13): in STXlib's public headers (`include/stxlib/*.hpp`), every
   free function of namespace `stxlib` and its nested namespaces other than

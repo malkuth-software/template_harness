@@ -664,28 +664,51 @@ class CheckoutTests(Workspace):
 class MacosTests(Scratch):
     """A macOS application against the shared SDK: each condition it must meet, broken in turn."""
 
-    def check(self, compiler: str = 'p1', minimum: str = '14.0', version: str = '15.5', headers: str = '') -> None:
+    def check(self, compiler: str = 'p1', minimum: str = '14.0', headers: str = '', declarations: str = '') -> None:
         content: Path = self.root / 'content'
         build: Path = self.root / 'build'
-        sysroot: Path = self.root / 'MacOSX.sdk'
         build.mkdir(exist_ok=True)
-        sysroot.mkdir(exist_ok=True)
-        (sysroot / 'SDKSettings.json').write_text(json.dumps({'Version': version}), encoding='utf-8')
-        (build / 'CMakeCache.txt').write_text(f'CMAKE_OSX_DEPLOYMENT_TARGET:STRING={minimum}\n'
-                                              f'CMAKE_OSX_SYSROOT:PATH={sysroot}\n', encoding='utf-8')
-        used: str = headers or str(content / 'runtime/include/c++/v1')
+        (build / 'CMakeCache.txt').write_text(f'CMAKE_OSX_DEPLOYMENT_TARGET:STRING={minimum}\n', encoding='utf-8')
+        folders: tuple[str, str] = (headers or str(content / 'runtime/include/c++/v1'), declarations or str(
+            content / 'toolchain/stxlib/src/hosted/macos/api/include'))
+        flags: str = ' '.join(f'-isystem "{folder}"' for folder in folders)
         record: dict[str, Any] = {'made_of': {'compiler': {'release': '23', 'patchset': 'p1'}, 'minimum_system': '14.0'}}
         tapeout_app.check_macos(build, content, record, {'release': '23', 'patchset': compiler}, lambda tree: [
-            {'directory': str(build), 'file': 'a.mm', 'output': 'a.o', 'command': f'clang++ -isystem "{used}" -c a.mm'}])
+            {'directory': str(build), 'file': 'a.mm', 'output': 'a.o', 'command': f'clang++ {flags} -c a.mm'}])
 
     def test_each_mismatch_is_refused(self) -> None:
         self.check()
         fields: dict[str, str]
         message: str
         for fields, message in (({'compiler': 'p2'}, 'the compiler is'), ({'minimum': '13.0'}, 'deployment target'),
-                                ({'version': '26.0'}, 'the macOS SDK is 26.0'), ({'headers': '/usr/include/c++/v1'}, "libc\\+\\+")):
+                                ({'headers': '/usr/include/c++/v1'}, "the entry's libc\\+\\+"),
+                                ({'declarations': '/MacOSX.sdk/usr/include'}, "the entry's declarations")):
             with self.subTest(fields=fields), self.assertRaisesRegex(tapeout.TapeoutError, message):
                 self.check(**fields)
+
+    def test_an_entry_holds_all_the_toolchain_file_of_a_build_names(self) -> None:
+        work: Path = self.root / 'work'
+        content: Path = self.root / 'content'
+        name: str
+        for name in ('stxlib/LICENSE', 'stxlib/cmake/macos-from-linux.cmake', 'stxlib/cmake/macos-from-linux-rules.cmake',
+                     'stxlib/tools/macos_api/link_by_name.py', 'stxlib/src/hosted/macos/api/install_names.json',
+                     'stxlib/src/hosted/macos/api/GENERATION.json', 'stxlib/src/hosted/macos/api/facts.json',
+                     'stxlib/src/hosted/macos/api/include/stxmac/system.h',
+                     'stxlib/src/hosted/macos/api/frameworks/AppKit.framework/AppKit.txt', 'gui_forms/cmake/llvm.cmake',
+                     'template_harness/harness/cmake/llvm.cmake', 'template_harness/harness/pinned_lld.py',
+                     'template_harness/harness/toolchain.lock', 'build/runtime/lib/libc++.a', 'build/generated.json'):
+            (work / name).parent.mkdir(parents=True, exist_ok=True)
+            (work / name).write_text(name, encoding='utf-8')
+        content.mkdir()
+        spec: Any = mock.Mock(target='macos-arm64')
+        tapeout.assemble_sdk(mock.Mock(), spec, work, content)
+        stxlib: Path = content / 'toolchain/stxlib'
+        self.assertTrue((stxlib / 'src/hosted/macos/api/include/stxmac/system.h').is_file())
+        self.assertFalse((stxlib / 'src/hosted/macos/api/facts.json').exists())
+        text: str = tapeout_app.toolchain_text('macos-arm64', content, Path('/llvm/bin'), None)
+        self.assertIn(f'include([==[{(stxlib / "cmake/macos-from-linux.cmake").as_posix()}]==])', text)
+        self.assertIn(f'set(STXMAC_RUNTIMES_PREFIX [==[{(content / "runtime").as_posix()}]==])', text)
+        self.assertNotIn('llvm.cmake', text)
 
 
 if __name__ == '__main__':

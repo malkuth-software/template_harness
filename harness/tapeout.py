@@ -90,6 +90,13 @@ BUILD_VARIABLES: re.Pattern[str] = re.compile(
     r'MACOSX_DEPLOYMENT_TARGET|PKG_CONFIG_.*|GIT_(DIR|WORK_TREE|INDEX_FILE|CONFIG_.*)')
 KEPT_VARIABLES: tuple[str, ...] = ('HARNESS_TOOLCHAIN_CACHE', 'HARNESS_MACOS_SDK')
 # Text files of an SDK that a consumer's configure reads.
+# STXlib's files that compile and link a macOS application without Apple's SDK: its toolchain file, the link by
+# name, and of the generated declarations what those two read.
+MACOS_FILES: tuple[tuple[str, str], ...] = (('.', 'LICENSE*'), ('cmake', 'macos-from-linux*.cmake'),
+                                            ('tools/macos_api', 'link_by_name.py'),
+                                            ('src/hosted/macos/api', 'install_names.json'),
+                                            ('src/hosted/macos/api', 'GENERATION.json'))
+MACOS_FOLDERS: tuple[str, ...] = ('src/hosted/macos/api/include', 'src/hosted/macos/api/frameworks')
 CONFIGURED_SUFFIXES: tuple[str, ...] = ('.cmake', '.pc', '.json', '.toml')
 
 
@@ -342,6 +349,8 @@ def spec_of(config: Config, part: str, target: str, pins: Pins) -> Spec:
     if part == 'sdk':
         fields['features'] = FEATURES
         fields['toolchain_file'] = ROUTES[system]
+        if system == 'macos':
+            fields['macos_files'] = [f'{folder}/{pattern}' for folder, pattern in MACOS_FILES] + [*MACOS_FOLDERS]
     if system == 'linux':
         fields['inputs'] = linux_inputs(config, target)
     return Spec(part, target, pins, fields)
@@ -466,6 +475,13 @@ def assemble_sdk(config: Config, spec: Spec, work: Path, content: Path) -> None:
         copy_files(built / 'stxlib', runtime / 'stxlib', ('LICENSE*',))
     toolchain: Path = content / TOOLCHAIN_NAME
     copy_files(work / 'gui_forms/cmake', toolchain / 'gui_forms/cmake', ('llvm*.cmake',))
+    if system == 'macos':
+        folder: str
+        pattern: str
+        for folder, pattern in MACOS_FILES:
+            copy_files(work / 'stxlib' / folder, toolchain / 'stxlib' / folder, (pattern,))
+        for folder in MACOS_FOLDERS:
+            shutil.copytree(work / 'stxlib' / folder, toolchain / 'stxlib' / folder, symlinks=True)
     harness: Path = work / 'template_harness/harness'
     copy_files(harness / 'cmake', toolchain / 'template_harness/harness/cmake', ('*.cmake',))
     copy_files(harness, toolchain / 'template_harness/harness', ('pinned_lld.py', 'toolchain.lock'))
