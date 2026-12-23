@@ -1,33 +1,32 @@
 #!/usr/bin/env python3
-"""One tapeout of GUI.Forms a target, inherited by every application and host.
+"""One tapeout of GUI.Forms a target, built on the one host that builds every
+target and inherited by every application built there.
 
-A tapeout is GUI.Forms, stx and STXlib built, installed and stored. An
-application's in-house build (tapeout_app.py) links it and compiles only the
+A tapeout is GUI.Forms, stx and STXlib built, installed and kept in this
+host's cache, which is the store: every target, macOS and Windows included, is
+built on this host, and other machines get finished programs, never a tapeout.
+An application's in-house build (tapeout_app.py) links it and compiles only the
 application. docs/adopting.md, "One tapeout for every application", has the
 configuration file and the whole path.
 
   tapeout.py key     [--target T] [--part sdk|tools|runtime] [--app DIR]
       Print the entry's name, and with --explain everything its key is made of.
   tapeout.py ensure  --target T [--part sdk|tools|runtime] [--app DIR]
-      Print the directory of the entry on this host: its own copy, else the
-      store's, else, on the target's builder, one built here and published.
-  tapeout.py publish --target T [--part sdk|tools|runtime] [--app DIR]
-      Send this host's copy to the store, after a build whose upload failed.
+      Print the directory of the entry: the cache's, else one built here.
   tapeout.py compare --target T [--part sdk|tools|runtime] [--app DIR]
-      Build the entry again on this host and name every file that differs from
-      the store's, the headers, icons and font packs its tools wrote included.
+      Build the entry again and name every file that differs from the
+      cache's, the headers, icons and font packs its tools wrote included.
       Exit status 1 when any does.
   tapeout.py status  [--app DIR]
-      Each target's entry: here, in the store, and its builder.
-  tapeout.py prune   [--store --keep N] [--apply]
-      Drop the least recently used entries of this host's cache beyond its
-      limit, or, where the store is a directory of this host, all but the N
-      newest of each part and target.
+      Each target's entry: whether it is here, when it was built, and what
+      its build compiled.
+  tapeout.py prune   [--apply]
+      Drop the least recently used entries beyond the cache's limit.
 
 Three parts:
   sdk      a target's: the installed SDK with every optional component, the
            C++ runtime it was built against, and its toolchain files
-  tools    a building host's: the form compilers, the theme check and the icon
+  tools    this host's own: the form compilers, the theme check and the icon
            and font tools that every cross build runs
   runtime  a macOS or Windows target's: the C++ runtime built from LLVM's
            source, which the SDK's build links and its entry copies. Its key
@@ -37,11 +36,11 @@ Three parts:
 The key is the SHA-256 of what decides the bytes: GUI.Forms' source tree,
 which pins stx and STXlib, the target and its minimum system, the compiler's
 release and patch set, the build's options, and for Linux the sysroot and the
-runtime. The building host is recorded in the entry and is never in the key.
+runtime. The host is recorded in the entry and is never in the key.
 The commits follow the pins: the application's pin (--app) or the configured
 GUI.Forms clone's HEAD, then stx.lock and stxlib.lock at those commits.
 
-Each part and target is built in one folder on its builder, which is kept: a
+Each part and target is built in one folder, which is kept: a
 new commit is checked out into its checkouts with git, which writes only the
 files that differ, configure runs again, and Ninja rebuilds what changed and
 what includes it. Everything else the key names (the compiler, the options,
@@ -49,9 +48,6 @@ the sysroot) names the folder, so a change there starts a folder of its own.
 The install goes to a prefix emptied before each build, so an entry holds
 exactly what the build installs. Each entry records how many files its build
 compiled, from Ninja's own logs.
-
-A tool built on a Mac is built against Apple's SDK, so the tools part of a
-Mac stays in that Mac's own cache and is never sent to the store.
 """
 from __future__ import annotations
 
@@ -73,11 +69,11 @@ import time
 import tomllib
 from typing import Any, BinaryIO
 
-from tapeout_store import (CONTENT_NAME, RECORD_NAME, Copies, Store, StoreError, checked_host, file_sha256, held,
-                           problems_of, read_record, remove_tree, write_record)
+from tapeout_store import (CONTENT_NAME, RECORD_NAME, Copies, StoreError, checked_host, file_sha256, held, problems_of,
+                           read_record, remove_tree, write_record)
 
 CONFIG_VARIABLE: str = 'HARNESS_TAPEOUT_CONFIG'
-CONFIG_SCHEMA: int = 1
+CONFIG_SCHEMA: int = 2
 # Raised when this file changes what an entry holds or how it is built, in a
 # way the source trees do not show.
 RECIPE: int = 3
@@ -89,7 +85,6 @@ MINIMUM_SYSTEM: dict[str, str] = {'macos': '14.0', 'windows': '10.0', 'linux': '
 # The toolchain file every host builds a target with (GUI.Forms tools/sdk_cross.py).
 ROUTES: dict[str, str] = {'macos': 'stxlib/cmake/macos-from-linux.cmake', 'windows': 'gui_forms/cmake/llvm-windows-msvc.cmake',
                           'linux': 'gui_forms/cmake/llvm-linux.cmake'}
-ANY_BUILDER: str = 'any'
 SOURCES: tuple[str, ...] = ('gui_forms', 'stx', 'stxlib', 'template_harness')
 FULL_COMMIT: re.Pattern[str] = re.compile(r'[0-9a-f]{40}')
 SDK_NAME: str = 'gui-forms-sdk'
@@ -142,8 +137,7 @@ class TapeoutError(Exception):
 
 @dataclass(frozen=True)
 class TargetConfig:
-    """One target's settings on this host."""
-    builder: str
+    """One target's settings."""
     sysroot: Path | None
     runtime: Path | None
 
@@ -151,13 +145,11 @@ class TargetConfig:
 @dataclass(frozen=True)
 class Config:
     host: str
-    store: str
     cache: Path
     limit_bytes: int
     sources: dict[str, Path]
     llvm: Path | None
     llvm_source: Path | None
-    native_runtime: Path | None
     targets: dict[str, TargetConfig]
 
 
@@ -181,15 +173,15 @@ def load_config(path: Path) -> Config:
     try:
         data: dict[str, Any] = tomllib.loads(path.read_text(encoding='utf-8'))
         if data.get('schema') != CONFIG_SCHEMA:
-            raise TapeoutError(f'{path}: schema is {CONFIG_SCHEMA}')
+            raise TapeoutError(f'{path}: schema is {CONFIG_SCHEMA} (schema 1 named a store and builders: remove '
+                               '[store], every builder and native_runtime)')
         targets: dict[str, TargetConfig] = {}
         name: str
         table: dict[str, Any]
         for name, table in data.get('targets', {}).items():
             if name not in TARGETS:
                 raise TapeoutError(f'{path}: unknown target {name}; the targets are ' + ', '.join(TARGETS))
-            targets[name] = TargetConfig(str(table.get('builder', '')), table_path(table, 'sysroot'),
-                                         table_path(table, 'runtime'))
+            targets[name] = TargetConfig(table_path(table, 'sysroot'), table_path(table, 'runtime'))
         sources: dict[str, Path] = {}
         for name in SOURCES:
             source: Path | None = table_path(data.get('sources', {}), name)
@@ -200,9 +192,9 @@ def load_config(path: Path) -> Config:
         cache_root: Path | None = table_path(cache, 'path')
         if cache_root is None:
             raise TapeoutError(f'{path}: [cache] path is empty')
-        result: Config = Config(checked_host(str(data['host'])), str(data['store']['location']), cache_root,
+        result: Config = Config(checked_host(str(data['host'])), cache_root,
                                 int(float(cache.get('limit_gib', 20)) * GIB), sources, table_path(toolchain, 'llvm'),
-                                table_path(toolchain, 'llvm_source'), table_path(toolchain, 'native_runtime'), targets)
+                                table_path(toolchain, 'llvm_source'), targets)
     except KeyError as error:
         raise TapeoutError(f'{path}: {error.args[0]} is missing') from error
     except (tomllib.TOMLDecodeError, StoreError, ValueError) as error:
@@ -340,7 +332,7 @@ def folder_digest(folder: Path, parts: tuple[str, ...]) -> str:
 
 def linux_inputs(config: Config, target: str) -> dict[str, str]:
     """What a Linux target is built against: the sysroot's package list and the runtime's files."""
-    settings: TargetConfig = config.targets.get(target, TargetConfig('', None, None))
+    settings: TargetConfig = config.targets.get(target, TargetConfig(None, None))
     if settings.sysroot is None or settings.runtime is None:
         raise TapeoutError(f'the tapeout configuration needs [targets.{target}] sysroot and runtime: they decide the '
                            "entry's bytes, so its key names them")
@@ -379,11 +371,6 @@ class Spec:
         settled: dict[str, Any] = {name: value for name, value in self.fields.items() if name not in FOLLOWED_BY_GIT}
         text: str = json.dumps(settled, sort_keys=True, separators=(',', ':'))
         return f'{self.kind}-{hashlib.sha256(text.encode("utf-8")).hexdigest()[:12]}'
-
-    @property
-    def apple_sdk(self) -> bool:
-        """Whether the entry is built against Apple's SDK: a Mac's own tools are, and no SDK is."""
-        return self.part == 'tools' and system_of(self.target) == 'macos'
 
 
 def runtime_sources(config: Config, system: str, pins: Pins) -> dict[str, dict[str, str]]:
@@ -461,7 +448,7 @@ def workplace(config: Config, spec: Spec) -> Iterator[Path]:
 def sync_by_content(source: Path, destination: Path) -> None:
     """Make destination hold exactly source's files and links. A file whose bytes differ is written anew, so its time
     is now and Ninja rebuilds what reads it; an equal file keeps its time, so nothing that reads it is rebuilt.
-    Neither an entry's times, which are its builder's, nor its path, which names its key, reach a build."""
+    Neither an entry's times, which are its build's, nor its path, which names its key, reach a build."""
     destination.mkdir(parents=True, exist_ok=True)
     wanted: set[str] = set()
     folder: str
@@ -595,17 +582,9 @@ def build_environment(config: Config, pins: Pins, work: Path) -> dict[str, str]:
     return result
 
 
-def refuse_host(spec: Spec) -> None:
-    """Raise with the reason this host cannot build the entry."""
-    if system_of(host_label()) == 'windows':
-        raise TapeoutError(f'{spec.name} is not in the store, and a Windows host only inherits: tapeouts are built on '
-                           'Linux or macOS, where every target has its cross toolchain')
-    if spec.part == 'tools' and spec.target != host_label():
-        raise TapeoutError(f'the tools for {spec.target} are built on such a host, and this is {host_label()}')
-
-
 def check_build_inputs(config: Config, spec: Spec) -> None:
-    refuse_host(spec)
+    if spec.part == 'tools' and spec.target != host_label():
+        raise TapeoutError(f'the tools part is the building host\'s own, and this host is {host_label()}')
     if spec.part == 'runtime':
         if config.llvm_source is None or not config.llvm_source.is_file():
             raise TapeoutError(f"building {spec.target} compiles its C++ runtime from LLVM's source: name the "
@@ -623,7 +602,7 @@ def build_command(config: Config, spec: Spec, work: Path, prefix: Path, job: Job
         return [sys.executable, '-B', str(work / 'gui_forms/tools/cross_runtime.py'), '--target', spec.target,
                 '--llvm-bin', str(config.llvm / 'bin'), '--stxlib', str(work / 'stxlib'), '--prefix', str(prefix),
                 '--work', str(work / 'build'), '--jobs', str(job.jobs)]
-    settings: TargetConfig = config.targets.get(spec.target, TargetConfig('', None, None))
+    settings: TargetConfig = config.targets.get(spec.target, TargetConfig(None, None))
     command: list[str] = [sys.executable, '-B', str(work / 'gui_forms/tools/build_sdk.py'), '--part', spec.part,
                           '--target', spec.target, '--prefix', str(prefix), '--work', str(work / 'build'), '--jobs',
                           str(job.jobs), '--llvm-bin', str(config.llvm / 'bin'), '--stxlib', str(work / 'stxlib')]
@@ -634,8 +613,6 @@ def build_command(config: Config, spec: Spec, work: Path, prefix: Path, job: Job
             command += ['--target-runtime', str(work / 'build' / RUNTIME_NAME)]
     if system_of(spec.target) == 'linux':
         command += ['--sysroot', str(settings.sysroot), '--runtime', str(settings.runtime)]
-    elif spec.part == 'tools' and config.native_runtime is not None:
-        command += ['--runtime', str(config.native_runtime)]
     return command
 
 
@@ -758,15 +735,15 @@ def build_entry(config: Config, spec: Spec, work: Path, job: Job) -> Path:
         assemble_sdk(config, spec, work, content)
     if spec.part != 'tools':
         folders: list[Path] = [work, config.cache, config.llvm]
-        settings: TargetConfig = config.targets.get(spec.target, TargetConfig('', None, None))
+        settings: TargetConfig = config.targets.get(spec.target, TargetConfig(None, None))
         folders.extend(folder for folder in (settings.sysroot, settings.runtime) if folder is not None)
         named: list[str] = machine_paths(content, folders)
         if named:
-            raise TapeoutError(f'{spec.name} is tied to this machine, so no other host could use it: '
-                               + '; '.join(named[:10]))
+            raise TapeoutError(f'{spec.name} names the folders it was built in, which an application\'s build over '
+                               'its copy would read: ' + '; '.join(named[:10]))
     record: dict[str, Any] = write_record(entry, {
         'name': spec.name, 'key': spec.key, 'part': spec.part, 'target': spec.target, 'made_of': spec.fields,
-        'apple_sdk': spec.apple_sdk, 'source': {name: spec.pins[name].commit for name in SOURCES},
+        'source': {name: spec.pins[name].commit for name in SOURCES},
         'built_by': config.host, 'started': started, 'finished': time.time(), 'compiled': compiled})
     say(f'{spec.name}: {compiles_text(record)}')
     return entry
@@ -811,20 +788,12 @@ def cached(config: Config, name: str) -> Path | None:
     return entry / CONTENT_NAME
 
 
-def refuse_to_build(config: Config, spec: Spec, options: Options) -> None:
-    """Raise unless this host is the one to build spec."""
+def refuse_to_build(spec: Spec, options: Options) -> None:
+    """Raise when the caller may not build spec."""
     if not options.may_build:
         raise TapeoutError(f'there is no {spec.name} ({spec.part} for {spec.target}, GUI.Forms '
                            f'{spec.pins["gui_forms"].commit[:12]}): run tapeout.py ensure --part {spec.part} --target '
                            f'{spec.target} first')
-    if spec.part == 'tools':
-        return
-    settings: TargetConfig | None = config.targets.get(spec.target)
-    builder: str = settings.builder if settings is not None else ''
-    if builder not in (config.host, ANY_BUILDER):
-        raise TapeoutError(f'{spec.name} is not in the store, and this host does not build {spec.target}: '
-                           + (f'{builder} does; run tapeout.py ensure --part {spec.part} --target {spec.target} there'
-                              if builder else f'[targets.{spec.target}] names no builder'))
 
 
 def job_of(config: Config, spec: Spec, options: Options, build: Builder) -> Job:
@@ -839,17 +808,12 @@ def job_of(config: Config, spec: Spec, options: Options, build: Builder) -> Job:
 
 
 def ensure(config: Config, spec: Spec, options: Options, build: Builder = build_entry) -> Path:
-    """The entry's files on this host: its own copy, the store's, or, on the target's builder, one built here and
-    published. Builds on one host wait for each other at the folder's lock."""
+    """The entry's files: the cache's copy, or one built here. Two builds of one folder wait for each other at its
+    lock."""
     found: Path | None = cached(config, spec.name)
     if found is not None:
         return found
-    store: Store = Store(config.store)
-    if not spec.apple_sdk and store.present([spec.name]):
-        say(f'fetching {spec.name}')
-        copies_of(config).place(spec.name, lambda destination: store.fetch(spec.name, destination))
-        return copies_of(config).entry(spec.name) / CONTENT_NAME
-    refuse_to_build(config, spec, options)
+    refuse_to_build(spec, options)
     check_build_inputs(config, spec)
     job: Job = job_of(config, spec, options, build)
     with workplace(config, spec) as work:
@@ -859,23 +823,7 @@ def ensure(config: Config, spec: Spec, options: Options, build: Builder = build_
             return found
         entry: Path = build(config, spec, work, job)
         placed: Path = copies_of(config).place(spec.name, lambda destination: os.replace(entry, destination))
-    if not spec.apple_sdk:
-        try:
-            store.publish(spec.name, placed)
-        except StoreError as error:
-            raise TapeoutError(f'{spec.name} is built and kept on this host, and could not be published ({error}): '
-                               f'run tapeout.py publish --part {spec.part} --target {spec.target}') from error
     return placed / CONTENT_NAME
-
-
-def publish(config: Config, spec: Spec) -> str:
-    """Send this host's copy of spec to the store; what the store answered."""
-    if spec.apple_sdk:
-        raise TapeoutError(f"{spec.name} was built against Apple's SDK: it stays on this Mac")
-    if cached(config, spec.name) is None:
-        raise TapeoutError(f'this host has no {spec.name}')
-    answer: str = Store(config.store).publish(spec.name, copies_of(config).entry(spec.name))
-    return 'already in the store' if answer == 'present' else answer
 
 
 # --- compare ------------------------------------------------------------------------------------------
@@ -905,10 +853,10 @@ def compare_entries(stored: Path, built: Path) -> dict[str, list[str]]:
 
 
 def compare(config: Config, spec: Spec, options: Options, build: Builder = build_entry) -> dict[str, Any]:
-    """Build the store's entry again on this host, from the entry's own commits, and say what differs. A build that
-    differs is left in its folder's entry/."""
-    if not Store(config.store).present([spec.name]):
-        raise TapeoutError(f'the store has no {spec.name} to compare with')
+    """Build the cache's entry again, from the entry's own commits, and say what differs. A build that differs is
+    left in its folder's entry/."""
+    if cached(config, spec.name) is None:
+        raise TapeoutError(f'the cache has no {spec.name} to compare with')
     stored: Path = ensure(config, spec, Options(options.jobs, may_build=False), build).parent
     record: dict[str, Any] = read_record(stored)
     # The commit is in the SDK (docs/api/REVISION), and two commits may have one tree.
@@ -953,7 +901,6 @@ def status_lines(config: Config, pins: Pins) -> list[str]:
             specs.append(spec_of(config, part, target, pins))
         except TapeoutError as error:
             lines.append(f'{part} {target}: no key here: {error}')
-    stored: set[str] = Store(config.store).present([spec.name for spec in specs])
     copies: Copies = copies_of(config)
     spec: Spec
     for spec in specs:
@@ -962,21 +909,14 @@ def status_lines(config: Config, pins: Pins) -> list[str]:
         if record is not None:
             states.append(f'here, built by {record.get("built_by")}, {moment(record.get("finished"))}, in '
                           f'{compiles_text(record)}')
-        if spec.name in stored:
-            states.append('in the store')
-        if spec.part != 'tools':
-            settings: TargetConfig | None = config.targets.get(spec.target)
-            states.append('builder ' + (settings.builder if settings is not None and settings.builder else 'not named'))
         lines.append(f'{spec.name}: ' + '; '.join(states or ['not built']))
     return lines
 
 
 def beyond_limit(entries: list[dict[str, Any]], limit: int) -> list[str]:
-    """The entries to drop for the rest to fit: least recently used first, and this Mac's own tools, which no
-    store has, only when nothing else is left."""
+    """The entries to drop for the rest to fit: least recently used first."""
     total: int = sum(entry['bytes'] for entry in entries)
-    order: list[dict[str, Any]] = sorted(entries, key=lambda entry: (entry['name'].startswith('tools-macos'),
-                                                                     entry['used']))
+    order: list[dict[str, Any]] = sorted(entries, key=lambda entry: entry['used'])
     result: list[str] = []
     entry: dict[str, Any]
     for entry in order:
@@ -987,28 +927,9 @@ def beyond_limit(entries: list[dict[str, Any]], limit: int) -> list[str]:
     return result
 
 
-def beyond_newest(entries: list[dict[str, Any]], keep: int) -> list[str]:
-    """All but the keep newest entries of each part and target."""
-    result: list[str] = []
-    counts: dict[tuple[str, str], int] = {}
-    entry: dict[str, Any]
-    for entry in sorted(entries, key=lambda item: -float(item['finished'] or 0)):
-        kind: tuple[str, str] = (entry['part'], entry['target'])
-        counts[kind] = counts.get(kind, 0) + 1
-        if counts[kind] > keep:
-            result.append(entry['name'])
-    return sorted(result)
-
-
-def prune(config: Config, shared: bool, keep: int, apply: bool) -> list[str]:
+def prune(config: Config, apply: bool) -> list[str]:
     copies: Copies = copies_of(config)
-    if shared:
-        store: Store = Store(config.store)
-        if store.host:
-            raise TapeoutError(f'the store is on {store.host}: run tapeout.py prune --store there')
-        copies = Copies(Path(store.path))
-    entries: list[dict[str, Any]] = copies.listing()
-    names: list[str] = beyond_newest(entries, keep) if shared else beyond_limit(entries, config.limit_bytes)
+    names: list[str] = beyond_limit(copies.listing(), config.limit_bytes)
     name: str
     for name in names if apply else []:
         copies.remove(name)
@@ -1022,12 +943,12 @@ def parser_of() -> argparse.ArgumentParser:
                                                               formatter_class=argparse.RawDescriptionHelpFormatter)
     commands: argparse._SubParsersAction = parser.add_subparsers(dest='command', required=True)
     name: str
-    for name in ('key', 'ensure', 'publish', 'compare', 'status', 'prune'):
+    for name in ('key', 'ensure', 'compare', 'status', 'prune'):
         command: argparse.ArgumentParser = commands.add_parser(name)
         if name != 'prune':
             command.add_argument('--app', type=Path, help="an application's checkout, whose GUI.Forms pin is used "
                                                           "(default: the configured GUI.Forms clone's HEAD)")
-        if name in ('key', 'ensure', 'publish', 'compare'):
+        if name in ('key', 'ensure', 'compare'):
             command.add_argument('--target', choices=TARGETS, default=host_label(),
                                  help="default: this host's own platform")
             command.add_argument('--part', choices=PARTS, default='sdk')
@@ -1036,9 +957,6 @@ def parser_of() -> argparse.ArgumentParser:
         if name == 'key':
             command.add_argument('--explain', action='store_true', help='print the fields the key is made of')
         if name == 'prune':
-            command.add_argument('--store', action='store_true',
-                                 help="the shared store, where it is a directory of this host, not this host's cache")
-            command.add_argument('--keep', type=int, default=3, help='entries a target the store keeps (default 3)')
             command.add_argument('--apply', action='store_true', help='remove them; without it they are only named')
     return parser
 
@@ -1055,7 +973,7 @@ def pins_for(config: Config, app: Path | None) -> Pins:
 def run(arguments: argparse.Namespace) -> int:
     config: Config = load_config(config_path())
     if arguments.command == 'prune':
-        names: list[str] = prune(config, arguments.store, arguments.keep, arguments.apply)
+        names: list[str] = prune(config, arguments.apply)
         print('\n'.join(('removed ' if arguments.apply else 'would remove ') + name for name in names) or
               'nothing to remove')
         return 0
@@ -1068,9 +986,6 @@ def run(arguments: argparse.Namespace) -> int:
         print(spec.name)
         if arguments.explain:
             print(json.dumps(spec.fields, indent=2, sort_keys=True))
-        return 0
-    if arguments.command == 'publish':
-        print(f'{spec.name}: {publish(config, spec)}')
         return 0
     options: Options = Options(arguments.jobs)
     if arguments.command == 'compare':

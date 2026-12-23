@@ -12,8 +12,16 @@ and new form. Provisional rows there may change without an entry.
   on the installed application, carrying their scripts under `checks/`. A
   schema 1 worker refuses a schema 2 hand-over. Old form: schema 1, no checks.
   Removed: the `iconutil` stand-in and the harness's `.icns` writer, and
-  `tapeout.py`'s `--trial`, `compare --compiler-cache` and the store's claims;
-  the store's far side needs `sh` and `rsync`, not `python3`.
+  `tapeout.py`'s `--trial`, `compare --compiler-cache` and the store's claims.
+- One host builds every tapeout target and every application over them; its
+  cache is the store. The tapeout configuration is schema 2, without
+  `[store]`, `[targets.*] builder` and `[toolchain] native_runtime`; a
+  schema 1 file is refused with what to remove. Removed: `tapeout.py publish`,
+  `prune --store --keep`, the shared store over ssh and rsync
+  (`tapeout_store.Store`, `split_location`), the `apple_sdk` field of an
+  entry's record, the Mac's own tools part, and the Windows-host branches.
+  Old form: each target named a builder, other hosts fetched entries from a
+  store at `host:/path`, and a Mac kept its own tools.
 - Windows builds no longer use MSYS2 (owner, 2026-12-06).
   `harness/windows_toolchain.json` (schema 2) pins, for each Windows host
   architecture (`x64`, `arm64`), the official release archives of LLVM

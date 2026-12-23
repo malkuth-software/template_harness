@@ -614,23 +614,26 @@ Before it uses a record, the override checks that `source`'s HEAD is
 
 ### One tapeout for every application
 
-The applications' in-house builds share GUI.Forms across hosts as well as
-across products. A *tapeout* is GUI.Forms, stx and STXlib built once for a
-target, with the C++ runtime they were built against, and stored.
-`harness/tapeout.py` makes, stores and fetches tapeouts, and
-`harness/tapeout_app.py` builds an application over one. CI does not use this
-path: it keeps its caches and its own checks.
+The applications' in-house builds share GUI.Forms across products. A
+*tapeout* is GUI.Forms, stx and STXlib built once for a target, with the C++
+runtime they were built against, and kept. One host builds every target,
+macOS and Windows included, and every application over them; its cache is
+the store. Other machines receive finished programs: a Mac or a Windows
+machine starts and checks them, and GitHub's packaging worker gets a finished
+application. No other host builds or fetches a tapeout.
+`harness/tapeout.py` makes and keeps tapeouts, and `harness/tapeout_app.py`
+builds an application over one. CI does not use this path: it keeps its
+caches and its own checks.
 
-Each host has one configuration file, outside every repository:
+The host has one configuration file, outside every repository:
 `~/.config/template_harness/tapeout.toml`, or the file `HARNESS_TAPEOUT_CONFIG`
 names. [`tapeout.example.toml`](https://github.com/malkuth-software/template_harness/blob/main/docs/tapeout.example.toml)
-describes every setting: the store's location, this host's cache, the clones
-the pins are read from, the compiler package, and for each target its builder
-and its Linux sysroot and runtime.
+describes every setting: the cache, the clones the pins are read from, the
+compiler package, and each Linux target's sysroot and runtime.
 
 ```sh
-python3 harness/tapeout.py ensure --target linux-x64   # fetch it, or on its builder build it
-python3 harness/tapeout.py status                      # each target: here, stored, and its builder
+python3 harness/tapeout.py ensure --target linux-x64   # the cache's entry, or one built now
+python3 harness/tapeout.py status                      # each target: here or not, and what its build compiled
 python3 harness/tapeout.py compare --target linux-x64  # build it here too and name every file that differs
 python3 harness/tapeout.py key --target linux-x64 --explain
 python3 harness/tapeout.py prune                       # what this host's cache would drop; --apply drops it
@@ -647,17 +650,13 @@ as GitHub's CI names a build (`ci_reuse.py identity`, `tree`), whose
 `stx.lock` and `harness.lock` pin stx and the harness and whose stx pins
 STXlib; the target and its minimum system, the compiler's release and patch set (its
 package's `toolchain.json`), the build's options, and on Linux the sysroot's
-package list and the runtime's files. The building host is recorded in the
-entry and is not in the key. A target therefore has one named builder until
-`compare` finds no difference on a second host; then its builder may be
-`any`.
+package list and the runtime's files. The host is recorded in the entry and
+is not in the key.
 
-**Three parts.** The `sdk` part is a target's. The `tools` part is a building
-host's: the form compilers, the theme check and the icon and font tools that
-a cross build runs. `ensure` builds the tools a host lacks before the SDK.
-`compare` also covers what the tools wrote. A Mac's tools are built against
-Apple's SDK, so they stay in that Mac's cache, and the store refuses any
-entry whose record does not say it was built without that SDK. The `runtime`
+**Three parts.** The `sdk` part is a target's. The `tools` part is the
+host's own: the form compilers, the theme check and the icon and font tools
+that a cross build runs. `ensure` builds the tools before the SDK when they
+are missing. `compare` also covers what the tools wrote. The `runtime`
 part is the C++ runtime of a macOS or Windows target, built from LLVM's
 source; `ensure` builds it before the SDK too. Its key names only the files of
 STXlib and GUI.Forms that its build reads, and the build runs in checkouts
@@ -665,8 +664,7 @@ that hold nothing else, so a GUI.Forms commit that leaves them alone never
 builds it again. The Windows runtime holds STXlib's own C library and is built
 again when STXlib's sources change. Linux's runtime is a configured input.
 
-**What a new commit compiles.** Each part and target is built on its builder
-in one folder, `work/` under `[cache] path`, which is kept. A new commit is
+**What a new commit compiles.** Each part and target is built in one folder, `work/` under `[cache] path`, which is kept. A new commit is
 checked out into its checkouts with git, which writes only the files that
 differ and removes those the commit lacks; configure runs again, so its
 globs and file searches are read again; and Ninja rebuilds what changed and
@@ -674,17 +672,14 @@ what includes it. Everything else the key names (the compiler, the options,
 the sysroot and the runtime) names the folder, so a new compiler gets a
 folder of its own. The install goes to a prefix emptied before each build,
 so an entry holds what its build installed and nothing an earlier one left.
-One build at a time uses a folder; another waits at its lock. The builders are Linux and macOS hosts: a
-Windows host only fetches, and an entry is placed and removed by renames, which need no lock. `ensure` and
-`status` give each entry's time and the number of files its build compiled,
+One build at a time uses a folder; another waits at its lock. An entry is placed and removed by
+renames, so no reader finds part of one. `ensure` and `status` give each entry's time and the number of files its build compiled,
 from Ninja's logs.
 
-**Entries** are complete or absent. An entry is copied with rsync into the
-store's `incoming/` and renamed into `entries/`; a host checks the SHA-256
-of every file when it fetches an entry and at every use, and fetches a
-damaged one again; no entry changes after it is stored. Each target has one
-named builder, so nothing arbitrates between hosts: a host that is not the
-builder and finds no entry stops and names the builder.
+**Entries** are complete or absent. A build's entry is checked in the
+cache's `incoming/` and renamed into `entries/`; the SHA-256 of every file is
+checked again at every use, and a damaged entry is removed and built again;
+no entry changes after it is placed.
 
 **An application** describes itself in a short script and calls
 `tapeout_app.main`. The build links the stored SDK, compiles the
@@ -702,8 +697,8 @@ For macOS it also reads every finished program's imports, with
 `--no-package` too: it fails on a system symbol that STXlib's table lacks,
 and on one newer than the minimum system that is not a weak import.
 
-**A macOS application** is compiled, linked, packaged and signed on any
-building host. The entry holds STXlib's generated declarations of Apple's
+**A macOS application** is compiled, linked and packaged on the building
+host. The entry holds STXlib's generated declarations of Apple's
 libraries, the files that link by name and the toolchain file, so nothing of
 Apple's SDK is read, on a Mac either. The build checks that the compiler, the
 C++ runtime, the declarations and the deployment target are the entry's.

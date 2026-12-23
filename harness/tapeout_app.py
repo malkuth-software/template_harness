@@ -1,4 +1,4 @@
-"""An application's in-house build over a tapeout (tapeout.py): link GUI.Forms as it was stored, compile the
+"""An application's in-house build over a tapeout (tapeout.py): link GUI.Forms as it was built and kept, compile the
 application's own sources, package with the application's own packager.
 
 An application keeps a short script that describes itself and calls main():
@@ -14,7 +14,7 @@ GUI.Forms, stx or STXlib was compiled, whatever a cache made of it. What an
 installed SDK gives a program to compile as its own (share/GUIForms: the
 program's allocator and its link page) is the program's.
 
-A macOS application is built like any other, on any host: the entry holds
+A macOS application is built like any other, on the host that builds them all: the entry holds
 STXlib's generated declarations of Apple's libraries, the files that link by
 name, and the toolchain file, so no Apple SDK is read, on a Mac either. The
 build refuses to go on unless the compiler, the C++ runtime, the declarations
@@ -474,7 +474,7 @@ def fixed_tapeout(build: Path, content: Path, tools: Path) -> tuple[Path, Path]:
     """The entry's content and this host's tools, copied by content beside the build directory: (content, tools).
 
     The entry's own path names its key, so every compile command would change with it, and its files carry their
-    builder's times. Here the paths stay, a file that changed is written anew and one that did not keeps its time,
+    build's times. Here the paths stay, a file that changed is written anew and one that did not keeps its time,
     so Ninja rebuilds exactly the application's files that read what changed."""
     fixed: Path = build.with_name(build.name + FIXED_SUFFIX)
     tapeout.sync_by_content(content, fixed / 'content')
@@ -539,7 +539,7 @@ def build(app: App, arguments: argparse.Namespace) -> None:
     entry: Path = tapeout.ensure(config, tapeout.spec_of(config, 'sdk', arguments.target, pins), options)
     host_tools: Path = tapeout.ensure(config, tapeout.spec_of(config, 'tools', tapeout.host_label(), pins), options)
     record: dict[str, Any] = read_record(entry.parent)
-    settings: tapeout.TargetConfig = config.targets.get(arguments.target, tapeout.TargetConfig('', None, None))
+    settings: tapeout.TargetConfig = config.targets.get(arguments.target, tapeout.TargetConfig(None, None))
     version: str = arguments.version or (app.version() if app.version is not None else '')
     folder: Path = (arguments.build or app.root / '.build/in-house' / arguments.target).resolve()
     own_folder(folder, record['name'])

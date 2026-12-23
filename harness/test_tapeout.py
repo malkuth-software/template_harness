@@ -1,5 +1,5 @@
 """Unit tests for tapeout.py, tapeout_store.py and tapeout_app.py: local repositories stand in for the sources, a
-function or a script for the build and a shell for ssh (no network). KeptTreeTests alone runs CMake, Ninja and cc on
+function or a script for the build (no network). KeptTreeTests alone runs CMake, Ninja and cc on
 a small project of its own."""
 from __future__ import annotations
 from dataclasses import replace
@@ -19,16 +19,16 @@ import harness_testing
 import tapeout
 import macos_worker
 import tapeout_app
-from tapeout_store import (CONTENT_NAME, RECORD_NAME, Copies, Store, StoreError, held, problems_of, read_record,
-                           remove_tree, split_location, write_record)
+from tapeout_store import (CONTENT_NAME, RECORD_NAME, Copies, StoreError, held, problems_of, read_record, remove_tree,
+                           write_record)
 
 NAME: str = 'sdk-linux-x64-' + 'a' * 24
 OTHER: str = 'sdk-linux-x64-' + 'b' * 24
-TOOLS: str = 'tools-macos-arm64-' + 'c' * 24
+TOOLS: str = 'tools-linux-x64-' + 'c' * 24
 QUICK: tapeout.Options = tapeout.Options(1)
 
 
-def make_entry(folder: Path, name: str, apple_sdk: Any = False, text: str = 'archive') -> Path:
+def make_entry(folder: Path, name: str, text: str = 'archive') -> Path:
     """A finished entry directory with a program, a nested file and a link."""
     content: Path = folder / CONTENT_NAME
     (content / 'lib').mkdir(parents=True)
@@ -40,8 +40,6 @@ def make_entry(folder: Path, name: str, apple_sdk: Any = False, text: str = 'arc
                                                   encoding='utf-8')
     fields: dict[str, Any] = {'name': name, 'part': name.partition('-')[0], 'target': 'linux-x64', 'built_by': 'one',
                               'finished': 1.0, 'source': {'gui_forms': 'f' * 40}}
-    if apple_sdk is not None:
-        fields['apple_sdk'] = apple_sdk
     write_record(folder, fields)
     return folder
 
@@ -51,7 +49,7 @@ class Scratch(unittest.TestCase):
         directory: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root: Path = Path(directory.name).resolve()
-        # The store's directory, read as a host's copies are: the two have one layout.
+        # A directory of entries, as the cache is.
         self.store: Copies = Copies(self.root / 'store')
         self.store.root.mkdir()
 
@@ -155,7 +153,7 @@ class EntryTests(Scratch):
             with self.subTest(name=name), self.assertRaises(StoreError):
                 self.store.entry(name)
 
-    @unittest.skipIf(os.name == 'nt', 'only a builder takes a lock, and no Windows host builds')
+    @unittest.skipIf(os.name == 'nt', 'tapeouts are built on Linux, and the folder lock is flock')
     def test_one_holder_of_a_lock_at_a_time(self) -> None:
         told: list[str] = []
 
@@ -171,64 +169,6 @@ class EntryTests(Scratch):
             pass
 
 
-@unittest.skipIf(os.name == 'nt', 'the stand-in for ssh is a shell script')
-class StoreTests(Scratch):
-    """The shared store over a stand-in for ssh that runs its command here, as ssh joins it, and as a directory."""
-
-    def stores(self) -> list[Store]:
-        shell: Path = self.root / 'ssh'
-        shell.write_text('#!/bin/sh\nshift\neval "$*"\n', encoding='utf-8')
-        shell.chmod(0o755)
-        (self.root / 'local store').mkdir(exist_ok=True)
-        return [Store('elsewhere:' + str(self.store.root), transport=(str(shell),)), Store(str(self.root / 'local store'))]
-
-    def test_an_entry_goes_there_and_back_unchanged(self) -> None:
-        store: Store
-        for index, store in enumerate(self.stores()):
-            with self.subTest(location=store.location):
-                entry: Path = make_entry(self.root / f'made{index}', NAME)
-                self.assertEqual(store.present([NAME, OTHER]), set())
-                self.assertEqual(store.publish(NAME, entry), 'published')
-                self.assertEqual(store.publish(NAME, entry), 'present')
-                self.assertEqual(store.present([NAME, OTHER]), {NAME})
-                back: Path = self.root / f'back{index}'
-                store.fetch(NAME, back)
-                self.assertEqual(problems_of(back, NAME), [])
-                self.assertEqual(os.readlink(back / CONTENT_NAME / 'lib/liby.a'), 'libx.a')
-
-    def test_a_directory_in_the_store_without_a_record_is_an_error_and_each_publish_has_its_own_incoming(self) -> None:
-        store: Store
-        for index, store in enumerate(self.stores()):
-            with self.subTest(location=store.location):
-                entry: Path = make_entry(self.root / f'made{index}', NAME)
-                (Path(store.path) / 'entries' / NAME).mkdir(parents=True)
-                with self.assertRaisesRegex(StoreError, 'holds no record'):
-                    store.publish(NAME, entry)
-                self.assertEqual(store.present([NAME]), set())
-                (Path(store.path) / 'entries' / NAME).rmdir()
-                self.assertEqual(store.publish(NAME, entry), 'published')
-                self.assertEqual(list((Path(store.path) / 'incoming').iterdir()), [])
-
-    def test_what_the_store_lacks_is_an_error_here(self) -> None:
-        with self.assertRaisesRegex(StoreError, 'rsync at elsewhere'):
-            self.stores()[0].fetch(NAME, self.root / 'back')
-
-    def test_nothing_of_apples_sdk_is_even_sent(self) -> None:
-        store: Store = self.stores()[0]
-        with mock.patch.object(store, 'run') as sent, self.assertRaisesRegex(StoreError, 'stays on its Mac'):
-            store.publish(TOOLS, make_entry(self.root / 'made', TOOLS, apple_sdk=True))
-        sent.assert_not_called()
-
-    def test_locations(self) -> None:
-        self.assertEqual(split_location('build-host:/srv/store'), ('build-host', '/srv/store'))
-        self.assertEqual(split_location('/srv/store'), ('', '/srv/store'))
-        self.assertEqual(split_location('D:/store'), ('', 'D:/store'))
-        location: str
-        for location in ('-oProxyCommand=x:/srv', 'build-host:store'):
-            with self.subTest(location=location), self.assertRaises(StoreError):
-                split_location(location)
-
-
 def commit_files(checkout: Path, files: dict[str, str]) -> str:
     if not checkout.exists():
         checkout.mkdir(parents=True)
@@ -242,9 +182,9 @@ def commit_files(checkout: Path, files: dict[str, str]) -> str:
     return tapeout.git(checkout, 'rev-parse', 'HEAD')
 
 
-@unittest.skipIf(os.name == 'nt', 'a Windows host builds no entry, and the store is reached with sh and rsync')
+@unittest.skipIf(os.name == 'nt', 'tapeouts are built on Linux, and the folder lock is flock')
 class Workspace(Scratch):
-    """The four sources, a compiler package, a sysroot and a runtime, and hosts configured over them."""
+    """The four sources, a compiler package, a sysroot and a runtime, and the host configured over them."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -277,11 +217,11 @@ class Workspace(Scratch):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding='utf-8')
 
-    def config(self, host: str, builder: str = 'one') -> tapeout.Config:
+    def config(self, host: str) -> tapeout.Config:
         sources: dict[str, Path] = {name: self.root / 'sources' / name for name in tapeout.SOURCES}
-        settings: tapeout.TargetConfig = tapeout.TargetConfig(builder, self.root / 'sysroot', self.root / 'runtime')
-        return tapeout.Config(host, str(self.store.root), self.root / ('cache-' + host), 1 << 30, sources, self.llvm,
-                              self.root / 'llvm.src.tar.xz', None, {name: settings for name in tapeout.TARGETS})
+        settings: tapeout.TargetConfig = tapeout.TargetConfig(self.root / 'sysroot', self.root / 'runtime')
+        return tapeout.Config(host, self.root / ('cache-' + host), 1 << 30, sources, self.llvm,
+                              self.root / 'llvm.src.tar.xz', {name: settings for name in tapeout.TARGETS})
 
     def spec(self, config: tapeout.Config, part: str = 'sdk', target: str = 'linux-x64') -> tapeout.Spec:
         return tapeout.spec_of(config, part, target, tapeout.pins_of(config))
@@ -292,7 +232,7 @@ class Workspace(Scratch):
         self.builds.append(f'{config.host} {spec.part}')
         entry: Path = work / 'entry'
         remove_tree(entry)
-        make_entry(entry, spec.name, apple_sdk=spec.apple_sdk)
+        make_entry(entry, spec.name)
         record: dict[str, Any] = read_record(entry)
         record.update(built_by=config.host, source={name: pin.commit for name, pin in spec.pins.items()},
                       made_of=spec.fields)
@@ -305,11 +245,11 @@ class Workspace(Scratch):
 
 
 class KeyTests(Workspace):
-    def test_the_host_its_paths_and_its_builder_are_not_in_the_key(self) -> None:
+    def test_the_host_and_its_paths_are_not_in_the_key(self) -> None:
         one: tapeout.Spec = self.spec(self.config('one'))
         moved: Path = self.root / 'elsewhere'
         self.write(moved / 'toolchain.json', '{"release": "23.1.7", "patchset": "p1", "host": "two", "files": 1}')
-        two: tapeout.Spec = self.spec(replace(self.config('two', 'any'), llvm=moved))
+        two: tapeout.Spec = self.spec(replace(self.config('two'), llvm=moved))
         self.assertEqual(one.name, two.name)
         self.assertNotIn(str(self.root), json.dumps(one.fields))
 
@@ -373,58 +313,37 @@ class KeyTests(Workspace):
 
 
 class EnsureTests(Workspace):
-    def test_the_builder_builds_once_and_every_other_host_inherits(self) -> None:
+    def test_an_entry_is_built_once_and_then_taken_from_the_cache(self) -> None:
         self.ensure(self.config('one'))
-        self.ensure(self.config('one'))
-        content: Path = self.ensure(self.config('two'))
+        content: Path = self.ensure(self.config('one'))
         self.assertEqual(self.builds, ['one tools', 'one sdk'])
         self.assertEqual((content / 'lib/libx.a').read_text(encoding='utf-8'), 'archive')
-
-    def test_a_host_that_is_not_the_builder_stops_and_says_who_is(self) -> None:
-        with self.assertRaisesRegex(tapeout.TapeoutError, 'this host does not build linux-x64: one does'):
-            self.ensure(self.config('two'))
-        with self.assertRaisesRegex(tapeout.TapeoutError, 'names no builder'):
-            self.ensure(self.config('two', builder=''))
-        self.assertEqual(self.builds, [])
 
     def test_an_application_never_starts_a_build(self) -> None:
         with self.assertRaisesRegex(tapeout.TapeoutError, 'tapeout.py ensure --part sdk --target linux-x64 first'):
             self.ensure(self.config('one'), tapeout.Options(1, may_build=False))
         self.assertEqual(self.builds, [])
 
-    def test_a_damaged_copy_is_fetched_again(self) -> None:
+    def test_a_damaged_copy_is_removed_and_built_again(self) -> None:
         config: tapeout.Config = self.config('one')
         content: Path = self.ensure(config)
         (content / 'lib/libx.a').write_text('rotten', encoding='utf-8')
         self.assertEqual((self.ensure(config) / 'lib/libx.a').read_text(encoding='utf-8'), 'archive')
-        self.assertEqual(self.builds, ['one tools', 'one sdk'])
+        self.assertEqual(self.builds, ['one tools', 'one sdk', 'one sdk'])
 
-    def test_a_damaged_store_is_an_error_and_not_an_entry(self) -> None:
-        self.ensure(self.config('one'))
-        name: str = self.spec(self.config('one')).name
-        (self.store.entry(name) / CONTENT_NAME / 'lib/libx.a').write_text('rotten', encoding='utf-8')
-        with self.assertRaisesRegex(StoreError, 'lib/libx.a differs'):
-            self.ensure(self.config('two'))
-        self.assertFalse(Copies(self.root / 'cache-two').entry(name).exists())
-
-    def test_a_failed_build_leaves_nothing_in_the_store(self) -> None:
+    def test_a_failed_build_leaves_nothing_in_the_cache(self) -> None:
         config: tapeout.Config = self.config('one')
         with mock.patch.object(self, 'build', side_effect=tapeout.TapeoutError('no')), \
                 self.assertRaisesRegex(tapeout.TapeoutError, '^no$'):
             self.ensure(config)
-        self.assertEqual(self.store.listing(), [])
+        self.assertEqual(Copies(config.cache).listing(), [])
 
-    def test_a_macs_tools_stay_on_the_mac(self) -> None:
-        config: tapeout.Config = self.config('mac')
-        with mock.patch.object(tapeout, 'host_label', return_value='macos-arm64'):
-            spec: tapeout.Spec = self.spec(config, 'tools', 'macos-arm64')
-            self.assertTrue(spec.apple_sdk)
-            tapeout.ensure(config, spec, QUICK, self.build)
-            tapeout.ensure(config, spec, QUICK, self.build)
-        self.assertEqual(self.builds, ['mac tools'])
-        self.assertEqual(self.store.listing(), [])
-        with self.assertRaisesRegex(tapeout.TapeoutError, 'stays on this Mac'):
-            tapeout.publish(config, spec)
+    def test_the_tools_part_is_this_hosts_own(self) -> None:
+        config: tapeout.Config = self.config('one')
+        with mock.patch.object(tapeout, 'host_label', return_value='linux-x64'), \
+                self.assertRaisesRegex(tapeout.TapeoutError, 'this host is linux-x64'):
+            tapeout.ensure(config, self.spec(config, 'tools', 'macos-arm64'), QUICK, self.build)
+        self.assertEqual(self.builds, [])
 
     def test_a_second_build_on_one_host_waits_at_the_folder_and_takes_the_first_ones_entry(self) -> None:
         config: tapeout.Config = self.config('one')
@@ -434,7 +353,6 @@ class EnsureTests(Workspace):
         made: Path = Copies(config.cache).entry(spec.name)
         kept: Path = self.root / 'kept'
         os.replace(made, kept)
-        remove_tree(self.store.entry(spec.name))
         waiting: threading.Event = threading.Event()
         found: list[Path] = []
 
@@ -464,7 +382,7 @@ class CompareTests(Workspace):
             write_record(entry, json.loads((entry / RECORD_NAME).read_text(encoding='utf-8')))
             return entry
 
-        config: tapeout.Config = self.config('two')
+        config: tapeout.Config = self.config('one')
         with mock.patch.object(tapeout, 'host_label', return_value='linux-x64'):
             return tapeout.compare(config, self.spec(config), QUICK, build)
 
@@ -472,7 +390,7 @@ class CompareTests(Workspace):
         self.ensure(self.config('one'))
         name: str = self.spec(self.config('one')).name
         self.assertEqual(tapeout.compare_report(name, self.compare('archive')),
-                         [f'{name}: every file is the same on two and one'])
+                         [f'{name}: every file is the same on one and one'])
         found: dict[str, Any] = self.compare('other')
         self.assertEqual((found['files'], found['generated']), (['lib/libx.a'], ['form.hpp']))
 
@@ -557,7 +475,7 @@ class FolderTests(Workspace):
         work: Path = config.cache / 'work' / second.folder
         self.assertEqual((work / 'build/runs').read_text(encoding='utf-8'), 'run\nrun\n')
         self.assertEqual(sorted(path.name for path in content.iterdir()), ['second.txt'])
-        self.assertEqual([self.store.record(spec.name)['compiled'] for spec in (first, second)], [2, 1])
+        self.assertEqual([Copies(config.cache).record(spec.name)['compiled'] for spec in (first, second)], [2, 1])
         self.assertIn(f'{second.name}: here, built by one', '\n'.join(lines))
         self.assertIn('1 files compiled', '\n'.join(lines))
         self.assertFalse((work / 'entry').exists())
@@ -622,13 +540,14 @@ class SyncTests(Scratch):
         (source / 'include/kept.hpp').write_text('kept', encoding='utf-8')
         tapeout.sync_by_content(source, destination)
         (source / 'include').chmod(0)
-        self.addCleanup((source / 'include').chmod, 0o755)
-        if os.access(source / 'include', os.R_OK):
-            self.skipTest('this user reads any folder')
-        with self.assertRaisesRegex(tapeout.TapeoutError, 'could not be read'):
-            tapeout.sync_by_content(source, destination)
+        try:
+            if os.access(source / 'include', os.R_OK):
+                self.skipTest('this user reads any folder')
+            with self.assertRaisesRegex(tapeout.TapeoutError, 'could not be read'):
+                tapeout.sync_by_content(source, destination)
+        finally:
+            (source / 'include').chmod(0o755)
         self.assertTrue((destination / 'include/kept.hpp').is_file())
-        (source / 'include').chmod(0o755)
         remove_tree(source)
         with self.assertRaisesRegex(tapeout.TapeoutError, 'is gone'):
             tapeout.sync_by_content(source, destination)
@@ -653,17 +572,12 @@ class SyncTests(Scratch):
 
 
 class PruneTests(unittest.TestCase):
-    def test_the_cache_drops_the_least_recently_used_and_a_macs_tools_last(self) -> None:
+    def test_the_cache_drops_the_least_recently_used(self) -> None:
         entries: list[dict[str, Any]] = [{'name': TOOLS, 'bytes': 10, 'used': 1}, {'name': NAME, 'bytes': 10, 'used': 3},
                                          {'name': OTHER, 'bytes': 10, 'used': 2}]
         self.assertEqual(tapeout.beyond_limit(entries, 30), [])
-        self.assertEqual(tapeout.beyond_limit(entries, 20), [OTHER])
-        self.assertEqual(tapeout.beyond_limit(entries, 5), [OTHER, NAME, TOOLS])
-
-    def test_the_store_keeps_the_newest_of_each_target(self) -> None:
-        entries: list[dict[str, Any]] = [{'name': f'{target}{number}', 'part': 'sdk', 'target': target,
-                                          'finished': number} for target in ('a', 'b') for number in (1, 2, 3)]
-        self.assertEqual(tapeout.beyond_newest(entries, 2), ['a1', 'b1'])
+        self.assertEqual(tapeout.beyond_limit(entries, 20), [TOOLS])
+        self.assertEqual(tapeout.beyond_limit(entries, 5), [TOOLS, OTHER, NAME])
 
 
 class BuildTests(Workspace):
@@ -716,7 +630,10 @@ class ConfigTests(Scratch):
         with self.assertRaisesRegex(tapeout.TapeoutError, 'tapeout.example.toml'):
             tapeout.load_config(path)
         path.write_text('schema = 1\nhost = "one"\n[cache]\npath = "/c"\n', encoding='utf-8')
-        with self.assertRaisesRegex(tapeout.TapeoutError, 'store is missing'):
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'remove \\[store\\]'):
+            tapeout.load_config(path)
+        path.write_text('schema = 2\nhost = "one"\n', encoding='utf-8')
+        with self.assertRaisesRegex(tapeout.TapeoutError, 'cache is missing'):
             tapeout.load_config(path)
 
 
