@@ -14,11 +14,12 @@ GUI.Forms, stx or STXlib was compiled, whatever a cache made of it. What an
 installed SDK gives a program to compile as its own (share/GUIForms: the
 program's allocator and its link page) is the program's.
 
-A macOS application is compiled on a Mac against Apple's SDK, linked to the
-shared macOS SDK, which is not. The build refuses to go on unless the
-compiler, the C++ runtime, the deployment target and the macOS SDK's major
-version are the ones the entry records or the harness pins. Its objects stay
-in the build directory: only the finished package goes further.
+A macOS application is built like any other, on any host: the entry holds
+STXlib's generated declarations of Apple's libraries, the files that link by
+name, and the toolchain file, so no Apple SDK is read, on a Mac either. The
+packagers' codesign, ditto, pkgbuild and the like are macos_package.py's. The
+build refuses to go on unless the compiler, the C++ runtime, the declarations
+and the deployment target are the entry's.
 """
 from __future__ import annotations
 
@@ -35,7 +36,7 @@ import subprocess
 import sys
 from typing import Any
 
-import macos_sdk
+import macos_package
 import tapeout
 from tapeout import TapeoutError
 from tapeout_store import StoreError, read_record
@@ -45,7 +46,6 @@ TOOLCHAIN_FILE: str = 'tapeout-toolchain.cmake'
 RECEIPT_NAME: str = 'tapeout.json'
 # In the build directory: what the SDK is, without the host that built it, for a packager that ships a record of it.
 SDK_RECORD_NAME: str = 'tapeout-sdk.json'
-MACOS_SDK_MAJOR: str = '15'
 # What a toolkit checkout has at its root, and an installed SDK does not.
 TOOLKIT_ROOTS: tuple[tuple[str, ...], ...] = (('CMakeLists.txt', 'include/gui_forms'), ('CMakeLists.txt', 'include/stxlib'),
                                               ('stxlib.lock', 'stx_zlib'))
@@ -144,14 +144,16 @@ def toolchain_text(target: str, content: Path, llvm_bin: Path, sysroot: Path | N
         program: str
         for variable, program in (('_gf_clang', 'clang'), ('_gf_clangxx', 'clang++'), ('_gf_lld_link', 'lld-link')):
             lines.append(f'set({variable} [==[{(llvm_bin / program).as_posix()}]==] CACHE FILEPATH "LLVM {program}")')
-    else:
+    elif system == 'linux':
+        route = files / 'llvm-linux.cmake'
         lines += [f'set(ENV{{GUI_FORMS_LLVM_RUNTIME}} [==[{runtime.as_posix()}]==])',
-                  f'set(ENV{{HARNESS_LLVM_RUNTIME}} [==[{runtime.as_posix()}]==])']
-        if system == 'linux':
-            route = files / 'llvm-linux.cmake'
-            lines += [cmake_set('GUI_FORMS_LINUX_TARGET', arch), cmake_set('GUI_FORMS_LINUX_SYSROOT', str(sysroot))]
-        else:
-            route = content / tapeout.SDK_NAME / 'lib/cmake/GUIForms/llvm.cmake'
+                  f'set(ENV{{HARNESS_LLVM_RUNTIME}} [==[{runtime.as_posix()}]==])',
+                  cmake_set('GUI_FORMS_LINUX_TARGET', arch), cmake_set('GUI_FORMS_LINUX_SYSROOT', str(sysroot))]
+    else:
+        route = content / tapeout.TOOLCHAIN_NAME / tapeout.ROUTES['macos']
+        lines += [cmake_set('STXMAC_ARCH', arch), cmake_set('STXMAC_RUNTIMES_PREFIX', runtime.as_posix()),
+                  cmake_set('STXMAC_LLVM_BIN', llvm_bin.as_posix()),
+                  cmake_set('STXMAC_FIND_ROOTS', (content / tapeout.SDK_NAME).as_posix())]
     lines += [f'include([==[{route.as_posix()}]==])',
               '# The harness toolchain file\'s name for the same fact, which applications and their packagers read.',
               'if(GUI_FORMS_STATIC_CXX_RUNTIME)',
@@ -257,17 +259,16 @@ def check_macos(build: Path, content: Path, record: dict[str, Any], compiler: di
     minimum: str = values.get('CMAKE_OSX_DEPLOYMENT_TARGET', '')
     if minimum != made_of['minimum_system']:
         problems.append(f'the deployment target is {minimum or "not set"}, the SDK\'s is {made_of["minimum_system"]}')
-    sysroot: str = values.get('CMAKE_OSX_SYSROOT', '')
-    version: str = macos_sdk.sdk_version(Path(sysroot)) if sysroot else ''
-    if version.partition('.')[0] != MACOS_SDK_MAJOR:
-        problems.append(f'the macOS SDK is {version or "not set"}, and the pinned one is {MACOS_SDK_MAJOR}.x')
-    headers: str = str(content / tapeout.RUNTIME_NAME / 'include/c++/v1')
+    needed: tuple[tuple[str, Path], ...] = (
+        ("the entry's libc++", content / tapeout.RUNTIME_NAME / 'include/c++/v1'),
+        ("the entry's declarations", content / tapeout.TOOLCHAIN_NAME / 'stxlib' / tapeout.MACOS_FOLDERS[0]))
     entry: dict[str, str]
     for entry in commands(build):
         if not entry['file'].endswith(('.cpp', '.cc', '.cxx', '.mm')) or not entry['output'].endswith('.o'):
             continue
-        if headers not in entry['command']:
-            problems.append(f'{entry["file"]} is not compiled with the entry\'s libc++ ({headers})')
+        missing: list[str] = [f'{name} ({folder})' for name, folder in needed if str(folder) not in entry['command']]
+        if missing:
+            problems.append(f'{entry["file"]} is not compiled with ' + ' and '.join(missing))
             break
     if problems:
         raise TapeoutError('this build does not match its SDK: ' + '; '.join(problems))
@@ -356,8 +357,10 @@ def place_checkout(built: Built, name: str, folder: Path) -> Path:
 
 def binary_tools(built: Built) -> Path:
     """A folder naming the pinned LLVM's tools as packagers call them: they read and strip any target's programs,
-    where a host's own binutils know only its architecture."""
+    where a host's own binutils know only its architecture. For macOS it holds every Apple tool a packager calls."""
     folder: Path = built.build / 'binary-tools'
+    if built.system == 'macos':
+        return macos_package.command_folder(folder, built.llvm_bin)
     folder.mkdir(exist_ok=True)
     name: str
     for name in ('strip', 'objdump', 'readelf'):
@@ -408,8 +411,6 @@ def fresh_build(build: Path, name: str) -> None:
 def refuse_platform(app: App, target: str) -> None:
     if target not in app.platforms:
         raise TapeoutError(f'{app.name} is not released for {target}; its platforms are ' + ', '.join(app.platforms))
-    if tapeout.system_of(target) == 'macos' and tapeout.system_of(tapeout.host_label()) != 'macos':
-        raise TapeoutError(f"{app.name} for macOS is compiled and packaged on a Mac: it uses Apple's SDK and codesign")
 
 
 def parser_of(app: App) -> argparse.ArgumentParser:
@@ -498,8 +499,7 @@ def build(app: App, arguments: argparse.Namespace) -> None:
     if built.output.exists():
         shutil.rmtree(built.output)
     built.output.mkdir()
-    if built.system != 'macos':
-        environment['PATH'] = str(binary_tools(built)) + os.pathsep + environment['PATH']
+    environment['PATH'] = str(binary_tools(built)) + os.pathsep + environment['PATH']
     command: list[str]
     for command in app.package(built):
         run_logged(command, app.root, environment)

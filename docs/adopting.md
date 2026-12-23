@@ -672,9 +672,18 @@ the packages. The application's script finds the module through
 the application. A Debian package's dependencies come from the program and
 the target's sysroot, so any host can work them out. The build stops when the
 tapeout is missing, and it fails when
-Ninja's log names a source of GUI.Forms, stx or STXlib. A macOS application
-is compiled on a Mac against Apple's SDK; its compiler, C++ runtime,
-deployment target and macOS SDK version must match what the entry records.
+Ninja's log names a source of GUI.Forms, stx or STXlib.
+
+**A macOS application** is compiled, linked, packaged and signed on any
+building host. The entry holds STXlib's generated declarations of Apple's
+libraries, the files that link by name and the toolchain file, so nothing of
+Apple's SDK is read, on a Mac either. The build checks that the compiler, the
+C++ runtime, the declarations and the deployment target are the entry's.
+While the packager runs, the names it calls on a Mac (`codesign`, `ditto`,
+`pkgbuild`, `iconutil`, `lipo`, `otool`, `install_name_tool`, `strip`) come
+first on `PATH` and are `harness/macos_package.py`'s, or LLVM's under those
+names. The signature is ad hoc. A Mac is needed only to start the program and
+to have Apple's tools judge the package.
 
 ## 7. The gate for each product
 
