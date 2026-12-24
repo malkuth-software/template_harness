@@ -166,7 +166,7 @@ class TemplateTests(unittest.TestCase):
         self.assertIn('All rights reserved.', (app / 'LICENSE').read_text(encoding='utf-8'))
         self.assertIn('@AGENTS.md', (app / 'CLAUDE.md').read_text(encoding='utf-8'))
         workflow: str = (app / '.github/workflows/ci.yml').read_text(encoding='utf-8')
-        self.assertEqual(workflow.count('@' + HARNESS_COMMIT), 3)
+        self.assertEqual(workflow.count('@' + HARNESS_COMMIT), 4)
         self.assertIn('${{ matrix.runner }}', workflow)
         self.assertNotIn('msys2', workflow)
         self.assertIn("vars.LINUX_X64_RUNNER || 'ubuntu-24.04'", workflow)
