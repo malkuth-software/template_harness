@@ -52,16 +52,16 @@ patches = ["llvm/llvm-project#225055", "83cbe76f112b", "3bd152ddbb6d", "88d89008
 # [lld_host."<host>"]: the same linker for a host that links for macOS from
 # elsewhere, read by `pinned_lld.py --host <host>`, same fields as [lld].
 # linux-x64 links the NUC's macOS cross builds (owner ruling, 2026-12-23);
-# toolchain-cache's llvm/23.1.7/lld/build.sh linux-x64 builds it on the NUC.
-# While it holds placeholders those builds fail: nothing links with a stock
+# toolchain-cache's llvm/23.1.7/lld/build.sh linux-x64 builds it on the NUC
+# (toolchain-cache c14ce9c, published 2026-12-24); nothing links with a stock
 # ld64.lld.
 [lld_host."linux-x64"]
 repository = "malkuth-software/toolchain-cache"
 tag = "lld-23.1.7-gf1"
 asset = "lld-23.1.7-gf1-linux-x64.tar.xz"
-sha256 = "PLACEHOLDER"
+sha256 = "74a5bec510ae281528a7aa0d9e062f213290ca525f3685de9433def70f8afc92"
 member = "lld-23.1.7-gf1/bin/ld64.lld"
-program_sha256 = "PLACEHOLDER"
+program_sha256 = "d8d21e1049d24553a5f75ae775125016701c191873e4d4d4efd8eb4740b08d2d"
 release = "23.1.7"
 patches = ["llvm/llvm-project#225055", "83cbe76f112b", "3bd152ddbb6d", "88d89008c958", "1ca4b1fd048e"]
 
@@ -75,7 +75,7 @@ patches = ["llvm/llvm-project#225055", "83cbe76f112b", "3bd152ddbb6d", "88d89008
 # declarations.
 [macos_declarations]
 repository = "malkuth-software/stxlib"
-commit = "86a2b593e2dbd28d9cb7e87005abd39486126aa0"
+commit = "48c3dd9a5992401493c50bfcb9c13feea170a54c"
 
 # llvm-23.1.7-macos14 is pinned again once runtime-release.yml has published
 # the declaration-built runtime: rt1's asset was built on a Mac, under the
