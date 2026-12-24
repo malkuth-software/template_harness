@@ -26,6 +26,12 @@ on a Mac, the steps the product's build command recorded, and compiles nothing.
                                 with which GUI.Forms' tools/build_sdk.py builds the build-time tools natively
         HARNESS_MACOS_ROOT      the fixed root, through which every tree is configured
         HARNESS_MAC_JOB         the job record's directory (job.json, pack.txt)
+  macos_cross.py tsan --runtime DIR [--github-env] [--jobs N]
+      on the build host, after prepare: the ThreadSanitizer variant of the declaration-built runtime
+      DIR (build_declared_macos_runtimes.py --sanitizer thread) at
+      <workspace>/.build/sanitizer-runtimes/<DIR's name>-tsan, kept while its stamp names the
+      variant's recipe digest and DIR's STXlib commit, and added to the job's pack.txt, so a Mac's
+      TSan runs link what the build host built. --github-env writes GUI_FORMS_TSAN_LLVM_RUNTIME.
   macos_cross.py job [--ctest TREE]... [--pack PATH]...
       records, in HARNESS_MAC_JOB, a CTest run of each TREE (a build tree, relative to the
       workspace) and the paths the Mac needs (each TREE, and each --pack path). A product's build
@@ -192,6 +198,40 @@ def prepare(runtime: Path, github_env: bool) -> dict[str, str]:
     return settings
 
 
+SANITIZER_RUNTIMES: str = '.build/sanitizer-runtimes'
+
+
+def tsan(runtime: Path, github_env: bool, jobs: int) -> Path:
+    """The ThreadSanitizer variant of runtime, built beside it on the build host (the module's note)."""
+    runtime = runtime.resolve()
+    check_runtime(runtime)
+    directory: str = runtime_recipe.sanitized_directory(runtime.name, 'thread')
+    variant: Path = workspace() / SANITIZER_RUNTIMES / directory
+    key: str = runtime_recipe.digest(directory)
+    stamp: Path = variant / macos_runtime_manifest.DECLARED_STAMP
+    current: bool = (stamp.is_file() and json.loads(stamp.read_text(encoding='utf-8')).get('key') == key
+                     and macos_runtime_manifest.declared_sdk(variant) == macos_runtime_manifest.declared_sdk(runtime)
+                     and (variant / 'runtime-manifest.json').is_file())
+    if current:
+        say(f'{variant} is current ({key})')
+    else:
+        work: Path = workspace() / '.ci' / 'macos-cross'
+        stxlib: Path = fetch_stxlib(work / 'stxlib')
+        programs: Path = Path(os.environ.get('STXMAC_LLVM_BIN') or build_declared_macos_runtimes.program_directory(
+            work / 'bin'))
+        subprocess.run([sys.executable, '-B', str(HERE / 'build_declared_macos_runtimes.py'), '--stxlib', str(stxlib),
+                        '--prefix', str(variant), '--work', str(work / 'runtimes-work'), '--llvm-bin', str(programs),
+                        '--key', key, '--jobs', str(jobs), '--sanitizer', 'thread', '--runtimes', str(runtime)],
+                       check=True)
+    add_steps([], [str(variant)])
+    say(f'GUI_FORMS_TSAN_LLVM_RUNTIME={variant}')
+    environment_file: str = os.environ.get('GITHUB_ENV', '')
+    if github_env and environment_file:
+        with open(environment_file, 'a', encoding='utf-8') as stream:
+            stream.write(f'GUI_FORMS_TSAN_LLVM_RUNTIME={variant}\n')
+    return variant
+
+
 def toolchain_options() -> list[str]:
     """The configure options of a product tree built for macOS on the build host (prepare's settings)."""
     unset: list[str] = [name for name in ('STXLIB_SOURCE', 'STXMAC_RUNTIMES_PREFIX', 'STXMAC_LLVM_BIN')
@@ -299,6 +339,10 @@ def main(argv: list[str]) -> int:
     prepare_parser = commands.add_parser('prepare')
     prepare_parser.add_argument('--runtime', type=Path, required=True)
     prepare_parser.add_argument('--github-env', action='store_true')
+    tsan_parser = commands.add_parser('tsan')
+    tsan_parser.add_argument('--runtime', type=Path, required=True)
+    tsan_parser.add_argument('--github-env', action='store_true')
+    tsan_parser.add_argument('--jobs', type=int, default=4)
     job = commands.add_parser('job')
     job.add_argument('--ctest', action='append', default=[])
     job.add_argument('--pack', action='append', default=[])
@@ -315,6 +359,8 @@ def main(argv: list[str]) -> int:
             print(fetch_stxlib(arguments.into.resolve()))
         elif arguments.command == 'prepare':
             prepare(arguments.runtime, arguments.github_env)
+        elif arguments.command == 'tsan':
+            tsan(arguments.runtime, arguments.github_env, arguments.jobs)
         elif arguments.command == 'job':
             tree: str
             for tree in arguments.ctest:

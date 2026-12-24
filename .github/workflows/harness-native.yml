@@ -134,6 +134,12 @@ on:
         description: Build (or restore) the macOS 14 minimum LLVM runtimes
         type: boolean
         default: true
+      macos_tsan_runtime:
+        description: >-
+          macos-arm64: also build the ThreadSanitizer variant of the runtime on the build host
+          (harness/macos_cross.py tsan), set GUI_FORMS_TSAN_LLVM_RUNTIME and give it to the Mac
+        type: boolean
+        default: false
       mac_runner:
         description: >-
           The Mac that runs what the build host built for macos-arm64 (the macos-run job); it compiles
@@ -674,6 +680,30 @@ jobs:
           runtime="${!variable}"
           python "$HARNESS_ROOT/harness/macos_runtime_manifest.py" "$runtime"
           python "$HARNESS_ROOT/harness/macos_cross.py" prepare --runtime "$runtime" --github-env
+      # The ThreadSanitizer variant, declaration-built beside the plain runtime from the same STXlib
+      # commit (harness/macos_cross.py tsan), cached by its recipe digest; the Mac's TSan runs link it.
+      - name: Key the macOS ThreadSanitizer runtime
+        id: tsan-runtime
+        if: startsWith(inputs.platform, 'macos-') && inputs.macos_runtimes && inputs.macos_tsan_runtime
+        shell: bash
+        run: |
+          directory="$(python "$HARNESS_ROOT/harness/runtime_recipe.py" directory --sanitizer thread --directory llvm-23.1.7-macos14)"
+          echo "path=.build/sanitizer-runtimes/$directory" >> "$GITHUB_OUTPUT"
+          echo "key=llvm-runtime-$directory-r$(python "$HARNESS_ROOT/harness/runtime_recipe.py" digest --directory "$directory")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        if: steps.tsan-runtime.outcome == 'success'
+        with:
+          path: ${{ steps.tsan-runtime.outputs.path }}
+          key: ${{ steps.tsan-runtime.outputs.key }}
+      - name: Build the macOS ThreadSanitizer runtime on the build host
+        if: steps.tsan-runtime.outcome == 'success'
+        shell: bash
+        env:
+          ENV_PREFIX: ${{ steps.project.outputs.env-prefix }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          variable="${ENV_PREFIX}_LLVM_RUNTIME"
+          python "$HARNESS_ROOT/harness/macos_cross.py" tsan --runtime "${!variable}" --github-env --jobs 4
       # An install built from source is reused while its inputs and the
       # compiler identity match; the build command passes the same identity
       # (HARNESS_TOOLCHAIN_IDENTITY) into its own build record.

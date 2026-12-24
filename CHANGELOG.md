@@ -7,6 +7,13 @@ and new form. Provisional rows there may change without an entry.
 ## Unreleased
 
 ### Breaking changes
+- The macOS ThreadSanitizer runtime variant (`llvm-23.1.7-macos14-tsan`) is
+  declaration-built on the Linux build host:
+  `build_declared_macos_runtimes.py --sanitizer thread --runtimes DIR`, or
+  `macos_cross.py tsan` (harness-native.yml input `macos_tsan_runtime`), so a
+  Mac's TSan runs link bytes the build host made. Its recipe digest changes.
+  Removed: `build_macos_runtimes.py --sanitizer`; the Mac-host recipe builds no
+  variant.
 - The macOS hand-over is schema 2: its description holds `checks`, which the
   packager writes with the new `handover-check` command and the worker runs
   on the installed application, carrying their scripts under `checks/`. A

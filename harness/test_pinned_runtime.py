@@ -132,12 +132,16 @@ class RecipeTests(unittest.TestCase):
                                  plain == runtime_recipe.MACOS_DIRECTORY)
                 variant_recipe: dict[str, object] = runtime_recipe.recipe(variant)
                 self.assertEqual(variant_recipe['sanitizer'], sanitizer)
-                # The macOS variant is the Mac-host recipe's (build_macos_runtimes.py --sanitizer);
-                # the plain macOS runtime is declaration-built and names no options.
-                base: dict[str, object] = (runtime_recipe.recipe(runtime_recipe.MAC_HOST_RECIPE)
-                                           if plain == runtime_recipe.MACOS_DIRECTORY else plain_recipe)
-                self.assertEqual(variant_recipe['options'],
-                                 base['options'] + runtime_recipe.sanitizer_options(sanitizer))
+                # The macOS variant is declaration-built like its plain runtime (which names no
+                # options: STXlib's script holds them) and adds the harness's own libc++ build.
+                if plain == runtime_recipe.MACOS_DIRECTORY:
+                    self.assertEqual(variant_recipe['builder'], plain_recipe['builder'])
+                    self.assertEqual(variant_recipe['stxlib'], plain_recipe['stxlib'])
+                    self.assertNotIn('options', plain_recipe)
+                    base_options: list[str] = list(runtime_recipe.DECLARED_VARIANT_OPTIONS)
+                else:
+                    base_options = list(plain_recipe['options'])  # type: ignore[arg-type]
+                self.assertEqual(variant_recipe['options'], base_options + runtime_recipe.sanitizer_options(sanitizer))
                 self.assertNotEqual(runtime_recipe.digest(variant), runtime_recipe.digest(plain))
         self.assertIn('-DLLVM_USE_SANITIZER=Thread', runtime_recipe.sanitizer_options('thread'))
         with self.assertRaises(ValueError):
@@ -159,7 +163,8 @@ class RecipeTests(unittest.TestCase):
                                                                         'thread')
         self.assertEqual(sanitized[6:], runtime_recipe.linux_options('glibc', 'thread'))
         text: str = (Path(runtime_recipe.__file__).parent / 'build_macos_runtimes.py').read_text(encoding='utf-8')
-        self.assertIn('runtime_recipe.macos_options(sanitizer)', text)
+        self.assertIn('runtime_recipe.macos_options()', text)
+        self.assertNotIn("add_argument('--sanitizer'", text, 'the macOS sanitized variant is declaration-built')
         self.assertNotIn("'-DLIBCXX", text, 'the macOS options live in runtime_recipe.py only')
 
 

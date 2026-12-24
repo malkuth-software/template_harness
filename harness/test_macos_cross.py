@@ -132,6 +132,34 @@ class RecipeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 runtime_recipe.macos_declarations(lock)
 
+    def test_m6_every_macos_runtime_variant_is_declaration_built(self) -> None:
+        # The class: a macOS runtime a Mac links that a Mac built. Every sanitized variant of the
+        # macOS runtime is the declared recipe (it moves with the lock's STXlib commit), its builder
+        # configures through STXlib's toolchain file, and the Mac-host builder offers no variant.
+        import build_declared_macos_runtimes
+        sanitizer: str
+        for sanitizer in runtime_recipe.SANITIZERS:
+            variant: str = runtime_recipe.sanitized_directory(runtime_recipe.MACOS_DIRECTORY, sanitizer)
+            recipe: dict[str, object] = runtime_recipe.recipe(variant)
+            self.assertEqual(recipe['builder'], runtime_recipe.DECLARED_BUILDER, variant)
+            self.assertEqual(recipe['stxlib'], runtime_recipe.macos_declarations()[1], variant)
+            arguments: list[str] = build_declared_macos_runtimes.variant_arguments(
+                Path('/s'), Path('/b'), Path('/p'), Path('/x'), Path('/c'), sanitizer)
+            self.assertIn('-DCMAKE_TOOLCHAIN_FILE=/x/cmake/macos-from-linux.cmake', arguments)
+            self.assertEqual(arguments[7:-1], recipe['options'])
+            self.assertIn(sanitizer, build_declared_macos_runtimes.SANITIZER_DYLIBS)
+            shipped: str = runtime_recipe.digest(variant)
+            with tempfile.TemporaryDirectory() as scratch:
+                lock: Path = Path(scratch) / 'toolchain.lock'
+                lock.write_text(self.LOCK.format(commit='1' * 40), encoding='utf-8')
+                original = runtime_recipe.macos_declarations
+                with mock.patch.object(runtime_recipe, 'macos_declarations', lambda: original(lock)):
+                    self.assertNotEqual(runtime_recipe.digest(variant), shipped, variant)
+        mac_host: str = (Path(macos_cross.__file__).parent / 'build_macos_runtimes.py').read_text(encoding='utf-8')
+        self.assertNotIn("add_argument('--sanitizer'", mac_host, 'the Mac-host recipe builds no variant')
+        with self.assertRaises(ValueError):
+            runtime_recipe.recipe(runtime_recipe.sanitized_directory(runtime_recipe.MAC_HOST_RECIPE, 'thread'))
+
     def test_m4_only_a_declaration_built_runtime_of_the_lock_commit_is_packed(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             prefix: Path = Path(scratch) / runtime_recipe.MACOS_DIRECTORY

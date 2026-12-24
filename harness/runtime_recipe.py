@@ -45,12 +45,17 @@ build host (owner ruling, 2026-12-23), and MACOS_DIRECTORY's digest is its
 recipe's. build_macos_runtimes.py's recipe, on a Mac with Apple's SDK, stays
 only for the Mac-host proofs (bootstrap.yml) under a digest of its own,
 digest(MAC_HOST_RECIPE) (coordinator ruling, 2026-12-23): the same directory on
-disk, never pinned or packed.
+disk, never pinned or packed. The macOS ThreadSanitizer variant is declaration-built too
+(build_declared_macos_runtimes.py --sanitizer, on the build host beside the plain
+runtime; coordinator, 2026-12-24): its recipe is the declared one plus
+DECLARED_VARIANT_OPTIONS and the sanitizer's options. The Mac-host recipe has no
+variant.
 
 Usage:
   python3 harness/runtime_recipe.py digest [--directory NAME]   prints the recipe digest
-  python3 harness/runtime_recipe.py directory [--sanitizer thread]
+  python3 harness/runtime_recipe.py directory [--directory NAME] [--sanitizer thread]
                                                                prints this host's runtime directory name
+                                                               (or NAME's), or its sanitized variant's
 Standard library only.
 """
 from __future__ import annotations
@@ -81,6 +86,23 @@ SANITIZER_SUFFIXES: dict[str, str] = {'thread': '-tsan'}
 MAC_HOST_RECIPE: str = MACOS_DIRECTORY + '-mac-host'
 # What builds the declaration-built runtime besides STXlib: its linker's release (the gf1 ld64.lld).
 DECLARED_BUILDER: str = 'stxlib-declarations'
+# A declaration-built sanitized variant's libc++, libc++abi and libunwind (build_declared_macos_runtimes.py
+# --sanitizer), through STXlib's cmake/macos-from-linux.cmake: the configuration of STXlib's
+# tools/macos_runtimes/build_runtimes.sh, which builds the plain runtime, plus sanitizer_options. The
+# builtins and the sanitizer dylibs are the plain runtime's, from the same STXlib commit.
+DECLARED_VARIANT_OPTIONS: tuple[str, ...] = (
+    '-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release',
+    '-DLLVM_ENABLE_RUNTIMES=libcxx;libcxxabi;libunwind',
+    '-DLLVM_INCLUDE_TESTS=OFF', '-DLLVM_INCLUDE_DOCS=OFF',
+    '-DLIBCXX_INCLUDE_TESTS=OFF', '-DLIBCXX_INCLUDE_BENCHMARKS=OFF', '-DLIBCXX_INCLUDE_DOCS=OFF',
+    '-DLIBCXXABI_INCLUDE_TESTS=OFF', '-DLIBUNWIND_INCLUDE_TESTS=OFF', '-DLIBUNWIND_INCLUDE_DOCS=OFF',
+    '-DLIBCXX_ENABLE_SHARED=OFF', '-DLIBCXXABI_ENABLE_SHARED=OFF', '-DLIBUNWIND_ENABLE_SHARED=OFF',
+    '-DLIBCXX_ENABLE_STATIC=ON', '-DLIBCXXABI_ENABLE_STATIC=ON', '-DLIBUNWIND_ENABLE_STATIC=ON',
+    '-DLIBCXX_HERMETIC_STATIC_LIBRARY=ON', '-DLIBCXXABI_HERMETIC_STATIC_LIBRARY=ON', '-DLIBUNWIND_HIDE_SYMBOLS=ON',
+    '-DLIBCXXABI_STATICALLY_LINK_UNWINDER_IN_STATIC_LIBRARY=OFF',
+    '-DLIBCXX_STATICALLY_LINK_ABI_IN_STATIC_LIBRARY=OFF',
+    '-DLIBCXXABI_USE_LLVM_UNWINDER=ON', '-DLIBCXX_CXX_ABI=libcxxabi',
+    '-DLIBCXX_ENABLE_VENDOR_AVAILABILITY_ANNOTATIONS=OFF', '-DLIBCXX_INSTALL_MODULES=OFF')
 
 # The options every runtimes build takes (no paths: those are the build's own).
 COMMON_OPTIONS: tuple[str, ...] = (
@@ -222,14 +244,18 @@ def recipe(directory: str) -> dict[str, object]:
     # A plain runtime's recipe has no sanitizer field, so its digest is the one it had before variants.
     if sanitizer is not None:
         common['sanitizer'] = sanitizer
-    if directory == MACOS_DIRECTORY:
-        # STXlib's build_runtimes.sh holds the options; its commit stands for them and the declarations.
+    if plain == MACOS_DIRECTORY:
+        # STXlib's build_runtimes.sh holds the plain runtime's options; its commit stands for them and the
+        # declarations. A sanitized variant (the owner's ruling of 2026-12-23 covers it: built on the Linux
+        # build host, a Mac only runs it) adds the libc++ build the harness configures itself.
         common.update({'system': 'macos', 'architecture': MACOS_ARCHITECTURE,
                        'deployment_target': MACOS_DEPLOYMENT_TARGET, 'builder': DECLARED_BUILDER,
                        'stxlib': macos_declarations()[1], 'linker_release': VERSION})
+        if sanitizer is not None:
+            common['options'] = list(DECLARED_VARIANT_OPTIONS) + sanitizer_options(sanitizer)
         return common
-    # The Mac-host recipe (build_macos_runtimes.py on a Mac), and its sanitized variant.
-    if directory == MAC_HOST_RECIPE or plain == MACOS_DIRECTORY:
+    # The Mac-host recipe (build_macos_runtimes.py on a Mac), for the Mac-host proofs only: no variant.
+    if directory == MAC_HOST_RECIPE:
         common.update({'system': 'macos', 'architecture': MACOS_ARCHITECTURE,
                        'deployment_target': MACOS_DEPLOYMENT_TARGET, 'options': macos_options(sanitizer)})
         return common
@@ -308,9 +334,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument('action', choices=('digest', 'directory'))
     parser.add_argument('--directory', default=None, help='the runtime directory name (default: this host\'s)')
     parser.add_argument('--sanitizer', choices=tuple(SANITIZERS), default=None,
-                        help='with directory and no --directory, the sanitized variant\'s name')
+                        help='with directory, the sanitized variant\'s name (of --directory, or this host\'s)')
     arguments = parser.parse_args(argv)
     directory: str = arguments.directory or host_directory(arguments.sanitizer)
+    if arguments.directory and arguments.action == 'directory':
+        directory = sanitized_directory(arguments.directory, arguments.sanitizer)
     if arguments.action == 'directory':
         print(directory)
         return 0
