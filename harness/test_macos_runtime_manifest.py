@@ -121,5 +121,60 @@ class RuntimeManifestTests(unittest.TestCase):
             manifest.payload_hashes(self.root)
 
 
+class DeclaredRuntimeTests(unittest.TestCase):
+    """A declaration-built runtime (the Linux build host's): static archives, the sanitizer dylibs and
+    the STXlib commit in place of an SDK; every part of its payload is recorded and checked."""
+
+    def setUp(self) -> None:
+        self.directory: tempfile.TemporaryDirectory[str] = tempfile.TemporaryDirectory()
+        self.root: Path = Path(self.directory.name)
+        headers: Path = self.root / 'include/c++/v1'
+        headers.mkdir(parents=True)
+        (headers / '__config_site').write_text('configured headers\n', encoding='utf-8')
+        (self.root / 'lib/darwin').mkdir(parents=True)
+        name: str
+        for name in manifest.DECLARED_ARCHIVES:
+            (self.root / 'lib' / name).write_bytes(b'!<arch>\n' + name.encode('ascii'))
+        for name in manifest.DECLARED_SANITIZERS:
+            (self.root / 'lib/darwin' / name).write_bytes(name.encode('ascii'))
+        (self.root / manifest.DECLARED_STAMP).write_text(json.dumps({'stxlib': 'abc123'}), encoding='utf-8')
+        self.compiler: Path = self.root / 'clang++'
+        self.compiler.write_bytes(b'compiler binary')
+
+    def tearDown(self) -> None:
+        self.directory.cleanup()
+
+    def test_p11_declared_payload_parts(self) -> None:
+        hashes: dict[str, str] = manifest.payload_hashes(self.root)
+        expected: set[str] = {'lib/' + name for name in manifest.DECLARED_ARCHIVES}
+        expected |= {'lib/darwin/' + name for name in manifest.DECLARED_SANITIZERS}
+        expected.add('include/c++/v1')
+        self.assertEqual(set(hashes), expected)
+
+    def test_p11_every_declared_part_is_required(self) -> None:
+        parts: list[Path] = [self.root / 'lib' / name for name in manifest.DECLARED_ARCHIVES]
+        parts += [self.root / 'lib/darwin' / name for name in manifest.DECLARED_SANITIZERS]
+        part: Path
+        for part in parts:
+            content: bytes = part.read_bytes()
+            part.unlink()
+            with self.subTest(part=part.name), self.assertRaises(RuntimeError):
+                manifest.payload_hashes(self.root)
+            part.write_bytes(content)
+
+    def test_p11_declared_sdk_reads_no_apple_sdk(self) -> None:
+        with mock.patch('macos_runtime_manifest.macos_sdk.pinned_sdk_version',
+                        side_effect=AssertionError('an Apple SDK was read')), \
+                mock.patch('macos_runtime_manifest.subprocess.check_output', return_value='clang version 23.1.7\n'), \
+                mock.patch('macos_runtime_manifest.shutil.which', return_value=str(self.compiler)):
+            value: dict[str, object] = manifest.description(self.root)
+            self.assertEqual(value['sdk'], manifest.DECLARED_SDK_PREFIX + 'abc123')
+            (self.root / 'runtime-manifest.json').write_text(json.dumps(value), encoding='utf-8')
+            manifest.verify(self.root)
+            (self.root / 'lib/darwin' / manifest.DECLARED_SANITIZERS[0]).write_bytes(b'changed')
+            with self.assertRaises(RuntimeError):
+                manifest.verify(self.root)
+
+
 if __name__ == '__main__':
     unittest.main()

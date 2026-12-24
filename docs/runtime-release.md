@@ -60,8 +60,12 @@ table for an asset it packs.
 
 The runtimes CI uses: `llvm-23.1.7-macos14` (macOS arm64),
 `llvm-23.1.7-linux-x86_64-glibc` and `llvm-23.1.7-linux-aarch64-glibc`
-(Ubuntu 24.04, glibc 2.39). Each must be built on a host of its own kind,
-with clang 23.1.7:
+(Ubuntu 24.04, glibc 2.39). The Linux ones are built on a host of their own
+kind, with clang 23.1.7. The macOS one is built on the Linux build host from
+STXlib's generated declarations, at the STXlib commit the dispatch names
+(`harness/build_declared_macos_runtimes.py`; owner ruling, 2026-12-23).
+The workflow's `check-macos` job then checks those exact bytes on a Mac and
+compiles nothing:
 
 1. Run the `runtime-release` workflow by hand with the tag
    (`llvm-runtimes-23.1.7-rt1`, then `rt2`, ...). It builds each runtime

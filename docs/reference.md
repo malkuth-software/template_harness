@@ -112,7 +112,15 @@ and Linux, lld of the same release. It writes `identity`, `version`,
 
 ### `harness/build_macos_runtimes.py`
 
-`--work DIR --prefix DIR` (required), `--jobs N` (default 4).
+`--work DIR --prefix DIR` (required), `--jobs N` (default 4). On a Mac.
+
+### `harness/build_declared_macos_runtimes.py`
+
+`--stxlib DIR --prefix DIR --work DIR` (required), `--llvm-bin DIR` (default:
+one made from clang on `PATH` and `pinned_lld.py path --host linux-x64`),
+`--key TEXT` (recorded in the stamp), `--jobs N` (default 4). On Linux: STXlib's
+`tools/macos_runtimes/build_runtimes.sh` against its generated declarations,
+then the notices, `macos-cross-stamp.json` and `runtime-manifest.json`.
 
 ### `harness/build_linux_runtimes.py`
 

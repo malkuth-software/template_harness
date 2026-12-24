@@ -18,8 +18,9 @@ product.
 | `.github/actions/windows-tools` | A composite action: input `path` (the harness checkout, default `template_harness`); the cache and the restore above, then output `compiler-sha256`. |
 | `harness/compiler_identity.py` | Run as a script: identifies and verifies the LLVM release compiler and, on macOS and Linux, lld of the same release when installed (outputs `identity`, `version`, `linker` (`22.1.8` or `none`), `environment`). |
 | `harness/install_linux_ci_packages.sh` | `<profile> <archive directory>`: installs one of the project file's Ubuntu package profiles. |
-| `harness/macos_runtime_manifest.py` | Run with a runtime prefix; imported: `verify(prefix)`. |
-| `harness/build_macos_runtimes.py` | Run as a script: builds the minimum-compatible macOS runtimes. |
+| `harness/macos_runtime_manifest.py` | Run with a runtime prefix (`--write PREFIX` records its manifest); imported: `verify(prefix)`, `write(prefix)`, `declared(prefix)`, `declared_sdk(prefix)`, `DECLARED_STAMP`, `DECLARED_SDK_PREFIX`. A declaration-built payload (`DECLARED_STAMP` beside it) records `stxlib-declarations:<STXlib commit>` as its SDK. |
+| `harness/build_macos_runtimes.py` | Run as a script: builds the minimum-compatible macOS runtimes on a Mac. |
+| `harness/build_declared_macos_runtimes.py` | Run as a script (`--stxlib DIR --prefix DIR --work DIR`, optional `--llvm-bin DIR`, `--key TEXT`, `--jobs N`): builds the macOS 14 arm64 runtimes on Linux from STXlib's generated declarations, linked by the gf1 ld64.lld for linux-x64. |
 | `harness/linux_runtime_manifest.py` | Run with a runtime prefix, or `--directory-name` for the host's runtime directory name; imported: `verify(prefix)`, `c_library()`, `runtime_directory_name(library, machine)`. |
 | `harness/build_linux_runtimes.py` | Run as a script (`--work`, `--prefix`, optional `--libc glibc|musl`, `--jobs`): builds the static position-independent Linux runtimes. |
 | `harness/audit_macos_minimum.py` | Run with directories to audit. `--compiler-plugin NAME` (repeatable) names a compiler plugin, whose C++ runtime must equal the loading `--compiler`'s instead of being bundled; a named plugin may be absent. Imported: `audit(path, compiler_runtime=None)`. |

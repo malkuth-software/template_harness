@@ -1,4 +1,9 @@
 name: Bootstrap proof
+# The macOS rows stay on GitHub's macOS runners (owner ruling, 2026-12-23).
+# Everywhere else in CI the Linux build host builds every macOS target and a
+# Mac only runs what it built, but this workflow proves that a person on a Mac
+# can bootstrap and build there, so building on a Mac is what it checks.
+# Nothing moves to the M4.
 # The bootstrap end to end, for every product whose project file has a
 # [bootstrap] table, on each host GUI.Forms supports. From an empty
 # directory, the real entry a person uses (bootstrap.ps1 on Windows,
