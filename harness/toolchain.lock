@@ -49,6 +49,22 @@ program_sha256 = "f77a78f00b25762d5b361dd0adba1bc9dcc2a3c9ac3b595a45cd6503fa3255
 release = "23.1.7"
 patches = ["llvm/llvm-project#225055", "83cbe76f112b", "3bd152ddbb6d", "88d89008c958", "1ca4b1fd048e"]
 
+# [lld_host."<host>"]: the same linker for a host that links for macOS from
+# elsewhere, read by `pinned_lld.py --host <host>`, same fields as [lld].
+# linux-x64 links the NUC's macOS cross builds (owner ruling, 2026-12-23);
+# toolchain-cache's llvm/23.1.7/lld/build.sh linux-x64 builds it on the NUC.
+# While it holds placeholders those builds fail: nothing links with a stock
+# ld64.lld.
+[lld_host."linux-x64"]
+repository = "malkuth-software/toolchain-cache"
+tag = "lld-23.1.7-gf1"
+asset = "lld-23.1.7-gf1-linux-x64.tar.xz"
+sha256 = "PLACEHOLDER"
+member = "lld-23.1.7-gf1/bin/ld64.lld"
+program_sha256 = "PLACEHOLDER"
+release = "23.1.7"
+patches = ["llvm/llvm-project#225055", "83cbe76f112b", "3bd152ddbb6d", "88d89008c958", "1ca4b1fd048e"]
+
 [runtime."llvm-23.1.7-macos14"]
 repository = "malkuth-software/toolchain-cache"
 tag = "llvm-runtimes-23.1.7-rt1"
