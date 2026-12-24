@@ -22,6 +22,8 @@ on a Mac, the steps the product's build command recorded, and compiles nothing.
         STXMAC_RUNTIMES_PREFIX  DIR
         STXMAC_LLVM_BIN         the directory of programs
         GUI_FORMS_LLVM_RUNTIME  DIR (the runtime the SDK carries)
+        GUI_FORMS_HOST_LLVM_RUNTIME  the build host's own pinned Linux runtime (pinned_runtime.py install),
+                                with which GUI.Forms' tools/build_sdk.py builds the build-time tools natively
         HARNESS_MACOS_ROOT      the fixed root, through which every tree is configured
         HARNESS_MAC_JOB         the job record's directory (job.json, pack.txt)
   macos_cross.py job [--ctest TREE]... [--pack PATH]...
@@ -162,6 +164,12 @@ def prepare(runtime: Path, github_env: bool) -> dict[str, str]:
     runtime = runtime.resolve()
     check_runtime(runtime)
     stxlib: Path = fetch_stxlib(work / 'stxlib')
+    # The build host's own runtime, for the native build-time tools (GUI.Forms cmake/HostTools.cmake).
+    host_directory: str = runtime_recipe.host_directory()
+    host_runtime: Path = workspace() / '.build' / 'toolchain' / host_directory
+    if not (host_runtime / 'runtime-manifest.json').is_file():
+        subprocess.run([sys.executable, '-B', str(HERE / 'pinned_runtime.py'), 'install', '--directory', host_directory,
+                        '--prefix', str(host_runtime)], check=True)
     programs: Path = build_declared_macos_runtimes.program_directory(work / 'bin')
     link()
     job: Path = workspace() / '.ci' / 'mac-job'
@@ -170,7 +178,8 @@ def prepare(runtime: Path, github_env: bool) -> dict[str, str]:
     (job / PACK_NAME).write_text('', encoding='utf-8')
     settings: dict[str, str] = {'GUI_FORMS_MACOS_TARGET': ARCH, 'STXLIB_SOURCE': str(stxlib),
                                 'STXMAC_RUNTIMES_PREFIX': str(runtime), 'STXMAC_LLVM_BIN': str(programs),
-                                'GUI_FORMS_LLVM_RUNTIME': str(runtime), 'HARNESS_MACOS_ROOT': str(ROOT_LINK),
+                                'GUI_FORMS_LLVM_RUNTIME': str(runtime), 'GUI_FORMS_HOST_LLVM_RUNTIME': str(host_runtime),
+                                'HARNESS_MACOS_ROOT': str(ROOT_LINK),
                                 'HARNESS_MAC_JOB': str(job)}
     name: str
     for name, value in settings.items():
