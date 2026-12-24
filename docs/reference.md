@@ -112,7 +112,8 @@ and Linux, lld of the same release. It writes `identity`, `version`,
 
 ### `harness/build_macos_runtimes.py`
 
-`--work DIR --prefix DIR` (required), `--jobs N` (default 4). On a Mac.
+`--work DIR --prefix DIR` (required), `--jobs N` (default 4). On a Mac, for
+the Mac-host proofs only (`runtime_recipe.MAC_HOST_RECIPE`).
 
 ### `harness/build_declared_macos_runtimes.py`
 
@@ -121,6 +122,17 @@ one made from clang on `PATH` and `pinned_lld.py path --host linux-x64`),
 `--key TEXT` (recorded in the stamp), `--jobs N` (default 4). On Linux: STXlib's
 `tools/macos_runtimes/build_runtimes.sh` against its generated declarations,
 then the notices, `macos-cross-stamp.json` and `runtime-manifest.json`.
+
+### `harness/macos_cross.py`
+
+`stxlib --into DIR` (STXlib at `toolchain.lock`'s `[macos_declarations]`
+commit), `prepare --runtime DIR [--github-env]` (STXlib, the programs with the
+gf1 ld64.lld, the fixed root `/tmp/macos-nuc/src`, an empty job record in
+`.ci/mac-job`; `DIR` must be a declaration-built runtime of the same commit),
+`job [--ctest TREE]... [--pack PATH]...` (appends to `HARNESS_MAC_JOB`),
+`link`, `pack --out FILE [--list FILE] [PATH...]` (no `.o`, `.a`, `.obj` or
+Ninja logs), `run --job FILE` (on the Mac; a step whose program compiles or
+builds is refused). Exit 0 done, 1 a refusal or failed step.
 
 ### `harness/build_linux_runtimes.py`
 

@@ -13,8 +13,9 @@
 #
 # The macOS runtime is built on the Linux build host (owner ruling,
 # 2026-12-23: what ships for macOS is the NUC's declaration-built runtime):
-# STXlib's recipe against its generated declarations, at the STXlib commit the
-# dispatch names, linked by the gf1 ld64.lld for linux-x64
+# STXlib's recipe against its generated declarations, at the STXlib commit
+# harness/toolchain.lock's [macos_declarations] names (part of the runtime's
+# recipe digest, runtime_recipe.py), linked by the gf1 ld64.lld for linux-x64
 # (harness/build_declared_macos_runtimes.py). check-macos then reads those
 # exact bytes on a Mac (otool's minimums and architectures) and compiles
 # nothing.
@@ -25,12 +26,6 @@ on:
     inputs:
       tag:
         description: The release tag the assets will be published under (llvm-runtimes-23.1.7-rt1, rt2, ...)
-        type: string
-        required: true
-      stxlib:
-        description: >-
-          The STXlib commit whose declarations and recipe the macOS runtime is built from (the one
-          stx pins for the GUI.Forms commit it is released for)
         type: string
         required: true
 
@@ -91,17 +86,14 @@ jobs:
         env:
           DIRECTORY: ${{ matrix.directory }}
           TAG: ${{ inputs.tag }}
-          STXLIB_COMMIT: ${{ inputs.stxlib }}
           GH_TOKEN: ${{ github.token }}
           HARNESS_WORKSPACE: ${{ github.workspace }}
         run: |
           set -eu
           prefix="$RUNNER_TEMP/toolchain/$DIRECTORY"
           if [ "$DIRECTORY" = llvm-23.1.7-macos14 ]; then
-            git init -q "$RUNNER_TEMP/stxlib"
-            git -C "$RUNNER_TEMP/stxlib" fetch -q --depth 1 https://github.com/malkuth-software/stxlib.git "$STXLIB_COMMIT"
-            git -C "$RUNNER_TEMP/stxlib" checkout -q --force FETCH_HEAD
-            python -B harness/build_declared_macos_runtimes.py --stxlib "$RUNNER_TEMP/stxlib" --prefix "$prefix" \
+            stxlib=$(python -B harness/macos_cross.py stxlib --into "$RUNNER_TEMP/stxlib")
+            python -B harness/build_declared_macos_runtimes.py --stxlib "$stxlib" --prefix "$prefix" \
               --work "$RUNNER_TEMP/llvm-runtimes" --jobs 4
           else
             host=$(python -B harness/runtime_recipe.py directory)

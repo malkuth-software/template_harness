@@ -359,7 +359,7 @@ class WorkflowTests(unittest.TestCase):
         for name in names[1:]:
             job: str = job_text(self.example, name)
             self.assertIn('    needs: coverage\n', job, name)
-            if name == 'native':
+            if name in ('native', 'native-macos-arm64'):
                 self.assertIn('    if: ${{ !cancelled() }}\n', job)
                 self.assertIn('      actions: read\n', job)
                 self.assertIn('      hand_cache_to_main: true\n', job)
@@ -385,7 +385,7 @@ class WorkflowTests(unittest.TestCase):
         native: str = job_text(self.example, 'native')
         legs: list[tuple[str, str, str]] = re.findall(
             r"- runner: (\S+)\n +platform: (\S+)\n +shell: '?([^'\n]+)'?\n", native)
-        self.assertEqual(len(legs), 4)
+        self.assertEqual(len(legs), 3)
         expected: list[str] = ['python-tests', 'house-style / house-style', 'state-machines / state-machine-gate']
         platforms: list[str] = []
         runner: str
@@ -394,6 +394,13 @@ class WorkflowTests(unittest.TestCase):
         for runner, platform, shell in legs:
             expected.append('native (' + runner + ', ' + platform + ', ' + shell + ') / build')
             platforms.append(platform)
+            if platform == 'windows-x64':
+                # macos-arm64, built on the Linux build host and run on a Mac (owner ruling, 2026-12-23):
+                # both jobs, and the build's handed cache.
+                macos: str = job_text(self.example, 'native-macos-arm64')
+                name: str = re.search(r'\n    name: (.+)\n', macos).group(1)  # type: ignore[union-attr]
+                expected += [name + ' / build', name + ' / macos-run']
+                platforms.append('macos-arm64')
         self.assertEqual(re.findall(r'--job "([^"]+)"', self.coverage), expected)
         self.assertEqual(re.findall(r'--needs-artifact harness-objects-(\S+)', self.coverage), platforms)
         self.assertIn('  state-machines:\n    name: state-machine-gate\n',
@@ -401,7 +408,7 @@ class WorkflowTests(unittest.TestCase):
 
     def test_build_runs_unless_main_cache_took_the_pull_requests_build(self) -> None:
         names: list[str] = job_names(self.native)
-        self.assertEqual(names, ['main-cache', 'runtime', 'build'])
+        self.assertEqual(names, ['main-cache', 'runtime', 'build', 'macos-run'])
         main_cache: str = job_text(self.native, 'main-cache')
         runtime: str = job_text(self.native, 'runtime')
         build: str = job_text(self.native, 'build')
@@ -419,9 +426,10 @@ class WorkflowTests(unittest.TestCase):
     def test_only_the_runtime_job_builds_the_runtime(self) -> None:
         runtime: str = job_text(self.native, 'runtime')
         build: str = job_text(self.native, 'build')
-        self.assertIn('build_macos_runtimes.py" --work', runtime)
+        self.assertIn('build_declared_macos_runtimes.py" --stxlib', runtime)
         self.assertIn('build_linux_runtimes.py" --work', runtime)
-        self.assertNotIn('build_macos_runtimes.py" --work', build)
+        self.assertNotIn('build_declared_macos_runtimes.py', build)
+        self.assertNotIn('build_macos_runtimes.py', runtime + build, 'the Mac-host recipe is the proofs\' only')
         self.assertNotIn('build_linux_runtimes.py" --work', build)
         # The key, the path and the identity are computed once, in the runtime job, and build restores
         # under exactly those (actions/cache versions an entry by its paths).
@@ -436,11 +444,13 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn('RUNTIME_IDENTITY: ${{ needs.runtime.outputs.identity }}', build)
         # The key names only what goes into the runtime (pinned_runtime.py ci): not the product, the
         # compiler identity (which carries the pinned linker) or the scripts' text.
-        self.assertIn('python "$HARNESS_ROOT/harness/pinned_runtime.py" ci | tee -a "$GITHUB_OUTPUT"', runtime)
+        self.assertIn('python "$HARNESS_ROOT/harness/pinned_runtime.py" ci "${directory[@]}" | tee -a "$GITHUB_OUTPUT"',
+                      runtime)
         self.assertNotIn('$IDENTITY', runtime)
         self.assertNotIn('$NAME', runtime)
         # A pinned runtime is fetched, an unpinned one built and said so.
-        self.assertIn('pinned_runtime.py" install --prefix "$runtime"', runtime)
+        self.assertIn('pinned_runtime.py" install --directory "$(basename "$RUNTIME_PATH")" --prefix "$runtime"',
+                      runtime)
         self.assertIn('::warning title=Runtime not pinned::', runtime)
 
     def test_the_state_machine_gate_only_restores_the_runtime(self) -> None:

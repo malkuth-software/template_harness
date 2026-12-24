@@ -10,8 +10,13 @@ shared library that links them (a C ABI library) exports none of their
 symbols. The dylibs stay for consumers that still link dynamically.
 
 The configuration is runtime_recipe.py's (macos_options), which also names
-the runtime's recipe digest; a change to what this script installs beyond
-those options raises runtime_recipe.RECIPE_REVISION.
+this recipe's digest (runtime_recipe.MAC_HOST_RECIPE); a change to what this
+script installs beyond those options raises runtime_recipe.RECIPE_REVISION.
+
+This is the Mac-host recipe, for the Mac-host proofs (bootstrap.yml) only:
+what ships for macOS is the declaration-built runtime the Linux build host
+makes (build_declared_macos_runtimes.py; owner ruling, 2026-12-23), and
+pinned_runtime.py pack refuses this one.
 """
 from __future__ import annotations
 import argparse

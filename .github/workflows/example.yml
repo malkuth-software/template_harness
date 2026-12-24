@@ -74,7 +74,8 @@ jobs:
           --job "house-style / house-style"
           --job "state-machines / state-machine-gate"
           --job "native (windows-2022, windows-x64, bash) / build"
-          --job "native (macos-15, macos-arm64, bash) / build"
+          --job "native (build host, macos-arm64, bash) / build"
+          --job "native (build host, macos-arm64, bash) / macos-run"
           --job "native (ubuntu-24.04, linux-x64, bash) / build"
           --job "native (ubuntu-24.04-arm, linux-arm64, bash) / build"
           --needs-artifact harness-objects-windows-x64
@@ -137,9 +138,6 @@ jobs:
           - runner: windows-2022
             platform: windows-x64
             shell: bash
-          - runner: macos-15
-            platform: macos-arm64
-            shell: bash
           - runner: ubuntu-24.04
             platform: linux-x64
             shell: bash
@@ -151,6 +149,35 @@ jobs:
       runner: ${{ matrix.runner }}
       platform: ${{ matrix.platform }}
       shell: ${{ matrix.shell }}
+      product_path: template_harness
+      harness_path: template_harness
+      project: template_harness/projects/example_app.toml
+      linux_profile: consumer
+      build_command: python template_harness/example_app/ci_build.py --jobs 4 --allow-network-inputs
+      timeout_minutes: 50
+      install_cache_paths: |
+        .harness-cache/gui-forms-[0-9]*
+        !.harness-cache/*.work
+      install_cache_key_files: template_harness/example_app/gui_forms.lock
+      hand_cache_to_main: true
+      main_cache_run: ${{ needs.coverage.outputs.producer-run }}
+  # macos-arm64 is built on the Linux build host (the NUC, vars.LINUX_X64_RUNNER,
+  # for a same-repository event; GitHub's ubuntu-24.04 for a fork) and run on
+  # macos-15, which compiles nothing (owner ruling, 2026-12-23, option 1;
+  # harness-native.yml's macos-run).
+  native-macos-arm64:
+    name: native (build host, macos-arm64, bash)
+    needs: coverage
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/harness-native.yml
+    with:
+      runner: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || 'ubuntu-24.04' }}
+      mac_runner: macos-15
+      platform: macos-arm64
+      shell: bash
       product_path: template_harness
       harness_path: template_harness
       project: template_harness/projects/example_app.toml
