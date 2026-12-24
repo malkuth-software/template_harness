@@ -5,8 +5,11 @@ Every macOS link runs LLVM 23.1.7's ld64.lld with llvm/llvm-project PR
 #225055 applied (docs/patched-linker.md), published as a release asset of a
 public repository. This tool:
 
-  - reads [lld] from harness/toolchain.lock: repository, tag, asset, sha256,
-    member, program_sha256, release;
+  - reads the host's table from harness/toolchain.lock: [lld] for
+    macos-arm64, [lld_host."<host>"] for a host that links for macOS from
+    elsewhere (linux-x64: the NUC's macOS cross builds, owner ruling
+    2026-12-23; the recipe is toolchain-cache's llvm/23.1.7/lld/build.sh),
+    each with repository, tag, asset, sha256, member, program_sha256, release;
   - downloads the asset and the release's SHA256SUMS with
     `gh release download` when gh is installed and can, else over plain
     HTTPS from the release's download URLs (no token needed: the release is
@@ -28,10 +31,12 @@ unpinned.
 
 Usage:
   python3 harness/pinned_lld.py path [--override FILE]   prints the program's path
+  python3 harness/pinned_lld.py path --host linux-x64    the Linux x64 host's build
   python3 harness/pinned_lld.py ci-outputs               prints sha256=<asset sha256>
                                                          and directory=<cache dir, relative
                                                          to the workspace when inside it>
-Options: --lock FILE (harness/toolchain.lock), --cache DIR, --gh PROGRAM (gh), --url TEMPLATE
+Options: --host HOST (macos-arm64, the default, or linux-x64), --lock FILE
+(harness/toolchain.lock), --cache DIR, --gh PROGRAM (gh), --url TEMPLATE
 (the release download address, {repository}, {tag} and {name}).
 Exit status: 0 done, 1 a fetch or verification failure, 2 a usage error.
 Standard library only; Python 3.11 or later (tomllib).
@@ -68,6 +73,9 @@ OVERRIDE_VARIABLE: str = 'HARNESS_LLD_OVERRIDE'
 UNPINNED_VARIABLE: str = 'HARNESS_LLD_UNPINNED'
 CACHE_VARIABLE: str = 'HARNESS_TOOLCHAIN_CACHE'
 FIELDS: tuple[str, ...] = ('repository', 'tag', 'asset', 'sha256', 'member', 'program_sha256', 'release')
+# The hosts a pinned ld64.lld exists for: macos-arm64 in [lld], the others in [lld_host."<host>"].
+HOSTS: tuple[str, ...] = ('macos-arm64', 'linux-x64')
+DEFAULT_HOST: str = 'macos-arm64'
 
 
 class PinError(Exception):
@@ -85,32 +93,43 @@ class Pin:
     release: str
 
 
-def load_pin(lock: Path) -> Pin:
-    """[lld] of the lock file, refusing a missing field or a placeholder."""
+def table_name(host: str) -> str:
+    return 'lld' if host == DEFAULT_HOST else f'lld_host."{host}"'
+
+
+def load_pin(lock: Path, host: str = DEFAULT_HOST) -> Pin:
+    """The host's table of the lock file ([lld] for macos-arm64, else [lld_host."<host>"]), refusing a
+    missing table, a missing field or a placeholder: nothing falls back to a stock ld64.lld."""
+    if host not in HOSTS:
+        raise PinError(f'no pinned ld64.lld for host {host}; the hosts are {", ".join(HOSTS)}')
     try:
         document: dict[str, object] = tomllib.loads(lock.read_text(encoding='utf-8'))
     except (OSError, tomllib.TOMLDecodeError) as error:
         raise PinError(f'cannot read {lock}: {error}') from None
+    name: str = table_name(host)
     table: object = document.get('lld')
+    if host != DEFAULT_HOST:
+        hosts: object = document.get('lld_host')
+        table = hosts.get(host) if isinstance(hosts, dict) else None
     if not isinstance(table, dict):
-        raise PinError(f'{lock} has no [lld] table')
+        raise PinError(f'{lock} has no [{name}] table')
     values: dict[str, str] = {}
     field: str
     for field in FIELDS:
         value: object = table.get(field, '' if field == 'member' else None)
         if not isinstance(value, str):
-            raise PinError(f'{lock}: [lld] {field} must be a string')
+            raise PinError(f'{lock}: [{name}] {field} must be a string')
         values[field] = value
     pending: list[str] = [field for field in FIELDS if PLACEHOLDER in values[field]]
     if pending:
-        raise PinError(f'{lock} still holds placeholders ({", ".join(pending)}): the patched ld64.lld is not '
-                       'published yet. Write the release tag and checksums the integrator published there '
-                       '(docs/patched-linker.md); no other linker is used meanwhile')
+        raise PinError(f'{lock} [{name}] still holds placeholders ({", ".join(pending)}): the patched ld64.lld '
+                       f'for {host} is not published yet. Write the release tag and checksums the integrator '
+                       'published there (docs/patched-linker.md); no other linker is used meanwhile')
     for field in ('sha256', 'program_sha256'):
         if len(values[field]) != 64 or any(character not in '0123456789abcdef' for character in values[field]):
-            raise PinError(f'{lock}: [lld] {field} must be 64 lower-case hexadecimal digits')
+            raise PinError(f'{lock}: [{name}] {field} must be 64 lower-case hexadecimal digits')
     if not values['member'] and values['sha256'] != values['program_sha256']:
-        raise PinError(f'{lock}: with no member the asset is ld64.lld itself, so sha256 and program_sha256 '
+        raise PinError(f'{lock}: [{name}] with no member the asset is ld64.lld itself, so sha256 and program_sha256 '
                        'must be equal')
     pin: Pin = Pin(**values)
     return pin
@@ -283,6 +302,7 @@ def check_override(pin: Pin, override: str) -> Path:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description='Fetch, verify and cache the pinned, patched ld64.lld.')
     parser.add_argument('action', choices=('path', 'ci-outputs'))
+    parser.add_argument('--host', choices=HOSTS, default=DEFAULT_HOST)
     parser.add_argument('--lock', default=str(LOCK))
     parser.add_argument('--cache', default=None)
     parser.add_argument('--gh', default='gh')
@@ -291,7 +311,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument('--override', default=None)
     arguments = parser.parse_args(argv)
     try:
-        pin: Pin = load_pin(Path(arguments.lock))
+        pin: Pin = load_pin(Path(arguments.lock), arguments.host)
         root: Path = cache_root(arguments.cache)
         if arguments.action == 'ci-outputs':
             directory: Path = directory_of(pin, root)

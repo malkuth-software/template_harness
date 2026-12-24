@@ -132,8 +132,12 @@ class RecipeTests(unittest.TestCase):
                                  plain == runtime_recipe.MACOS_DIRECTORY)
                 variant_recipe: dict[str, object] = runtime_recipe.recipe(variant)
                 self.assertEqual(variant_recipe['sanitizer'], sanitizer)
+                # The macOS variant is the Mac-host recipe's (build_macos_runtimes.py --sanitizer);
+                # the plain macOS runtime is declaration-built and names no options.
+                base: dict[str, object] = (runtime_recipe.recipe(runtime_recipe.MAC_HOST_RECIPE)
+                                           if plain == runtime_recipe.MACOS_DIRECTORY else plain_recipe)
                 self.assertEqual(variant_recipe['options'],
-                                 plain_recipe['options'] + runtime_recipe.sanitizer_options(sanitizer))
+                                 base['options'] + runtime_recipe.sanitizer_options(sanitizer))
                 self.assertNotEqual(runtime_recipe.digest(variant), runtime_recipe.digest(plain))
         self.assertIn('-DLLVM_USE_SANITIZER=Thread', runtime_recipe.sanitizer_options('thread'))
         with self.assertRaises(ValueError):
@@ -198,9 +202,16 @@ class LockTests(unittest.TestCase):
         self.assertIn('needs c_library_version', release.run('status', '--directory', LINUX)[2])
 
     def test_r4_the_shipped_lock_pins_every_runtime_ci_uses(self) -> None:
-        # llvm-runtimes-23.1.7-rt1 holds the macOS 14 runtime and both glibc runtimes (Ubuntu 24.04).
+        # llvm-runtimes-23.1.7-rt1 holds both glibc runtimes (Ubuntu 24.04). Its macOS 14 runtime was built
+        # on a Mac, under the Mac-host recipe, and is no longer pinned (coordinator ruling, 2026-12-23):
+        # the declaration-built one is pinned once runtime-release.yml publishes it (load_pin refuses a
+        # pin of another recipe).
+        macos: pinned_runtime.RuntimePin | None = pinned_runtime.load_pin(pinned_runtime.LOCK,
+                                                                          runtime_recipe.MACOS_DIRECTORY)
+        if macos is not None:
+            self.assertEqual(macos.recipe, runtime_recipe.digest(runtime_recipe.MACOS_DIRECTORY))
         directory: str
-        for directory in (runtime_recipe.MACOS_DIRECTORY, LINUX, 'llvm-23.1.7-linux-aarch64-glibc'):
+        for directory in (LINUX, 'llvm-23.1.7-linux-aarch64-glibc'):
             pin: pinned_runtime.RuntimePin | None = pinned_runtime.load_pin(pinned_runtime.LOCK, directory)
             self.assertIsNotNone(pin, directory)
             assert pin is not None
@@ -317,6 +328,11 @@ class RuntimeKeyScriptTests(unittest.TestCase):
             # A pinned runtime (macOS since rt1) is keyed by its release asset.
             self.assertEqual(values['pinned'], 'true')
             self.assertEqual(values['key'], 'llvm-runtime-' + directory + '-' + pin.sha256[:16])
+        elif directory == runtime_recipe.MACOS_DIRECTORY:
+            # An unpinned macOS runtime on a Mac is the Mac-host proofs', under its own recipe digest.
+            self.assertEqual(values['pinned'], 'false')
+            self.assertTrue(values['key'].startswith('llvm-runtime-' + directory + '-mac-host-r'
+                                                     + runtime_recipe.digest(runtime_recipe.MAC_HOST_RECIPE)))
         else:
             self.assertEqual(values['pinned'], 'false')
             self.assertTrue(values['key'].startswith('llvm-runtime-' + directory + '-r'

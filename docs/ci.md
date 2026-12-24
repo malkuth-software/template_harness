@@ -24,7 +24,8 @@ build command. Call it once per host, usually from a matrix.
 
 | Input | Default | Meaning |
 |---|---|---|
-| `runner` | required | The runner label |
+| `runner` | required | The runner label; for `macos-arm64`, the Linux build host (`vars.LINUX_X64_RUNNER`, else `ubuntu-24.04`): a Mac is refused |
+| `mac_runner` | `macos-15` | For `macos-arm64`, the Mac that runs what the build host built (the `macos-run` job) |
 | `platform` | required | `windows-x64`, `macos-arm64`, `linux-x64` or `linux-arm64` |
 | `shell` | required | `bash` (Git Bash on Windows) |
 | `product_path` | required | The product's checkout under the workspace root |
@@ -44,9 +45,7 @@ build command. Call it once per host, usually from a matrix.
 | `macos_unwind_paths` | the product's checkout | Where the macOS build's linked binaries are (workspace-relative, space-separated); `harness/check_unwind_unique.py` fails the job on a duplicate `__unwind_info` offset in any of them |
 
 Per host it restores the Windows tools `harness/windows_toolchain.json` pins
-(an Actions cache named by the pins, then `harness/windows_toolchain.py restore`), or installs Homebrew
-`llvm@23` and the pinned, patched ld64.lld (an Actions cache keyed by its
-SHA-256, then `harness/pinned_lld.py`; [The patched macOS linker](patched-linker.md)),
+(an Actions cache named by the pins, then `harness/windows_toolchain.py restore`),
 or the project's Ubuntu packages with
 the pinned LLVM release archive (`harness/linux_llvm.py`); restores the C++ runtime (the `runtime` job
 builds it, macOS or Linux, only when its cache misses, and passes `build`
@@ -57,6 +56,21 @@ the ccache directory; runs `build_command` with `HARNESS_CACHE` and
 `HARNESS_TOOLCHAIN_IDENTITY` set; and saves the ccache directory on a push.
 The last two inputs let a push to main skip the build its merged pull
 request already made ([Skipping the push to main](#skipping-the-push-to-main)).
+
+`macos-arm64` is built on the Linux build host and run on a Mac (owner
+ruling, 2026-12-23: the NUC builds every macOS target, GitHub's hosted Macs
+only run what it built). `build` takes the Linux steps, then
+`harness/macos_cross.py prepare`: STXlib's generated declarations at
+`harness/toolchain.lock`'s `[macos_declarations]` commit, the gf1 ld64.lld for
+linux-x64 (`harness/pinned_lld.py --host linux-x64`; nothing links with a
+stock ld64.lld), the declaration-built runtime the `runtime` job fetched or
+built (`harness/build_declared_macos_runtimes.py`), the fixed root
+`/tmp/macos-nuc/src` and `GUI_FORMS_MACOS_TARGET`. The build command builds
+and records its tests (`harness/macos_cross.py job --ctest TREE`, or
+`record_ctest`) instead of running them, configuring through the fixed root
+(`HARNESS_MACOS_ROOT`); `build` packs the record and the paths it names,
+without objects or archives, and `macos-run` runs it on `mac_runner` with
+`CC`, `CXX` and `OBJCXX` set to `/usr/bin/false`.
 
 ### `harness-house-style.yml`
 

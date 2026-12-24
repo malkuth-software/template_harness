@@ -44,6 +44,20 @@ and new form. Provisional rows there may change without an entry.
 - `tapeout.py compare` is removed: with one host building every target it
   could only build an entry again where it was built. Two finished programs
   are still compared with GUI.Forms' `tools/compare_builds.py`.
+- macos-arm64 is built on the Linux build host and run on a Mac (owner
+  ruling, 2026-12-23). `harness-native.yml` refuses a Mac as `runner` for
+  `macos-arm64`: pass the build host (`vars.LINUX_X64_RUNNER`, else
+  `ubuntu-24.04`) and the Mac as the new `mac_runner` (default `macos-15`).
+  The build command builds and records its tests for the Mac
+  (`harness/macos_cross.py job --ctest TREE`, or `record_ctest`) instead of
+  running them, and configures through `HARNESS_MACOS_ROOT`; the new
+  `macos-run` job runs the record there. Old form: the whole build and its
+  tests ran on `macos-15`. The macOS runtime's recipe digest is now the
+  declaration-built runtime's (`toolchain.lock` `[macos_declarations]`), so
+  `llvm-runtimes-23.1.7-rt1`'s macOS asset is no longer pinned; the Mac recipe
+  keeps a digest of its own (`runtime_recipe.MAC_HOST_RECIPE`) for the
+  Mac-host proofs. `runtime-release.yml` lost its `stxlib` input: the lock
+  names the commit.
 - Windows builds no longer use MSYS2 (owner, 2026-12-06).
   `harness/windows_toolchain.json` (schema 2) pins, for each Windows host
   architecture (`x64`, `arm64`), the official release archives of LLVM

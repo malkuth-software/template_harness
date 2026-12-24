@@ -2,12 +2,15 @@
 """What goes into the harness's LLVM C++ runtimes, and the digest that names it.
 
 A runtime (libc++, libc++abi and libunwind of the pinned LLVM, built by
-build_macos_runtimes.py or build_linux_runtimes.py) is fixed by:
+build_declared_macos_runtimes.py for macOS or build_linux_runtimes.py) is
+fixed by:
 
   - the LLVM source: its release and the SHA-256 of its source archive;
   - the recipe: the runtimes build's configuration options, below, and
     RECIPE_REVISION, raised by hand when anything else the build scripts do
-    changes the payload (what is installed, the licences copied);
+    changes the payload (what is installed, the licences copied); for macOS,
+    the STXlib commit whose declarations and build_runtimes.sh build it
+    (toolchain.lock [macos_declarations]), which holds those options;
   - the target: macOS 14.0 arm64, one Linux architecture and C library, or
     one FreeBSD architecture (cross-built against the pinned FreeBSD sysroot,
     build_freebsd_runtimes.py; the sysroot's pin is part of the recipe);
@@ -37,6 +40,13 @@ host takes it as a key of its own (pinned_runtime.py ci), and a published
 runtime records the version it was built on, which a host must have or
 exceed (pinned_runtime.py install).
 
+The macOS runtime that ships is the declaration-built one, made on the Linux
+build host (owner ruling, 2026-12-23), and MACOS_DIRECTORY's digest is its
+recipe's. build_macos_runtimes.py's recipe, on a Mac with Apple's SDK, stays
+only for the Mac-host proofs (bootstrap.yml) under a digest of its own,
+digest(MAC_HOST_RECIPE) (coordinator ruling, 2026-12-23): the same directory on
+disk, never pinned or packed.
+
 Usage:
   python3 harness/runtime_recipe.py digest [--directory NAME]   prints the recipe digest
   python3 harness/runtime_recipe.py directory [--sanitizer thread]
@@ -54,6 +64,7 @@ import platform
 import re
 import subprocess
 import sys
+import tomllib
 
 from macos_runtime_manifest import SOURCE_SHA256, VERSION
 import linux_runtime_manifest
@@ -66,6 +77,10 @@ MACOS_DIRECTORY: str = 'llvm-' + VERSION + '-macos14'
 # The sanitized variants: LLVM_USE_SANITIZER's value, and the suffix on the plain runtime's directory name.
 SANITIZERS: dict[str, str] = {'thread': 'Thread'}
 SANITIZER_SUFFIXES: dict[str, str] = {'thread': '-tsan'}
+# The recipe name (not a directory) of build_macos_runtimes.py's runtime, built on a Mac.
+MAC_HOST_RECIPE: str = MACOS_DIRECTORY + '-mac-host'
+# What builds the declaration-built runtime besides STXlib: its linker's release (the gf1 ld64.lld).
+DECLARED_BUILDER: str = 'stxlib-declarations'
 
 # The options every runtimes build takes (no paths: those are the build's own).
 COMMON_OPTIONS: tuple[str, ...] = (
@@ -143,6 +158,16 @@ def linux_options(library: str, sanitizer: str | None = None) -> list[str]:
     return result
 
 
+def macos_declarations(lock: Path | None = None) -> tuple[str, str]:
+    """The STXlib repository and commit toolchain.lock's [macos_declarations] names."""
+    path: Path = lock if lock is not None else Path(__file__).resolve().parent / 'toolchain.lock'
+    table: object = tomllib.loads(path.read_text(encoding='utf-8')).get('macos_declarations')
+    if not isinstance(table, dict) or not isinstance(table.get('repository'), str) \
+            or not re.fullmatch(r'[0-9a-f]{40}', str(table.get('commit', ''))):
+        raise ValueError(str(path) + ' needs [macos_declarations] with repository and a 40-digit commit')
+    return table['repository'], table['commit']
+
+
 # The FreeBSD runtimes (owner, 2026-12-15: GUI.Forms links libc++ 23 on FreeBSD too, never the
 # base's libc++ 21): cross-built on the Linux build host, by FreeBSD processor name.
 FREEBSD_PROCESSORS: dict[str, str] = {'arm64': 'aarch64', 'x64': 'x86_64'}
@@ -197,7 +222,14 @@ def recipe(directory: str) -> dict[str, object]:
     # A plain runtime's recipe has no sanitizer field, so its digest is the one it had before variants.
     if sanitizer is not None:
         common['sanitizer'] = sanitizer
-    if plain == MACOS_DIRECTORY:
+    if directory == MACOS_DIRECTORY:
+        # STXlib's build_runtimes.sh holds the options; its commit stands for them and the declarations.
+        common.update({'system': 'macos', 'architecture': MACOS_ARCHITECTURE,
+                       'deployment_target': MACOS_DEPLOYMENT_TARGET, 'builder': DECLARED_BUILDER,
+                       'stxlib': macos_declarations()[1], 'linker_release': VERSION})
+        return common
+    # The Mac-host recipe (build_macos_runtimes.py on a Mac), and its sanitized variant.
+    if directory == MAC_HOST_RECIPE or plain == MACOS_DIRECTORY:
         common.update({'system': 'macos', 'architecture': MACOS_ARCHITECTURE,
                        'deployment_target': MACOS_DEPLOYMENT_TARGET, 'options': macos_options(sanitizer)})
         return common

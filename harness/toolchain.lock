@@ -49,12 +49,40 @@ program_sha256 = "f77a78f00b25762d5b361dd0adba1bc9dcc2a3c9ac3b595a45cd6503fa3255
 release = "23.1.7"
 patches = ["llvm/llvm-project#225055", "83cbe76f112b", "3bd152ddbb6d", "88d89008c958", "1ca4b1fd048e"]
 
-[runtime."llvm-23.1.7-macos14"]
+# [lld_host."<host>"]: the same linker for a host that links for macOS from
+# elsewhere, read by `pinned_lld.py --host <host>`, same fields as [lld].
+# linux-x64 links the NUC's macOS cross builds (owner ruling, 2026-12-23);
+# toolchain-cache's llvm/23.1.7/lld/build.sh linux-x64 builds it on the NUC.
+# While it holds placeholders those builds fail: nothing links with a stock
+# ld64.lld.
+[lld_host."linux-x64"]
 repository = "malkuth-software/toolchain-cache"
-tag = "llvm-runtimes-23.1.7-rt1"
-asset = "llvm-23.1.7-macos14-arm64.tar.xz"
-sha256 = "402bd5cd70c982ded689994f9b68ed976b18f3c5d167c71b48c1400920375611"
-recipe = "36790e530264b286"
+tag = "lld-23.1.7-gf1"
+asset = "lld-23.1.7-gf1-linux-x64.tar.xz"
+sha256 = "PLACEHOLDER"
+member = "lld-23.1.7-gf1/bin/ld64.lld"
+program_sha256 = "PLACEHOLDER"
+release = "23.1.7"
+patches = ["llvm/llvm-project#225055", "83cbe76f112b", "3bd152ddbb6d", "88d89008c958", "1ca4b1fd048e"]
+
+# [macos_declarations]: the STXlib commit whose generated macOS declarations and
+# runtimes recipe (tools/macos_runtimes/build_runtimes.sh) build the macOS
+# runtime on the Linux build host (harness/build_declared_macos_runtimes.py;
+# owner ruling, 2026-12-23: what ships for macOS is built there). It is part of
+# the macOS runtime's recipe digest (runtime_recipe.py), so a new commit names a
+# new runtime. Keep it at the commit stx pins for the GUI.Forms the harness
+# builds against (stx's stxlib.lock), so the runtimes and the SDK read the same
+# declarations.
+[macos_declarations]
+repository = "malkuth-software/stxlib"
+commit = "86a2b593e2dbd28d9cb7e87005abd39486126aa0"
+
+# llvm-23.1.7-macos14 is pinned again once runtime-release.yml has published
+# the declaration-built runtime: rt1's asset was built on a Mac, under the
+# Mac-host recipe, which now has a digest of its own (runtime_recipe.py
+# MAC_HOST_RECIPE; coordinator ruling, 2026-12-23), so its pin no longer
+# matches and was removed. Until then CI builds the runtime in harness-native's
+# runtime job, on the Linux build host, and says so.
 
 [runtime."llvm-23.1.7-linux-x86_64-glibc"]
 repository = "malkuth-software/toolchain-cache"

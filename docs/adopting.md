@@ -272,7 +272,7 @@ There are two ways to run the harness in CI.
 
 - `harness-native.yml`: one host's build per call, with inputs `runner`,
   `platform`, `shell`, `product_path`, `project` and `build_command`.
-  Optional inputs are `linux_profile`, `linux_display`, `linux_runtimes`, `macos_runtimes`,
+  Optional inputs are `linux_profile`, `linux_display`, `linux_runtimes`, `macos_runtimes`, `mac_runner`,
   `install_cache_paths` and `install_cache_key_files`. It restores the
   toolchain, the macOS runtimes, the Linux packages and the ccache
   directory. It then runs your build command from the workspace root and

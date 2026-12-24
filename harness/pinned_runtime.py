@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetch, verify and install the LLVM C++ runtimes harness/toolchain.lock pins; pack a new release of them.
 
-The runtimes (build_macos_runtimes.py, build_linux_runtimes.py) take ten to
+The runtimes (build_declared_macos_runtimes.py, build_linux_runtimes.py) take ten to
 twenty minutes to build cold, so CI and local machines take them from a
 checksum-pinned release instead, as they take the patched ld64.lld
 (pinned_lld.py): built once by the integrator, published as release assets
@@ -27,10 +27,12 @@ Actions:
             put at DIR (replacing what was there)
   ci        prints pinned=, directory=, recipe= and key= and path= (path under --workspace-prefix):
             the cache key names the asset's sha256 when pinned, else the recipe digest (and on Linux
-            the C library version); nothing else moves it
+            the C library version); nothing else moves it. An unpinned macOS runtime on a Mac is the
+            Mac-host proofs' (build_macos_runtimes.py), keyed by runtime_recipe.MAC_HOST_RECIPE's digest
   pack      --prefix DIR --output OUT --repository R --tag T: writes OUT/<directory>-<arch or
             target>.tar.xz from a built runtime (reproducible: sorted, owner 0, time 0), adds it to
-            OUT/SHA256SUMS, and prints the lock table to add
+            OUT/SHA256SUMS, and prints the lock table to add; a macOS runtime must be the
+            declaration-built one of toolchain.lock's [macos_declarations] commit
 
 Every failure exits 1 with what to do; nothing falls back to building silently. Options: --lock FILE,
 --cache DIR (HARNESS_TOOLCHAIN_CACHE, else <workspace>/.toolchain), --gh PROGRAM, --url TEMPLATE,
@@ -45,6 +47,7 @@ import json
 import lzma
 import os
 from pathlib import Path
+import platform
 import shutil
 import sys
 import tarfile
@@ -246,6 +249,15 @@ def pack(prefix: Path, output: Path, repository: str, tag: str) -> str:
     recipe: str = runtime_recipe.digest(directory)
     if (prefix / RELEASE_RECORD).exists():
         raise PinError(f'{prefix} came from a release ({RELEASE_RECORD}); pack a runtime built here')
+    if directory == runtime_recipe.MACOS_DIRECTORY:
+        # What ships for macOS is the declaration-built runtime of the lock's STXlib commit (the recipe).
+        if not macos_runtime_manifest.declared(prefix):
+            raise PinError(f'{prefix} was built on a Mac (the Mac-host recipe); pack the declaration-built runtime '
+                           '(build_declared_macos_runtimes.py)')
+        commit: str = runtime_recipe.macos_declarations()[1]
+        built: str = macos_runtime_manifest.declared_sdk(prefix)
+        if built != macos_runtime_manifest.DECLARED_SDK_PREFIX + commit:
+            raise PinError(f'{prefix} was built from {built}, not toolchain.lock\'s [macos_declarations] {commit}')
     recorded: object = json.loads((prefix / MANIFEST).read_text(encoding='utf-8'))
     if not isinstance(recorded, dict) or recorded.get('payload_sha256') != payload_of(directory, prefix):
         raise PinError(f'{prefix}: the payload does not match its {MANIFEST}; build it again')
@@ -274,11 +286,12 @@ def pack(prefix: Path, output: Path, repository: str, tag: str) -> str:
 
 def ci_lines(pin: RuntimePin | None, directory: str, workspace_prefix: str) -> list[str]:
     """The CI outputs: the cache key names only what goes into the runtime (the module's note)."""
-    recipe: str = runtime_recipe.digest(directory)
+    mac_host: bool = pin is None and directory == runtime_recipe.MACOS_DIRECTORY and platform.system() == 'Darwin'
+    recipe: str = runtime_recipe.digest(runtime_recipe.MAC_HOST_RECIPE if mac_host else directory)
     if pin is not None:
         key: str = 'llvm-runtime-' + directory + '-' + pin.sha256[:16]
     else:
-        key = 'llvm-runtime-' + directory + '-r' + recipe
+        key = 'llvm-runtime-' + directory + ('-mac-host' if mac_host else '') + '-r' + recipe
         if directory.endswith(('-glibc', '-musl')):
             library: str = directory.rsplit('-', 1)[1]
             key += '-' + library + (runtime_recipe.c_library_version(library) or 'unknown')
