@@ -1,6 +1,6 @@
 # The default workflow: local checkpoints
 
-Every harness product works this way unless its owner says otherwise. Work
+Every harness product works this way unless it documents otherwise. Work
 passes locally, accumulates locally from several workers, and reaches
 GitHub only as one verified checkpoint. A remote CI run is the expensive
 step, so a day should need only a handful of them: GUI.Forms budgets six to
@@ -8,8 +8,8 @@ eight. The checkpoint tool (`checkpoint/checkpoint.py`, configured by the
 project file's `[checkpoint]` table) does the folding, the verification
 record and the push; `docs/adopting.md` §6 sets it up.
 
-GUI.Forms is the worked example throughout. It adopted this workflow on
-2026-10-28, and each rule below names the problem it answers.
+GUI.Forms is the worked example throughout, and each rule below names the
+problem it answers.
 
 ## 1. Roles
 
@@ -18,9 +18,10 @@ GUI.Forms is the worked example throughout. It adopted this workflow on
   worker is reused for its track rather than started per task, and never
   starts helpers of its own.
 - **The coordinator** owns the integration workspace, folds the workers'
-  branches, verifies, pushes, merges and brings decisions to the owner.
+  branches, verifies, pushes, merges and brings decisions to the product's
+  maintainer.
 - **The build host** is wherever the product builds. When the machine the
-  workers edit on cannot build (GUI.Forms' laptop has no LLVM 23 runtime),
+  workers edit on cannot build,
   a second machine builds every workspace through one sync-and-run wrapper
   (§6).
 
@@ -58,9 +59,9 @@ python3 template_harness/checkpoint/checkpoint.py after-merge     # once the PR 
 - **A stack folds as its top branch.** Folding each branch of a stack
   applies the lower branches' changes twice and stops the fold. Fold the
   top, and title it for everything it carries.
-- **Two branches that append to the same file conflict** (two reports adding
-  sections to one README did). Join them first, in a spare clone, keeping
-  both, and fold the joined branch.
+- **Two branches that append to the same file conflict** (two branches each
+  adding a section to one README, for example). Join them first, in a spare
+  clone, keeping both, and fold the joined branch.
 - **Generated files go in one regeneration branch.** Schemas, digests and
   inventories that several topics each regenerated on main differ again once
   they are folded together, and a commit regenerating them cannot fold as a
@@ -82,8 +83,9 @@ python3 template_harness/checkpoint/checkpoint.py after-merge     # once the PR 
 ## 4. What `verify` must run
 
 `verify` is everything CI would reject, in order of cheapness, so the remote
-run confirms rather than discovers. GUI.Forms' first checkpoint ran only the
-test suites and failed CI on a state-machine finding; its verify now runs:
+run confirms rather than discovers. A verify that runs only the test suites
+leaves CI to find the static gates' and the state-machine gate's findings.
+GUI.Forms' verify runs:
 
 1. CI's static gates: the harness and tool tests, the registry, schema and
    generated-docs checks, house style, lifetime rules and the integrity
@@ -106,20 +108,21 @@ fix those too.
 - A manual rerun is evidence only for a failure the coordinator has already
   diagnosed as outside the change; it is never how a flake is accepted.
 - Reference data a CI check compares against is recorded on the host that
-  checks it. GUI.Forms' text references captured on Windows drifted 1/16 px
-  from CI's Linux capture; the fix was to adopt CI's own uploaded capture,
-  not to widen the tolerance.
+  checks it; the tolerance is not widened to fit another host's capture.
+  GUI.Forms' text references captured on Windows differ by 1/16 px from
+  CI's Linux capture, so its references are CI's own uploaded capture.
 
 ## 6. A remote build host
 
 When workers edit on one machine and build on another, one wrapper does
-both halves (GUI.Forms': `m4ws <workspace> <command>`, kept with the
-coordination files). What it needed:
+both halves: a sync-and-run wrapper, `<wrapper> <workspace> <command>`,
+kept with the coordination files (`new_app`'s `--build-wrapper` names it).
+Its rules:
 
 - **Sync by content, not by time:** `rsync --checksum --no-times`. Synced
-  files keeping the editing machine's older mtimes left stale objects in
-  earlier mirrors; with no times, a changed file is always newer than its
-  object.
+  files that keep the editing machine's older mtimes leave stale objects in
+  a mirror built before them; with no times, a changed file is always newer
+  than its object.
 - **Never delete what lives only on the build host:** exclude the build
   trees, the compiler cache, `.ci/` and the fetched third-party sources from
   `--delete`.
@@ -142,8 +145,7 @@ coordination files). What it needed:
     environment rather than in the build driver, so a local tree without
     them caches nothing;
   - one `CCACHE_DIR` with `CCACHE_BASEDIR` at the workspaces' common root,
-    so every workspace hits the same entries (a second workspace built in
-    24 s at 99% hits after a 271 s cold build);
+    so every workspace hits the same entries;
   - on macOS, `SDKROOT="$(python3 template_harness/harness/macos_sdk.py)"` (libclang, used by the
     AST reader, finds no system headers without it) and a resolved
     `TMPDIR` (`/var` is a link to `/private/var`, and path comparisons
@@ -155,7 +157,7 @@ coordination files). What it needed:
 ## 7. Agents
 
 - Workers run as subagents of the coordinator's session, on the machine
-  where they edit. Sessions on other machines cooperating by message proved
+  where they edit. Sessions on other machines that cooperate by message are
   unreliable and need someone to start each one; the build host only
   builds.
 - Give the worker agent type a compact window of its own (Claude Code's
@@ -165,11 +167,11 @@ coordination files). What it needed:
   context has grown too large with one fresh worker on the same track file,
   never alongside it.
 
-## 8. Pitfalls met in practice
+## 8. Platform and checker rules
 
 - Apple's SDK defines `__restrict` as empty in C++. A restrict macro must
   spell `__restrict__` for Clang and GCC (and `__restrict` only for MSVC
-  without Clang), as bfft's and stx_conv's macros already did; otherwise
+  without Clang), as bfft's and stx_conv's macros do; otherwise
   every use compiles to nothing on macOS and any timing taken there is not
   a restrict effect.
 - A fixed delay before posting input to a window races its presentation.

@@ -3,11 +3,15 @@
 The shared build harness for Malkuth products: the pinned toolchain, the
 compiler caches, exact-tree reuse of CI results, the house-style checkers,
 reusable GitHub workflows, the local checkpoint tool and the FranSushi
-Claude Code plugins, written once and parameterised by a project file. A
-product (or an outsider) clones this repository first.
+Claude Code plugins, written once and parameterised by a project file. An
+application built on GUI.Forms starts from
+[gui_forms_devkit](https://github.com/malkuth-software/gui_forms_devkit); a
+program in the GUI.Forms family starts here.
+[Start here](docs/start-here.md) says which, with the steps for each.
 
 [![Example app](https://github.com/malkuth-software/template_harness/actions/workflows/example.yml/badge.svg)](https://github.com/malkuth-software/template_harness/actions/workflows/example.yml) [![Bootstrap](https://github.com/malkuth-software/template_harness/actions/workflows/bootstrap.yml/badge.svg)](https://github.com/malkuth-software/template_harness/actions/workflows/bootstrap.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+**[Start here](docs/start-here.md)** ·
 **[Get started](docs/getting-started.md)** ·
 **[Documentation](docs/index.md)** ·
 **[Example app](example_app/)** ·
@@ -18,7 +22,7 @@ product (or an outsider) clones this repository first.
 
 You need Python 3.11 or later, `git` and an authenticated `gh`.
 
-- A new GUI.Forms application:
+- A program in the GUI.Forms family:
   `sh new_app.sh --name APP --workspace DIR [--create-repo] [--dry-run]`
   creates a repository that is already a harness instance.
 - An existing product:

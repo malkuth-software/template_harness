@@ -17,9 +17,14 @@ API documentation.
 
 ## Who it is for
 
-- **A developer starting a new GUI.Forms application.** One command,
-  `new_app`, creates a repository that is already a harness instance, with
-  CI, the plugins and a workspace. Start with [Getting started](getting-started.md).
+[Start here](start-here.md) says whether a program starts from this
+repository or from gui_forms_devkit, and gives the steps for each.
+
+- **A developer starting a program in the GUI.Forms family.** One
+  command, `new_app`, creates a repository that is already a harness
+  instance, with CI, the plugins and a workspace. Start with
+  [Getting started](getting-started.md). An application built on GUI.Forms
+  starts from gui_forms_devkit instead.
 - **A developer moving an existing product onto the harness.** Read
   [The harness](harness.md), then the step-by-step
   [Adopting the harness](adopting.md) guide and its checklist.

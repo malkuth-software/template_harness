@@ -32,7 +32,7 @@ workspace root (`source_dir = "."`) holds `template_harness/`, `notes/`,
 changes. Commit or move them; `checkout` never discards work.
 
 **The bootstrap printed a command instead of running it.** On Linux the
-Ubuntu packages need `sudo`, and without clang 22.1 on `PATH` the C++
+Ubuntu packages need `sudo`, and without a clang 23.1 (the pinned release is 23.1.7) on `PATH` the C++
 runtime cannot be built yet. Run what it printed, then run the bootstrap
 again; it updates and never resets.
 
