@@ -1,9 +1,11 @@
 # Getting started
 
-There are two ways in. To start a new GUI.Forms application, use `new_app`:
-it writes the project file, the application repository, the notes and the
-coordination files, and sets up the workspace. To work on a product that is
-already a harness instance, use the bootstrap.
+There are two ways in. To start a program in the GUI.Forms family, use
+`new_app`: it writes the project file, the application repository, the notes
+and the coordination files, and sets up the workspace. To work on a product
+that is already a harness instance, use the bootstrap. An application built
+on GUI.Forms starts from gui_forms_devkit instead
+([Start here](start-here.md)).
 
 Both need Python 3.11 or later and `git`. The shell entries (`new_app.sh`,
 `bootstrap.sh`) find a usable Python themselves: `$HARNESS_PYTHON` when set,
@@ -116,7 +118,7 @@ In order, it:
 
 Some steps are printed, not run: on Linux the Ubuntu package installation
 (it needs `sudo`), and on Linux and macOS the C++ runtime build when the
-cache brought no runtime and no clang 22.1 is on `PATH` yet. Run what it
+cache brought no runtime and no clang 23.1 (the pinned release is 23.1.7) is on `PATH` yet. Run what it
 prints and run the bootstrap again.
 
 Re-running it updates; it never resets. Load the build environment before
