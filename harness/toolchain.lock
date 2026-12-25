@@ -75,7 +75,7 @@ patches = ["llvm/llvm-project#225055", "83cbe76f112b", "3bd152ddbb6d", "88d89008
 # declarations.
 [macos_declarations]
 repository = "malkuth-software/stxlib"
-commit = "59b456bb2820921306b152feb4aa80ad86f18148"
+commit = "fc86816688737941649b8f95283160c84404e74f"
 
 # llvm-23.1.7-macos14 is pinned again once runtime-release.yml has published
 # the declaration-built runtime: rt1's asset was built on a Mac, under the
