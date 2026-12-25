@@ -192,8 +192,8 @@ The devkit has no web path: neither `new-app`'s template nor `build.py` has a
 web target, and neither does `new_app` here. A web build compiles GUI.Forms
 from source with Emscripten, with the program built against that source tree
 and a site target, as Plan Paint is. GUI.Forms'
-[Build an app for the web](https://gui-forms.readthedocs.io/en/latest/build-on/web.html)
-covers that route.
+[compile anywhere: the web](https://gui-forms.readthedocs.io/en/latest/building/compile-anywhere.html#the-web)
+describes the target.
 
 ## See also
 
