@@ -3,9 +3,9 @@
 This guide is for a product's own session. It turns the product into a
 harness instance: a project file here, a `harness.lock` in the product, CI
 that runs the pinned harness, local work through the checkpoint tool, and a
-bootstrap that sets the product up on a clean machine. GUI.Forms was the
-first product to adopt the harness (its PR #408) and is the worked example
-throughout. `docs/contract.md` lists what may be relied on.
+bootstrap that sets the product up on a clean machine. GUI.Forms is a
+harness instance and the worked example throughout. `docs/contract.md`
+lists what may be relied on.
 
 A new GUI.Forms app need not do this by hand: `new_app.sh` (`docs/new_app.md`)
 generates one that already meets the checklist in section 8.
@@ -100,14 +100,14 @@ between layouts changes every compiler-cache path, so nothing hits.
 ## 2. Writing `projects/<product>.toml`
 
 The project file lives in this repository. Add it in a harness PR, which
-the coordinating session reviews. Your product can pin the harness only
+the harness's maintainers review. Your product can pin the harness only
 after that PR merges, because the pinned commit must contain the file. The
 tools find the file through `HARNESS_PROJECT`, or `harness.toml` at the
 workspace root (`HARNESS_WORKSPACE`, else the current directory).
 `projects/gui_forms.toml` is a complete example.
 
-Every field is a name on disk or on GitHub. Changing one later starts a
-new history of caches and receipts, so choose the names once.
+Every field is a name on disk or on GitHub. Changing one starts the
+product's caches and receipts afresh, so choose the names once.
 
 | Table and field | What it controls | Required |
 |---|---|---|
@@ -177,8 +177,8 @@ another. Follow these rules:
 - No prefix may begin with another project's prefix, and none may equal
   another project's prefix followed by a kind (`validated-`, `inputs-`,
   `tree-`, `sanitize-`). `gui-`, `gui-forms-cache-` and
-  `gui-forms-toolchain-` are GUI.Forms' historical names; a new product
-  must not start with `gui-`.
+  `gui-forms-toolchain-` are GUI.Forms' own names; no other product may
+  start with `gui-`.
 - Keep `env_prefix` and `build_name` distinct for the same reason. Two
   products in one workspace share `.build/` and `.ccache/`.
 
@@ -268,7 +268,7 @@ harness inside its checkout, at `<product root>/template_harness`:
 
 There are two ways to run the harness in CI.
 
-**The reusable workflows**, in this repository since PR #1:
+**The reusable workflows** in this repository:
 
 - `harness-native.yml`: one host's build per call, with inputs `runner`,
   `platform`, `shell`, `product_path`, `project` and `build_command`.
@@ -332,31 +332,32 @@ never a shim or an old path:
   `toolchain.lock` pins is fetched with `pinned_runtime.py install`, not
   built ([The published LLVM runtimes](runtime-release.md)).
 
-`hashFiles` hashes content, not paths. Because the moved files were
-byte-identical, GUI.Forms' runtime key did not change. The Linux key did
-change once, because the package sets moved from the script into the
-project file.
+`hashFiles` hashes content, not paths: a file that moves unchanged keeps
+its key, and a key changes when the content it hashes changes. The Linux
+packages key follows the package sets, which live in the project file, so
+it hashes the project file as well as the script.
 
 ## 5. Migrating a product that copies or imports `gui_forms/tools`
 
 This is File Manager's case: GUI.Forms as a submodule, with commands and
-imports that name `gui_forms/tools/...`. Since GUI.Forms #408, those paths
-are forwarding shims (`tools/harness_link.py` lists them):
+imports that name `gui_forms/tools/...`. In a GUI.Forms that pins the
+harness, those paths are forwarding shims (`tools/harness_link.py` lists
+them):
 
 - run, a shim runs the harness tool with the same arguments;
 - imported, it is the harness module;
 - without the harness, it exits 1 naming the commit
   `gui_forms/harness.lock` pins.
 
-`tools/ci_build.py` is not a shim. It still exports `configure_tree`,
-`sanitizer_options` and `SANITIZER_LINK_FLAGS`, but it now imports
+`tools/ci_build.py` is not a shim. It exports `configure_tree`,
+`sanitizer_options` and `SANITIZER_LINK_FLAGS`, and it imports
 `tools/harness_link.py`, so importing it needs the harness too.
 `tools/package_programs.py` is GUI.Forms' own and imports nothing from
 the harness. `WINDOWS_SYSTEM_DLLS` and `WINDOWS_FORBIDDEN_RUNTIME_DLL`
-therefore import without one, before and after the bump.
+therefore import without one.
 
-**Bumping the submodule past #408** needs the harness beside the
-submodule:
+**A submodule at a GUI.Forms with the shims** needs the harness beside
+it:
 
 - **Place it at `<submodule's parent>/template_harness`.** The shims look
   there: `harness_link.WORKSPACE` is the submodule's parent directory.
@@ -385,9 +386,9 @@ submodule:
   - **the provider's file** for the provider's artifacts, such as a restore
     of `gui-forms-cache-*` assets (`template_harness/projects/gui_forms.toml`);
   - **your own file** for your artifacts, receipts and caches.
-- **The apt cache key:** if it hashes
-  `gui_forms/tools/install_linux_ci_packages.sh`, it now hashes a shim
-  and no longer follows package changes. Hash the harness script and the
+- **The apt cache key:** a key that hashes
+  `gui_forms/tools/install_linux_ci_packages.sh` hashes a shim, which does
+  not change when the packages do. Hash the harness script and the
   project file, as in section 4. The shim installs the profile from
   whichever project file `HARNESS_PROJECT` names.
 
@@ -404,8 +405,8 @@ project file and `harness.lock`:
    passing GUI.Forms' `tools/sanitizer/lsan.supp` by path; it stays in
    GUI.Forms.
 3. Set `HARNESS_PROJECT` to your own project file. Your artifacts, caches
-   and receipts then carry your names. That starts one fresh history, so
-   the first runs miss.
+   and receipts then carry your names. Caches under those names start
+   empty, so the first runs miss.
 4. Keep your `harness.lock` equal to the submodule's
    `gui_forms/harness.lock`, and bump them together. One harness checkout
    serves both: yours and any GUI.Forms tool you still run, such as its
@@ -430,7 +431,7 @@ It runs these steps:
 4. restores the toolchain and the newest usable compiler cache (with its
    runtime archive, when the release has one), then restores or builds the
    C++ runtime on macOS and Linux (`restore_local.py runtime`; on Linux once
-   the printed packages bring clang 22.1). The cache is skipped when the
+   the printed packages bring a clang 23.1; the pinned release is 23.1.7). The cache is skipped when the
    project has no `ci.cache_asset_prefix`. Then it writes CI's build
    environment (`restore_local.py env`, `harness/build_environment.py`):
    the ccache settings and locale the restored `cache-manifest.json`
@@ -616,10 +617,9 @@ Before it uses a record, the override checks that `source`'s HEAD is
 
 A product has adopted the harness when all three of these hold:
 
-1. **CI is green through the harness.** Every job that used a copied
-   tool now runs the pinned harness: the reusable workflows, or your own
-   workflows calling `template_harness/harness/…`. GUI.Forms passed this
-   with #408.
+1. **CI is green through the harness.** Every job that would use a copied
+   tool runs the pinned harness: the reusable workflows, or your own
+   workflows calling `template_harness/harness/…`.
 2. **The bootstrap sets the product up on a clean machine.** Run
    `bootstrap.sh --workspace <empty directory> --project <name>` there,
    and record what it restored and the smoke command's result.
@@ -634,9 +634,9 @@ A product has adopted the harness when all three of these hold:
    - the toolchain asset names;
    - the package profiles.
 
-   A later edit that would rename a cache then fails here first. A
-   product migrating existing caches copies its current names into the
-   test before switching, as GUI.Forms did.
+   An edit that would rename a cache then fails here first. A product
+   migrating existing caches copies its current names into the test
+   before switching.
 
 ## 8. Checklist
 
@@ -654,7 +654,7 @@ A product has adopted the harness when all three of these hold:
 - [ ] Bootstrap on a clean machine; smoke command passes.
 - [ ] `[checkpoint]` set and `checkpoint.py verify` passes in the integration workspace.
 
-**Pitfalls GUI.Forms hit:**
+**Rules for checkouts, cache keys and shipped tools:**
 
 - **Line endings.** This repository checks out LF everywhere except
   `*.ps1` and `*.cmd` (`.gitattributes`). Without a `.gitattributes`
@@ -662,35 +662,34 @@ A product has adopted the harness when all three of these hold:
   machine's git configuration (`core.autocrlf`). A hash over file bytes
   can then differ between hosts, and between a product copy and the
   harness's copy of the same file. Set your own `.gitattributes`, as the
-  harness does; don't rely on the runner's git config. GUI.Forms
+  harness does; do not rely on the runner's git config. GUI.Forms
   sets `* text=auto eol=lf`, so its checkouts are byte-identical on
   every host.
 - **Compiler-cache keys on Windows: line endings and locale.** ccache
   keys every object on the exact bytes of every file the compile reads,
-  and on the locale. Before its `.gitattributes`, GUI.Forms' Windows CI
-  checked its sources out with CRLF (the runner's git has
-  `core.autocrlf=true`) and ran with `LANG=en_US.UTF-8`. A
-  local build from LF sources with no `LANG` produced byte-identical
-  objects under different keys: it hit 3 of 526 compilations against
-  CI's published cache. Matching both hit 525 of 526 (2026-10-27). With
-  LF checkouts everywhere only the locale is left to match, and the
-  lockstep build sets the record's `lang`. When a product's checkouts
-  become LF everywhere, as GUI.Forms' did, every Windows cache restarts
-  once.
+  and on the locale. A Windows runner's git has `core.autocrlf=true`, so
+  without a `.gitattributes` CI checks sources out with CRLF, and CI's
+  Windows jobs run with `LANG=en_US.UTF-8`. A local build from LF sources
+  with no `LANG` makes byte-identical objects under different keys, so it
+  misses CI's published cache on them; one matching both hits it.
+  With LF checkouts everywhere only the locale is left to match, and the
+  lockstep build sets the record's `lang`. Making a product's checkouts LF
+  everywhere restarts every Windows cache once.
 - **Identities over moved files.** An identity you compute by hashing
   files that later move into the harness keeps its value only while the
   harness copies are byte-identical under their old names. A harness bump
   that changes those files then changes the identity.
-- **`hashFiles` on shims.** A key over a shim's path hashes the shim.
-  It changes once, then never follows the real tool again. Point keys at
+- **`hashFiles` on shims.** A key over a shim's path hashes the shim,
+  which does not follow the real tool. Point keys at
   `template_harness/…` (section 4).
 - **The macOS runtime key.** Repoint it to the harness files in every
   workflow that builds the runtimes: GUI.Forms has it in both `native-platform.yml` and
   `release.yml`. It stays unchanged only while the files are
   byte-identical.
-- **The release workflow's prepare job.** It checked GUI.Forms out at
-  the workspace root, so there was no harness beside it, and it still
-  ran a test that had moved to the harness. PR CI never runs it. Check
+- **The release workflow's prepare job.** PR CI never runs it, so a
+  prepare job that checks the product out at the workspace root, where no
+  harness sits beside it, and runs a test that lives in the harness fails
+  only at release. Check
   the product out at `<source_dir>`, set the job's default
   `working-directory`, and run moved tests from the harness:
   `unittest discover -s ../template_harness/harness -p test_prune_cache_releases.py`.

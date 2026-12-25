@@ -6,7 +6,7 @@ new_app.sh (and new_app.ps1, which finds Git Bash) runs this with a Python of
 
     sh new_app.sh --name APP --workspace DIR [--title TITLE] [--dry-run]
                   [--create-repo] [--remote-base URL] [--harness DIR]
-                  [--no-restore] [--no-smoke] [--build-wrapper NAME] ...
+                  [--no-restore] [--smoke] [--build-wrapper NAME] ...
 
 APP is the app's name in snake case (paint_box). In order, each step
 idempotent (a re-run finds the work done and changes nothing):
