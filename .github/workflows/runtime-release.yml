@@ -10,6 +10,15 @@
 # release of malkuth-software/toolchain-cache (this workflow has no token for
 # it) and pins that release in harness/toolchain.lock. An asset is never
 # replaced: a new build gets a new tag.
+#
+# The macOS runtime is built on the Linux build host (owner ruling,
+# 2026-12-23: what ships for macOS is the NUC's declaration-built runtime):
+# STXlib's recipe against its generated declarations, at the STXlib commit
+# harness/toolchain.lock's [macos_declarations] names (part of the runtime's
+# recipe digest, runtime_recipe.py), linked by the gf1 ld64.lld for linux-x64
+# (harness/build_declared_macos_runtimes.py). check-macos then reads those
+# exact bytes on a Mac (otool's minimums and architectures) and compiles
+# nothing.
 name: runtime-release
 
 on:
@@ -30,17 +39,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: ${{ vars.LINUX_X64_RUNNER || 'ubuntu-24.04' }}
             directory: llvm-23.1.7-macos14
           - runner: ubuntu-24.04
             directory: llvm-23.1.7-linux-x86_64-glibc
           - runner: ubuntu-24.04-arm
             directory: llvm-23.1.7-linux-aarch64-glibc
     runs-on: ${{ matrix.runner }}
-    env:
-      # macOS builds use the macOS 15 SDK (owner ruling, 2026-12-04); the image's
-      # default Xcode may move to 26, so name Xcode 16.4 (SDK 15.5) explicitly.
-      DEVELOPER_DIR: ${{ startsWith(matrix.runner, 'macos') && '/Applications/Xcode_16.4.app/Contents/Developer' || '' }}
     # The CI budget's limit (docs/ci.md): a cold macOS build ran past 20 minutes in a runtime job.
     timeout-minutes: 45
     defaults:
@@ -51,36 +56,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      # Our own LLVM package (harness/pinned_toolchain.py: llvm-23.1.7-gf1-macos-arm64 from
-      # malkuth-software/toolchain-cache, pinned by SHA-256 in harness/toolchain.lock),
-      # from actions/cache keyed on its SHA-256: fetched only on a miss.
-      - name: Key the pinned toolchain cache
-        id: pinned-toolchain-key
-        if: runner.os == 'macOS'
-        run: python3 harness/pinned_toolchain.py cache-key --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
-        id: pinned-toolchain
-        if: steps.pinned-toolchain-key.outputs.key != ''
-        with:
-          path: ${{ steps.pinned-toolchain-key.outputs.path }}
-          key: ${{ steps.pinned-toolchain-key.outputs.key }}
-      - name: Install the macOS build tools
-        if: runner.os == 'macOS'
-        env:
-          HOMEBREW_NO_INSTALL_CLEANUP: '1'
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-        run: |
-          brew install cmake ninja zstd
-          prefix=$(python3 harness/pinned_toolchain.py path --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain")
-          echo "$prefix/bin" >> "$GITHUB_PATH"
-          # Upstream clang finds no SDK by itself (Homebrew's had a config file for it);
-          # CMake builds that name one (llvm.cmake: the newest 15.x) override this.
-          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
-      - uses: actions/cache/save@v4
-        if: steps.pinned-toolchain-key.outputs.key != '' && steps.pinned-toolchain.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
-        with:
-          path: ${{ steps.pinned-toolchain-key.outputs.path }}
-          key: ${{ steps.pinned-toolchain-key.outputs.key }}
       # The pinned LLVM (harness/linux_llvm.py), trimmed to what builds read, from
       # actions/cache keyed on the archive's sha256 and the trim recipe: a job
       # downloads the 1.2 GB archive only on a miss, and install reuses a hit
@@ -111,19 +86,21 @@ jobs:
         env:
           DIRECTORY: ${{ matrix.directory }}
           TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          HARNESS_WORKSPACE: ${{ github.workspace }}
         run: |
           set -eu
-          host=$(python -B harness/runtime_recipe.py directory)
-          if [ "$host" != "$DIRECTORY" ]; then
-            echo "This runner's runtime is $host, not $DIRECTORY" >&2
-            exit 1
-          fi
           prefix="$RUNNER_TEMP/toolchain/$DIRECTORY"
-          if [ "$RUNNER_OS" = macOS ]; then
-            python -B harness/build_macos_runtimes.py --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$prefix" --jobs 4
-            python -B harness/macos_runtime_manifest.py "$prefix"
-            python -B harness/audit_macos_minimum.py "$prefix/lib"
+          if [ "$DIRECTORY" = llvm-23.1.7-macos14 ]; then
+            stxlib=$(python -B harness/macos_cross.py stxlib --into "$RUNNER_TEMP/stxlib")
+            python -B harness/build_declared_macos_runtimes.py --stxlib "$stxlib" --prefix "$prefix" \
+              --work "$RUNNER_TEMP/llvm-runtimes" --jobs 4
           else
+            host=$(python -B harness/runtime_recipe.py directory)
+            if [ "$host" != "$DIRECTORY" ]; then
+              echo "This runner's runtime is $host, not $DIRECTORY" >&2
+              exit 1
+            fi
             python -B harness/build_linux_runtimes.py --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$prefix" --jobs 4
             python -B harness/linux_runtime_manifest.py "$prefix"
           fi
@@ -136,9 +113,48 @@ jobs:
           name: runtime-${{ matrix.directory }}
           path: ${{ runner.temp }}/release/
           if-no-files-found: error
+  # The macOS runtime's exact bytes on a Mac: the payload its manifest
+  # records, and every image arm64 with a macOS 14.0 minimum (otool). Nothing
+  # is compiled here.
+  check-macos:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 10
+    env:
+      CC: /usr/bin/false
+      CXX: /usr/bin/false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: runtime-llvm-23.1.7-macos14
+          path: ${{ runner.temp }}/release
+      - name: Check the payload and the binary minimums
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/unpacked"
+          tar -xJf "$RUNNER_TEMP"/release/llvm-23.1.7-macos14-arm64.tar.xz -C "$RUNNER_TEMP/unpacked"
+          prefix="$RUNNER_TEMP/unpacked/llvm-23.1.7-macos14"
+          python -B - "$prefix" <<'EOF'
+          import json, sys
+          from pathlib import Path
+          sys.path.insert(0, 'harness')
+          import macos_runtime_manifest
+          prefix = Path(sys.argv[1])
+          recorded = json.loads((prefix / 'runtime-manifest.json').read_text(encoding='utf-8'))
+          if not macos_runtime_manifest.declared(prefix):
+              raise SystemExit('the macOS runtime is not declaration-built')
+          if recorded['payload_sha256'] != macos_runtime_manifest.payload_hashes(prefix):
+              raise SystemExit('the payload does not match its manifest')
+          print('payload as recorded; declarations of STXlib ' + recorded['sdk'])
+          EOF
+          python -B harness/audit_macos_minimum.py "$prefix/lib"
   # One artifact: every asset, one SHA256SUMS, and the lock tables to pin.
   assemble:
-    needs: build
+    needs: [build, check-macos]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4

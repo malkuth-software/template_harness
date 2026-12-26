@@ -29,20 +29,30 @@ name: Harness native build
 #   native arm64 programs on windows-11-arm), restored by
 #   harness/windows_toolchain.py onto PATH and kept in an Actions cache named
 #   by the pins. The steps run on the runner's own Git Bash (shell: bash).
-# - macOS: our llvm-23.1.7-gf1-macos-arm64 package (harness/pinned_toolchain.py), the patched ld64.lld harness/toolchain.lock
-#   pins (LLVM 23.1.7 with llvm/llvm-project PR #225055, docs/patched-linker.md;
-#   fetched from its public release and checked by harness/pinned_lld.py,
-#   and kept in an Actions cache
-#   keyed by its SHA-256; Homebrew's lld@23 is not installed, so nothing can
-#   fall back to it), and the macOS 14 minimum runtimes of
-#   harness/build_macos_runtimes.py in .build/toolchain/ (cached; the
-#   runtime job fetches the release harness/toolchain.lock pins, through
-#   harness/pinned_runtime.py, or builds them while none is pinned; build
-#   only restores them), whose
-#   prefix is <env_prefix>_LLVM_RUNTIME, the variable harness/cmake/llvm.cmake
-#   reads. After the build, harness/check_unwind_unique.py fails the job on
-#   any linked Mach-O whose __unwind_info lists a function offset twice
-#   (macos_unwind_paths; the product's checkout by default).
+# - macOS (macos-arm64) is built on the Linux build host and run on a Mac
+#   (owner ruling, 2026-12-23, option 1: the NUC builds every macOS target,
+#   GitHub's hosted Macs only run what it built). The caller passes the build
+#   host as runner (vars.LINUX_X64_RUNNER, else ubuntu-24.04) and a Mac as
+#   mac_runner; a macOS runner for the build is refused. The build has the
+#   Linux steps below (the pinned LLVM, the packages), then STXlib's generated
+#   macOS declarations at harness/toolchain.lock's [macos_declarations]
+#   commit, the gf1 ld64.lld for linux-x64 (harness/pinned_lld.py --host
+#   linux-x64: while it is unpublished the job fails, and nothing links with a
+#   stock ld64.lld), and the declaration-built macOS 14 runtime in
+#   .build/toolchain/llvm-23.1.7-macos14 (the runtime job fetches the release
+#   the lock pins, through harness/pinned_runtime.py, or builds it with
+#   harness/build_declared_macos_runtimes.py while none is pinned; build only
+#   restores it), whose prefix is <env_prefix>_LLVM_RUNTIME.
+#   harness/macos_cross.py prepare sets GUI_FORMS_MACOS_TARGET and the
+#   settings STXlib's cmake/macos-from-linux.cmake reads, and the fixed root
+#   (/tmp/macos-nuc/src, the workspace on both machines). The build command
+#   builds and records its tests for the Mac (harness/macos_cross.py job, or
+#   record_ctest) instead of running them; harness/check_unwind_unique.py
+#   then fails the job on any linked Mach-O whose __unwind_info lists a
+#   function offset twice (macos_unwind_paths; the product's checkout by
+#   default). The recorded job and the paths it needs, without objects or
+#   archives, go to the macos-run job, which runs them on mac_runner with
+#   CC and CXX set to /usr/bin/false: the Mac compiles nothing.
 # - Linux: the project file's [linux_packages.<linux_profile>] packages and
 #   the pinned LLVM release archive (harness/install_linux_ci_packages.sh), with the
 #   downloaded packages kept in an Actions cache; linux_display runs the build
@@ -124,6 +134,18 @@ on:
         description: Build (or restore) the macOS 14 minimum LLVM runtimes
         type: boolean
         default: true
+      macos_tsan_runtime:
+        description: >-
+          macos-arm64: also build the ThreadSanitizer variant of the runtime on the build host
+          (harness/macos_cross.py tsan), set GUI_FORMS_TSAN_LLVM_RUNTIME and give it to the Mac
+        type: boolean
+        default: false
+      mac_runner:
+        description: >-
+          The Mac that runs what the build host built for macos-arm64 (the macos-run job); it compiles
+          nothing
+        type: string
+        default: macos-15
       linux_runtimes:
         description: Build (or restore) the static position-independent LLVM runtimes on Linux
         type: boolean
@@ -164,14 +186,18 @@ on:
         default: ''
 permissions:
   contents: read
+# Runners: Linux x64 (runner ubuntu-24.04) runs on the self-hosted NUC, the
+# label in the org variable LINUX_X64_RUNNER, for a same-repository event; a
+# fork's pull request, or an unset variable, keeps GitHub's ubuntu-24.04.
+# The CI freeze (org variable CI_FREEZE=1) skips every other runner's jobs.
 jobs:
   # A covered push to main: the pull request's compiler cache goes into main's
   # scope under the key build saves (its prefix from the pull request's keys,
   # then this commit), when main's scope already holds the installs that run
   # used. handed=true skips build; anything else leaves build to run.
   main-cache:
-    if: inputs.main_cache_run != ''
-    runs-on: ${{ inputs.runner }}
+    if: inputs.main_cache_run != '' && (vars.CI_FREEZE != '1' || inputs.runner == 'ubuntu-24.04')
+    runs-on: ${{ inputs.runner == 'ubuntu-24.04' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || inputs.runner }}
     timeout-minutes: 15
     # No permissions block: a called job may not ask for more than its caller
     # grants, and a product calling without these inputs grants no actions:
@@ -278,17 +304,15 @@ jobs:
     if: >-
       ${{ !cancelled() && needs.main-cache.outputs.handed != 'true'
       && ((startsWith(inputs.platform, 'macos-') && inputs.macos_runtimes)
-      || (startsWith(inputs.platform, 'linux-') && inputs.linux_runtimes)) }}
-    runs-on: ${{ inputs.runner }}
+      || (startsWith(inputs.platform, 'linux-') && inputs.linux_runtimes))
+      && (vars.CI_FREEZE != '1' || inputs.runner == 'ubuntu-24.04') }}
+    runs-on: ${{ inputs.runner == 'ubuntu-24.04' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || inputs.runner }}
     timeout-minutes: 20
     outputs:
       key: ${{ steps.name.outputs.key }}
       path: ${{ steps.name.outputs.path }}
       identity: ${{ steps.compiler.outputs.identity }}
     env:
-      # macOS builds use the macOS 15 SDK (owner ruling, 2026-12-04); the image's
-      # default Xcode may move to 26, so name Xcode 16.4 (SDK 15.5) explicitly.
-      DEVELOPER_DIR: ${{ startsWith(inputs.runner, 'macos') && '/Applications/Xcode_16.4.app/Contents/Developer' || '' }}
       HARNESS_WORKSPACE: ${{ github.workspace }}
       HARNESS_PROJECT: ${{ github.workspace }}/${{ inputs.project }}
       HARNESS_ROOT: ${{ github.workspace }}/${{ inputs.harness_path }}
@@ -299,6 +323,11 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Refuse a macOS build on a Mac
+        if: startsWith(inputs.platform, 'macos-') && runner.os != 'Linux'
+        run: |
+          echo "::error title=macOS builds on the Linux build host::pass the build host as runner and a Mac as mac_runner (owner ruling, 2026-12-23)"
+          exit 1
       - uses: actions/checkout@v4
         with:
           path: ${{ inputs.product_path }}
@@ -337,37 +366,8 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               output.write('name=' + product.name + '\n')
           EOF
-      # build's toolchain, so the compiler that builds the runtime is build's.
-      # Our own LLVM package (harness/pinned_toolchain.py: llvm-23.1.7-gf1-macos-arm64 from
-      # malkuth-software/toolchain-cache, pinned by SHA-256 in harness/toolchain.lock),
-      # from actions/cache keyed on its SHA-256: fetched only on a miss.
-      - name: Key the pinned toolchain cache
-        id: pinned-toolchain-key
-        if: runner.os == 'macOS'
-        run: python3 "$HARNESS_ROOT/harness/pinned_toolchain.py" cache-key --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
-        id: pinned-toolchain
-        if: steps.pinned-toolchain-key.outputs.key != ''
-        with:
-          path: ${{ steps.pinned-toolchain-key.outputs.path }}
-          key: ${{ steps.pinned-toolchain-key.outputs.key }}
-      - name: Install macOS dependencies
-        if: runner.os == 'macOS'
-        env:
-          HOMEBREW_NO_INSTALL_CLEANUP: '1'
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-        run: |
-          brew install cmake ninja ccache zstd
-          prefix=$(python3 "$HARNESS_ROOT/harness/pinned_toolchain.py" path --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain")
-          echo "$prefix/bin" >> "$GITHUB_PATH"
-          # Upstream clang finds no SDK by itself (Homebrew's had a config file for it);
-          # CMake builds that name one (llvm.cmake: the newest 15.x) override this.
-          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
-      - uses: actions/cache/save@v4
-        if: steps.pinned-toolchain-key.outputs.key != '' && steps.pinned-toolchain.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
-        with:
-          path: ${{ steps.pinned-toolchain-key.outputs.path }}
-          key: ${{ steps.pinned-toolchain-key.outputs.key }}
+      # build's toolchain, so the compiler that builds the runtime is build's: on
+      # the Linux build host for macos-arm64 too (the Linux steps below).
       - name: Name the Linux package cache
         id: linux-image
         if: runner.os == 'Linux'
@@ -416,8 +416,12 @@ jobs:
       # sent every macOS product to a cold rebuild).
       - name: Name the runtime cache
         id: name
+        env:
+          PLATFORM: ${{ inputs.platform }}
         run: |
-          python "$HARNESS_ROOT/harness/pinned_runtime.py" ci | tee -a "$GITHUB_OUTPUT"
+          directory=()
+          case "$PLATFORM" in macos-*) directory=(--directory llvm-23.1.7-macos14) ;; esac
+          python "$HARNESS_ROOT/harness/pinned_runtime.py" ci "${directory[@]}" | tee -a "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
         id: runtime
         with:
@@ -426,29 +430,36 @@ jobs:
           lookup-only: true
       # A pinned runtime is fetched and checked (harness/toolchain.lock); one
       # the lock does not pin yet is built here, and the run says so.
+      # macos-arm64: the declaration-built runtime, here on the Linux build host
+      # (harness/build_declared_macos_runtimes.py, STXlib at the lock's
+      # [macos_declarations] commit); its binaries' minimums are read on a Mac
+      # when runtime-release.yml publishes it (check-macos).
       - name: Fetch or build the runtime
         id: build-runtime
         if: steps.runtime.outputs.cache-hit != 'true'
         env:
           RUNTIME_PATH: ${{ steps.name.outputs.path }}
           PINNED: ${{ steps.name.outputs.pinned }}
+          PLATFORM: ${{ inputs.platform }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           runtime="$PWD/$RUNTIME_PATH"
+          macos=false
+          case "$PLATFORM" in macos-*) macos=true ;; esac
           if [ "$PINNED" = true ]; then
-            python "$HARNESS_ROOT/harness/pinned_runtime.py" install --prefix "$runtime"
-            if [ "$RUNNER_OS" = macOS ]; then
+            python "$HARNESS_ROOT/harness/pinned_runtime.py" install --directory "$(basename "$RUNTIME_PATH")" --prefix "$runtime"
+            if [ "$macos" = true ]; then
               python "$HARNESS_ROOT/harness/macos_runtime_manifest.py" "$runtime"
-              python "$HARNESS_ROOT/harness/audit_macos_minimum.py" "$runtime/lib"
             else
               python "$HARNESS_ROOT/harness/linux_runtime_manifest.py" "$runtime"
             fi
             exit 0
           fi
           echo "::warning title=Runtime not pinned::harness/toolchain.lock pins no published runtime for $RUNTIME_PATH; building it here (docs/runtime-release.md)"
-          if [ "$RUNNER_OS" = macOS ]; then
-            python "$HARNESS_ROOT/harness/build_macos_runtimes.py" --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$runtime" --jobs 4
-            python "$HARNESS_ROOT/harness/macos_runtime_manifest.py" "$runtime"
-            python "$HARNESS_ROOT/harness/audit_macos_minimum.py" "$runtime/lib"
+          if [ "$macos" = true ]; then
+            stxlib=$(python "$HARNESS_ROOT/harness/macos_cross.py" stxlib --into "$RUNNER_TEMP/stxlib")
+            python "$HARNESS_ROOT/harness/build_declared_macos_runtimes.py" --stxlib "$stxlib" --prefix "$runtime" \
+              --work "$RUNNER_TEMP/llvm-runtimes" --jobs 4
           else
             python "$HARNESS_ROOT/harness/build_linux_runtimes.py" --work "$RUNNER_TEMP/llvm-runtimes" --prefix "$runtime" --jobs 4
             python "$HARNESS_ROOT/harness/linux_runtime_manifest.py" "$runtime"
@@ -460,13 +471,10 @@ jobs:
           key: ${{ steps.name.outputs.key }}
   build:
     needs: [main-cache, runtime]
-    if: ${{ !cancelled() && needs.main-cache.outputs.handed != 'true' && needs.runtime.result != 'failure' }}
-    runs-on: ${{ inputs.runner }}
+    if: ${{ !cancelled() && needs.main-cache.outputs.handed != 'true' && needs.runtime.result != 'failure' && (vars.CI_FREEZE != '1' || inputs.runner == 'ubuntu-24.04') }}
+    runs-on: ${{ inputs.runner == 'ubuntu-24.04' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.LINUX_X64_RUNNER || inputs.runner }}
     timeout-minutes: ${{ inputs.timeout_minutes }}
     env:
-      # macOS builds use the macOS 15 SDK (owner ruling, 2026-12-04); the image's
-      # default Xcode may move to 26, so name Xcode 16.4 (SDK 15.5) explicitly.
-      DEVELOPER_DIR: ${{ startsWith(inputs.runner, 'macos') && '/Applications/Xcode_16.4.app/Contents/Developer' || '' }}
       HARNESS_WORKSPACE: ${{ github.workspace }}
       HARNESS_PROJECT: ${{ github.workspace }}/${{ inputs.project }}
       HARNESS_ROOT: ${{ github.workspace }}/${{ inputs.harness_path }}
@@ -485,6 +493,12 @@ jobs:
       run:
         shell: ${{ inputs.shell }}
     steps:
+      - name: Refuse a macOS build on a Mac
+        if: startsWith(inputs.platform, 'macos-') && runner.os != 'Linux'
+        shell: bash
+        run: |
+          echo "::error title=macOS builds on the Linux build host::pass the build host as runner and a Mac as mac_runner (owner ruling, 2026-12-23)"
+          exit 1
       # Before any cache is restored: the eviction below keeps what this job used.
       - name: Start the clock
         shell: bash
@@ -548,62 +562,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: python "$HARNESS_ROOT/harness/windows_toolchain.py" restore
-      # Our own LLVM package (harness/pinned_toolchain.py: llvm-23.1.7-gf1-macos-arm64 from
-      # malkuth-software/toolchain-cache, pinned by SHA-256 in harness/toolchain.lock),
-      # from actions/cache keyed on its SHA-256: fetched only on a miss.
-      - name: Key the pinned toolchain cache
-        id: pinned-toolchain-key
-        if: runner.os == 'macOS'
-        run: python3 "$HARNESS_ROOT/harness/pinned_toolchain.py" cache-key --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
-        id: pinned-toolchain
-        if: steps.pinned-toolchain-key.outputs.key != ''
-        with:
-          path: ${{ steps.pinned-toolchain-key.outputs.path }}
-          key: ${{ steps.pinned-toolchain-key.outputs.key }}
-      - name: Install macOS dependencies
-        if: runner.os == 'macOS'
-        shell: bash
-        env:
-          HOMEBREW_NO_INSTALL_CLEANUP: '1'
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-        run: |
-          brew install cmake ninja ccache zstd
-          prefix=$(python3 "$HARNESS_ROOT/harness/pinned_toolchain.py" path --host macos-arm64 --cache "$RUNNER_TEMP/pinned-toolchain")
-          echo "$prefix/bin" >> "$GITHUB_PATH"
-          # Upstream clang finds no SDK by itself (Homebrew's had a config file for it);
-          # CMake builds that name one (llvm.cmake: the newest 15.x) override this.
-          echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
-      - uses: actions/cache/save@v4
-        if: steps.pinned-toolchain-key.outputs.key != '' && steps.pinned-toolchain.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
-        with:
-          path: ${{ steps.pinned-toolchain-key.outputs.path }}
-          key: ${{ steps.pinned-toolchain-key.outputs.key }}
-      # The patched ld64.lld (harness/toolchain.lock): an Actions cache keyed
-      # by the asset's SHA-256, then pinned_lld.py, which downloads it on a
-      # miss (gh with the workflow token, else plain HTTPS: the release is
-      # public) and checks the checksum either way. llvm.cmake finds it in the
-      # same cache directory (<workspace>/.toolchain/lld/<sha256>) and checks
-      # it again; a lock still holding placeholders stops the job here.
-      - name: Name the pinned macOS linker
-        id: pinned-lld
-        if: runner.os == 'macOS'
-        shell: bash
-        run: python3 "$HARNESS_ROOT/harness/pinned_lld.py" ci-outputs >> "$GITHUB_OUTPUT"
-      - uses: actions/cache@v4
-        if: runner.os == 'macOS'
-        with:
-          path: ${{ steps.pinned-lld.outputs.directory }}
-          key: harness-pinned-lld-${{ steps.pinned-lld.outputs.sha256 }}
-      - name: Fetch and verify the pinned macOS linker
-        if: runner.os == 'macOS'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 "$HARNESS_ROOT/harness/pinned_lld.py" path
-      # llvm.cmake reads $HARNESS_ENV_PREFIX_LLVM_RUNTIME.
+      # macos-arm64 needs no Mac tools here: the Linux steps below, then the
+      # declaration-built runtime and harness/macos_cross.py prepare.
+      # The declaration-built runtime's prefix; llvm.cmake and GUI.Forms read
+      # $HARNESS_ENV_PREFIX_LLVM_RUNTIME.
       - name: Select the macOS 14 runtime prefix
-        if: runner.os == 'macOS' && inputs.macos_runtimes
+        if: startsWith(inputs.platform, 'macos-') && inputs.macos_runtimes
         shell: bash
         env:
           ENV_PREFIX: ${{ steps.project.outputs.env-prefix }}
@@ -664,7 +628,7 @@ jobs:
       # directory names the architecture and the C library (glibc or musl).
       - name: Select the Linux runtime prefix
         id: linux-runtime
-        if: runner.os == 'Linux' && inputs.linux_runtimes
+        if: startsWith(inputs.platform, 'linux-') && inputs.linux_runtimes
         shell: bash
         env:
           ENV_PREFIX: ${{ steps.project.outputs.env-prefix }}
@@ -694,7 +658,7 @@ jobs:
           key: ${{ needs.runtime.outputs.key }}
           fail-on-cache-miss: true
       - name: Verify the static Linux runtimes
-        if: runner.os == 'Linux' && inputs.linux_runtimes
+        if: startsWith(inputs.platform, 'linux-') && inputs.linux_runtimes
         shell: bash
         env:
           ENV_PREFIX: ${{ steps.project.outputs.env-prefix }}
@@ -702,16 +666,44 @@ jobs:
           variable="${ENV_PREFIX}_LLVM_RUNTIME"
           runtime="${!variable}"
           python "$HARNESS_ROOT/harness/linux_runtime_manifest.py" "$runtime"
-      - name: Verify the minimum-compatible macOS runtimes
-        if: runner.os == 'macOS' && inputs.macos_runtimes
+      # The runtime's payload as its manifest records it, then STXlib, the gf1
+      # ld64.lld, the fixed root and the settings of the macOS cross build
+      # (harness/macos_cross.py prepare).
+      - name: Verify the runtime and prepare the macOS cross build
+        if: startsWith(inputs.platform, 'macos-') && inputs.macos_runtimes
         shell: bash
         env:
           ENV_PREFIX: ${{ steps.project.outputs.env-prefix }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           variable="${ENV_PREFIX}_LLVM_RUNTIME"
           runtime="${!variable}"
           python "$HARNESS_ROOT/harness/macos_runtime_manifest.py" "$runtime"
-          python "$HARNESS_ROOT/harness/audit_macos_minimum.py" "$runtime/lib"
+          python "$HARNESS_ROOT/harness/macos_cross.py" prepare --runtime "$runtime" --github-env
+      # The ThreadSanitizer variant, declaration-built beside the plain runtime from the same STXlib
+      # commit (harness/macos_cross.py tsan), cached by its recipe digest; the Mac's TSan runs link it.
+      - name: Key the macOS ThreadSanitizer runtime
+        id: tsan-runtime
+        if: startsWith(inputs.platform, 'macos-') && inputs.macos_runtimes && inputs.macos_tsan_runtime
+        shell: bash
+        run: |
+          directory="$(python "$HARNESS_ROOT/harness/runtime_recipe.py" directory --sanitizer thread --directory llvm-23.1.7-macos14)"
+          echo "path=.build/sanitizer-runtimes/$directory" >> "$GITHUB_OUTPUT"
+          echo "key=llvm-runtime-$directory-r$(python "$HARNESS_ROOT/harness/runtime_recipe.py" digest --directory "$directory")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        if: steps.tsan-runtime.outcome == 'success'
+        with:
+          path: ${{ steps.tsan-runtime.outputs.path }}
+          key: ${{ steps.tsan-runtime.outputs.key }}
+      - name: Build the macOS ThreadSanitizer runtime on the build host
+        if: steps.tsan-runtime.outcome == 'success'
+        shell: bash
+        env:
+          ENV_PREFIX: ${{ steps.project.outputs.env-prefix }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          variable="${ENV_PREFIX}_LLVM_RUNTIME"
+          python "$HARNESS_ROOT/harness/macos_cross.py" tsan --runtime "${!variable}" --github-env --jobs 4
       # An install built from source is reused while its inputs and the
       # compiler identity match; the build command passes the same identity
       # (HARNESS_TOOLCHAIN_IDENTITY) into its own build record.
@@ -743,9 +735,10 @@ jobs:
           BUILD_COMMAND: ${{ inputs.build_command }}
           HARNESS_TOOLCHAIN_IDENTITY: ${{ steps.compiler.outputs.identity }}
           LINUX_DISPLAY: ${{ inputs.linux_display }}
+          PLATFORM: ${{ inputs.platform }}
         run: |
           ccache --zero-stats
-          if [ "$RUNNER_OS" = Linux ] && [ "$LINUX_DISPLAY" = true ]; then
+          if [ "$RUNNER_OS" = Linux ] && [ "$LINUX_DISPLAY" = true ] && [ "${PLATFORM#linux-}" != "$PLATFORM" ]; then
             xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" sh -c "$BUILD_COMMAND"
           else
             sh -c "$BUILD_COMMAND"
@@ -755,13 +748,30 @@ jobs:
       # __unwind_info (harness/check_unwind_unique.py, docs/patched-linker.md);
       # also after a failed build, whose aborts it may explain.
       - name: Check the macOS unwind tables
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        if: ${{ !cancelled() && startsWith(inputs.platform, 'macos-') }}
         shell: bash
         env:
           UNWIND_PATHS: ${{ inputs.macos_unwind_paths || inputs.product_path }}
         run: |
           read -r -a paths <<< "$UNWIND_PATHS"
           python3 "$HARNESS_ROOT/harness/check_unwind_unique.py" "${paths[@]}"
+      # What the Mac runs: the job the build command recorded and the paths it
+      # named, without objects, archives or Ninja's logs (harness/macos_cross.py pack).
+      - name: Pack the Mac's job
+        if: success() && startsWith(inputs.platform, 'macos-')
+        shell: bash
+        run: |
+          python3 "$HARNESS_ROOT/harness/macos_cross.py" pack --out .ci/mac-job/pack.tar --list .ci/mac-job/pack.txt
+      - uses: actions/upload-artifact@v4
+        if: success() && startsWith(inputs.platform, 'macos-')
+        with:
+          name: harness-mac-job-${{ inputs.platform }}
+          path: |
+            .ci/mac-job/job.json
+            .ci/mac-job/pack.tar
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 3
       # Only a push saves objects: a pull request's cache reaches no other ref.
       # Only after the build and its tests passed (success(), which also
       # covers the compiler step): a failed or partial build's cache would
@@ -842,3 +852,58 @@ jobs:
           include-hidden-files: true
           compression-level: 0
           retention-days: 7
+  # The Mac runs what the build host built for macos-arm64 (owner ruling,
+  # 2026-12-23): the same checkouts at the same commits, the packed paths
+  # unpacked over them, and the recorded steps through the fixed root
+  # (harness/macos_cross.py run). It compiles nothing: CC, CXX and OBJCXX are
+  # /usr/bin/false, and run refuses a step that compiles or builds.
+  macos-run:
+    needs: build
+    if: ${{ !cancelled() && startsWith(inputs.platform, 'macos-') && needs.build.result == 'success' }}
+    runs-on: ${{ inputs.mac_runner }}
+    timeout-minutes: 20
+    env:
+      HARNESS_WORKSPACE: ${{ github.workspace }}
+      HARNESS_PROJECT: ${{ github.workspace }}/${{ inputs.project }}
+      HARNESS_ROOT: ${{ github.workspace }}/${{ inputs.harness_path }}
+      CC: /usr/bin/false
+      CXX: /usr/bin/false
+      OBJCXX: /usr/bin/false
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ${{ inputs.product_path }}
+      - name: Read the harness pin
+        id: pin
+        if: inputs.harness_path != inputs.product_path
+        env:
+          LOCK: ${{ inputs.product_path }}/${{ inputs.harness_lock }}
+        run: |
+          python3 - "$LOCK" <<'EOF'
+          import os, sys, tomllib
+          with open(sys.argv[1], 'rb') as handle:
+              pin = tomllib.load(handle)['harness']
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              output.write('repository=' + pin['repository'] + '\n')
+              output.write('commit=' + pin['commit'] + '\n')
+          EOF
+      - uses: actions/checkout@v4
+        if: inputs.harness_path != inputs.product_path
+        with:
+          repository: ${{ steps.pin.outputs.repository }}
+          ref: ${{ steps.pin.outputs.commit }}
+          path: ${{ inputs.harness_path }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: harness-mac-job-${{ inputs.platform }}
+          path: .ci/mac-job
+      - name: Unpack what the build host built
+        run: tar -xf .ci/mac-job/pack.tar
+      - name: Run the build host's macOS job
+        run: python3 "$HARNESS_ROOT/harness/macos_cross.py" run --job .ci/mac-job/job.json

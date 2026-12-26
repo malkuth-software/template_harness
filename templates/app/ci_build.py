@@ -23,10 +23,25 @@ harness/linux_llvm.py).
    environment's, else the one the SDK carries (llvm-runtime/).
 3. The tree is built, and ctest runs its tests (the form's test, and the
    start test when the SDK has a native host; on Linux it needs DISPLAY).
+   With the native host comes {{app}}_application_identity, which checks
+   the app's identity where the build put it: on Windows the executable's
+   icon group 1, VERSIONINFO and manifest (llvm-readobj --coff-resources),
+   on macOS the bundle's Info.plist and the .icns it names, on Linux the
+   .desktop file and icon sizes the install takes.
 
 --gui-forms-prefix DIR replaces step 1: the build uses the GUI.Forms
 installed at DIR, such as the local lockstep build's
 (`harness/lockstep.py prefix`), and fetches and builds nothing.
+
+macOS on the Linux build host (GUI_FORMS_MACOS_TARGET set, as
+template_harness harness/macos_cross.py prepare sets it in harness-native's
+macos-arm64 build; owner ruling, 2026-12-23: the build host builds every macOS
+target and a Mac only runs what it built): the target is macos-arm64, the SDK
+is built the same way (GUI.Forms' tools/build_sdk.py reads the same
+settings), the toolchain file is STXlib's cmake/macos-from-linux.cmake
+(macos_cross.toolchain_options), the source and the tree are configured
+through the fixed root (HARNESS_MACOS_ROOT), and step 3 records the CTest run
+for the Mac (macos_cross.record_ctest) instead of running it.
 
 --configure-only stops after step 2, for the state-machine checker, which
 reads the tree's compile commands.
@@ -37,6 +52,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from typing import Any
 import urllib.error
 
 HERE: Path = Path(__file__).resolve().parent
@@ -52,6 +68,15 @@ def runtime_variable() -> str:
     prefix: str = os.environ.get('HARNESS_ENV_PREFIX', '')
     result: str = prefix + '_LLVM_RUNTIME' if prefix else 'HARNESS_LLVM_RUNTIME'
     return result
+
+
+def macos_cross() -> Any:
+    """template_harness harness/macos_cross.py, when this is a macOS build on the Linux build host, else None."""
+    if not os.environ.get('GUI_FORMS_MACOS_TARGET', ''):
+        return None
+    sys.path.insert(0, str(HARNESS_ROOT / 'harness'))
+    import macos_cross as module  # noqa: E402  (the harness beside the product)
+    return module
 
 
 def run(command: list[str]) -> None:
@@ -103,7 +128,7 @@ def main() -> int:
             lock: fetch_sdk.Lock = fetch_sdk.read_lock(fetch_sdk.LOCK_PATH)
             lines = fetch_sdk.fetch_command(lock, platform, fetch_sdk.checked_cache(cache), args.jobs,
                                             args.allow_network_inputs)
-    except fetch_sdk.FetchError as error:
+    except (fetch_sdk.FetchError, RuntimeError) as error:
         print('ci_build: ' + str(error), file=sys.stderr)
         return 1
     except urllib.error.URLError as error:
@@ -114,17 +139,30 @@ def main() -> int:
     variable: str = runtime_variable()
     if platform.startswith('macos') and bundled_runtime and not os.environ.get(variable, ''):
         os.environ[variable] = bundled_runtime
-    tree: Path = Path.cwd() / '.build' / ('native-' + platform) / '{{build_name}}'
-    toolchain: Path = HARNESS_ROOT / 'harness' / 'cmake' / 'llvm.cmake'
-    run(['cmake', '-S', HERE.as_posix(), '-B', tree.as_posix(), '-G', 'Ninja',
+    # A macOS cross build configures through the fixed root, so the tree's paths hold on the Mac.
+    cross_module: Any = macos_cross()
+    base: Path = Path(os.environ['HARNESS_MACOS_ROOT']) if cross_module is not None else Path.cwd()
+    tree: Path = base / '.build' / ('native-' + platform) / '{{build_name}}'
+    source: Path = Path(cross_module.fixed_path(HERE)) if cross_module is not None else HERE
+    toolchain: list[str] = ['-DCMAKE_TOOLCHAIN_FILE=' + (HARNESS_ROOT / 'harness' / 'cmake' / 'llvm.cmake').as_posix()]
+    if cross_module is not None:
+        try:
+            toolchain = cross_module.toolchain_options()
+        except RuntimeError as error:
+            print('ci_build: ' + str(error), file=sys.stderr)
+            return 1
+    run(['cmake', '-S', source.as_posix(), '-B', tree.as_posix(), '-G', 'Ninja',
          '-DCMAKE_BUILD_TYPE=Release',
          '-DCMAKE_PREFIX_PATH=' + prefix,
-         '-DCMAKE_TOOLCHAIN_FILE=' + toolchain.as_posix(),
+         *toolchain,
          '-DCMAKE_NO_SYSTEM_FROM_IMPORTED=ON',
          '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'])
     if args.configure_only:
         return 0
     run(['cmake', '--build', tree.as_posix(), '--parallel', str(args.jobs)])
+    if cross_module is not None:
+        cross_module.record_ctest(tree)
+        return 0
     run(['ctest', '--test-dir', tree.as_posix(), '--output-on-failure'])
     return 0
 

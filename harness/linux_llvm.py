@@ -41,8 +41,10 @@ programs in PROGRAMS (with their links: clang++, clang-23, ld.lld, wasm-ld,
 llvm-ranlib, ...), include/ (the LLVM and Clang development headers and
 libc++'s), lib/clang/ (resource headers, compiler-rt, the sanitizer and
 fuzzer runtimes), lib/cmake/, the target runtime directories lib/<triple>/
-(libc++, libc++abi, libunwind), the static libraries lib/lib*.a and the
-shared libraries libclang, libclang-cpp, libLTO and libRemarks; about 3 GB.
+(libc++, libc++abi, libunwind), LLVM's, Clang's and lld's static libraries
+(lib/libLLVM*.a, lib/libclang*.a, lib/liblld*.a; not Flang's, MLIR's, BOLT's or
+Polly's, which no build of ours links: about 855 MB less) and the shared
+libraries libclang, libclang-cpp, libLTO and libRemarks; about 2.5 GB.
 The release is built without a shared libLLVM, so a LibTooling tool links
 libclang-cpp alone (it carries the LLVM it uses). LLVM's and Clang's CMake
 packages check that every program and library they export exists, so each
@@ -112,8 +114,8 @@ PROGRAMS: tuple[str, ...] = (
     'llvm-dwarfdump', 'llvm-cxxfilt', 'llvm-link', 'llvm-rc')
 # The members kept, below the archive's one top directory (tar --wildcards).
 KEPT: tuple[str, ...] = tuple('bin/' + program for program in PROGRAMS) + (
-    'include/*', 'lib/clang/*', 'lib/cmake/*', 'lib/*-linux-gnu/*', 'lib/lib*.a', 'lib/libclang.so*',
-    'lib/libclang-cpp.so*', 'lib/libLTO.so*', 'lib/libRemarks.so*')
+    'include/*', 'lib/clang/*', 'lib/cmake/*', 'lib/*-linux-gnu/*', 'lib/libLLVM*.a', 'lib/libclang*.a',
+    'lib/liblld*.a', 'lib/libclang.so*', 'lib/libclang-cpp.so*', 'lib/libLTO.so*', 'lib/libRemarks.so*')
 DECOMPRESS: str = 'zstd -d --long=31'
 EXPORTED: re.Pattern[str] = re.compile(r'_cmake_import_check_files_for_\S+ "\$\{_IMPORT_PREFIX\}/([^"]+)"')
 # What the trim keeps and how: a change to any of it is a new prefix and cache key.

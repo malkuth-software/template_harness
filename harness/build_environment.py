@@ -46,6 +46,7 @@ import shutil
 import subprocess
 from typing import Any, BinaryIO
 
+import macos_runtime_manifest
 import macos_sdk
 import project
 
@@ -185,7 +186,9 @@ def compatibility(manifest: dict[str, Any], platform: str, environment: dict[str
                             + ', sha256 ' + expected[:12] + '; ' + compiler_text + ' is ' + found[:12]
                             + '): every object misses')
     sdk: str = str(manifest.get('sdk_version', ''))
-    if platform == 'macos-arm64' and sdk and shutil.which('xcrun') is not None:
+    # A cache built against STXlib's declarations (macos_runtime_manifest.DECLARED_SDK_PREFIX) read no SDK.
+    if (platform == 'macos-arm64' and sdk and not sdk.startswith(macos_runtime_manifest.DECLARED_SDK_PREFIX)
+            and shutil.which('xcrun') is not None):
         try:
             local: str = macos_sdk.pinned_sdk_version()
         except (RuntimeError, OSError, ValueError, subprocess.CalledProcessError) as missing:

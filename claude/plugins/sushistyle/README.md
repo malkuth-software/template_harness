@@ -66,6 +66,8 @@ or as a comment line of its own directly above.
 Rule packs are JSON files: the bundled `rules/house.json`, or your own in
 `<project>/.sushi/rules/<pack>.json` (a project pack overrides a bundled pack of the same
 name). Every rule needs a fail fixture (lines marked `// expect: <id>`) and a pass fixture.
+A rule may carry `"paths"`, globs relative to the project root (`["include/stxlib/*.hpp"]`):
+it then checks only the files they match. `test-rules` checks its fixtures whatever the paths.
 
 ```bash
 python3 scripts/sushistyle.py test-rules            # prove every rule against its fixtures

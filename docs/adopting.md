@@ -272,7 +272,7 @@ There are two ways to run the harness in CI.
 
 - `harness-native.yml`: one host's build per call, with inputs `runner`,
   `platform`, `shell`, `product_path`, `project` and `build_command`.
-  Optional inputs are `linux_profile`, `linux_display`, `linux_runtimes`, `macos_runtimes`,
+  Optional inputs are `linux_profile`, `linux_display`, `linux_runtimes`, `macos_runtimes`, `mac_runner`,
   `install_cache_paths` and `install_cache_key_files`. It restores the
   toolchain, the macOS runtimes, the Linux packages and the ccache
   directory. It then runs your build command from the workspace root and
@@ -548,7 +548,7 @@ python3 template_harness/harness/lockstep.py status
 ```
 
 `--seed` copies the untracked sources that a build reads
-(`third_party/harfbuzz`, `freetype`, `libunibreak` and `miniaudio`) from
+(`third_party/harfbuzz`, `freetype` and `libunibreak`) from
 trees that already have them, so the first build downloads nothing.
 GUI.Forms' fetch scripts still fetch any pinned revision that the seeds do
 not have.
@@ -611,6 +611,140 @@ file `cache/lockstep/current-<target>.json`:
 
 Before it uses a record, the override checks that `source`'s HEAD is
 `commit`. `prefix` makes the same check.
+
+### One tapeout for every application
+
+The applications' in-house builds share GUI.Forms across products. A
+*tapeout* is GUI.Forms, stx and STXlib built once for a target, with the C++
+runtime they were built against, and kept. One host builds every target,
+macOS and Windows included, and every application over them; its cache is
+the store. Other machines receive finished programs: a Mac or a Windows
+machine starts and checks them, and GitHub's packaging worker gets a finished
+application. No other host builds or fetches a tapeout.
+`harness/tapeout.py` makes and keeps tapeouts, and `harness/tapeout_app.py`
+builds an application over one. CI does not use this path: it keeps its
+caches and its own checks.
+
+The host has one configuration file, outside every repository:
+`~/.config/template_harness/tapeout.toml`, or the file `HARNESS_TAPEOUT_CONFIG`
+names. [`tapeout.example.toml`](https://github.com/malkuth-software/template_harness/blob/main/docs/tapeout.example.toml)
+describes every setting: the cache, the clones the pins are read from, the
+compiler package, and each Linux target's sysroot and runtime. [Setting up
+the build host](tapeout-setup.md) gives the commands from an empty host.
+
+```sh
+python3 harness/tapeout.py ensure --target linux-x64   # the cache's entry, or one built now
+python3 harness/tapeout.py status                      # each target: here or not, and what its build compiled
+python3 harness/tapeout.py prune                       # all but the 3 newest of each part and target; --apply drops them
+```
+
+**The pins choose the commit.** `--app DIR` takes the GUI.Forms commit that
+an application pins; without it, the configured clone's HEAD is used.
+`stx.lock`, `stxlib.lock` and `harness.lock` at those commits give the rest.
+The clones must hold the commits: a build fetches from them, and every other
+fetch it tries is refused.
+
+**The key** is made of what decides the bytes: GUI.Forms' source tree, named
+as GitHub's CI names a build (`ci_reuse.py identity`, `tree`), whose
+`stx.lock` and `harness.lock` pin stx and the harness and whose stx pins
+STXlib; the target and its minimum system, the compiler's release and patch set (its
+package's `toolchain.json`), the build's options, and on Linux the sysroot's
+package list and the runtime's files. The host is recorded in the entry and
+is not in the key.
+
+**Three parts.** The `sdk` part is a target's. The `tools` part is the
+host's own: the form compilers, the theme check and the icon and font tools
+that a cross build runs. `ensure` builds the tools before the SDK when they
+are missing. The `runtime`
+part is the C++ runtime of a macOS or Windows target, built from LLVM's
+source; `ensure` builds it before the SDK too. Its key names only the files of
+STXlib and GUI.Forms that its build reads, and the build runs in checkouts
+that hold nothing else, so a GUI.Forms commit that leaves them alone never
+builds it again. The Windows runtime holds STXlib's own C library and is built
+again when STXlib's sources change. Linux's runtime is a configured input.
+
+**What a new commit compiles.** Each part and target is built in one folder, `work/` under `[cache] path`, which is kept. A new commit is
+checked out into its checkouts with git, which writes only the files that
+differ and removes those the commit lacks; configure runs again, so its
+globs and file searches are read again; and Ninja rebuilds what changed and
+what includes it. Everything else the key names (the compiler, the options,
+the sysroot and the runtime) names the folder, so a new compiler gets a
+folder of its own. The install goes to a prefix emptied before each build,
+so an entry holds what its build installed and nothing an earlier one left.
+One build at a time uses a folder; another waits at its lock. An entry is placed and removed by
+renames, so no reader finds part of one. `ensure` and `status` give each entry's time and the number of files its build compiled,
+from Ninja's logs.
+
+**Entries** are complete or absent. A build's entry is checked in the
+cache's `incoming/` and renamed into `entries/`; the SHA-256 of every file is
+checked again at every use, and a damaged entry is removed and built again;
+no entry changes after it is placed.
+
+**An application** describes itself in a short script and calls
+`tapeout_app.main`. The build links the stored SDK, compiles the
+application's sources, runs its packager, and writes `tapeout.json` beside
+the packages. The application's script finds the module through
+`HARNESS_TAPEOUT_TOOLS`, else in a `template_harness` checkout in or beside
+the application. Its build folder is kept as well: the entry's files are
+copied by content to a fixed folder beside it, so a new entry changes no
+compile command, and only a file that differs gets a new time, and Ninja
+recompiles only the application's files that read it. A Debian package's dependencies come from the program and
+the target's sysroot, so any host can work them out. Without `--target` the
+script builds each of the application's platforms in turn, each with every
+processor; a target that fails is named, the others go on, and the command
+fails at the end naming them. Each target's build first ensures its tapeout,
+building a missing one in its kept folder, which compiles only what changed;
+the application's own build fails when
+Ninja's log names a source of GUI.Forms, stx or STXlib.
+For macOS it also reads every finished program's imports, with
+`--no-package` too: it fails on a system symbol that STXlib's table lacks,
+and on one newer than the minimum system that is not a weak import.
+
+**A macOS application** is compiled, linked and packaged on the building
+host. The entry holds STXlib's generated declarations of Apple's
+libraries, the files that link by name and the toolchain file, so nothing of
+Apple's SDK is read, on a Mac either. The build checks that the compiler, the
+C++ runtime, the declarations and the deployment target are the entry's.
+While the packager runs, `otool`, `install_name_tool`, `strip` and `lipo`
+are LLVM's or `harness/macos_package.py`'s, first on `PATH`. There is no
+`iconutil`: an application's `.icns` is made once with Apple's `iconutil`
+on a Mac and committed. A packager that cannot start its programs where it
+runs names what the worker is to run on the installed application with
+`handover-check --app X.app --seconds N [--script FILE] [--input TEXT] [--expect TEXT]... -- ARG...`:
+a program of the application (`{app}/Contents/MacOS/...`), or a Python
+script the hand-over carries; the worker fails when one ends with an error
+or its output lacks an `--expect` text, or it runs past its `--seconds`; its record lists each check,
+and one it did not run (nothing installed) as not run.
+
+What Apple's checks look at on a user's Mac is made by Apple's tools alone:
+the signature with its seal, the zip and the installer package. The build
+writes down the `codesign`, `ditto` and `pkgbuild` calls the packager makes
+and hands over, for each application, one `*.macos-input.tar.gz`: the finished
+application, a manifest of every file in it, and those calls. A GitHub macOS
+runner makes them (`harness-macos-package.yml`, [CI templates](ci.md)). It
+compiles nothing, and it fails when anything but a signature changed.
+
+```sh
+python3 tools/build_in_house.py --target macos-arm64
+python3 template_harness/harness/macos_release.py send --dist dist/macos-arm64 \
+    --repository owner/example --tag v1.2.3       # the tag of a draft release
+```
+
+`send` puts the archives on the draft, starts the runner and brings the
+packages back. When no runner comes within 30 minutes (`--start-within`) it
+says so, exits with 3 and leaves the draft as it is; `collect`, with the same
+arguments, takes it up later. Publishing is done by hand, once every asset is
+on the draft and the hand-over archives are deleted from it.
+
+To try an unsigned application on a Mac, unpack it there and sign that copy
+first, since stripping and editing leave only the linker's kind of signature:
+
+```sh
+tar -xzf example-1.2.3.macos-input.tar.gz app
+codesign --force --deep --sign - app/Example.app && open app/Example.app
+```
+
+Such a copy is for that Mac and is never released.
 
 ## 7. The gate for each product
 
