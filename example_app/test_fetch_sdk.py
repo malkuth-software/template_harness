@@ -313,6 +313,7 @@ class RuntimeTests(unittest.TestCase):
             self.assertTrue(fetch_sdk.settings_present(install))
             fetch_sdk.keep_windows_toolchain(root, install, settings)
             self.assertTrue((package / 'llvm-windows-msvc-own.cmake').is_file())
+            self.assertTrue((package / 'llvm-windows-msvc-rules.cmake').is_file())
             expected: list[str] = ['prefix=' + install.as_posix(),
                                    'windows_toolchain=' + (package / 'llvm-windows-msvc.cmake').as_posix()]
             expected.extend(name + '=' + settings[name] for name in fetch_sdk.OWN_RUNTIME_SETTINGS)

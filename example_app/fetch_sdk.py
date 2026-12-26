@@ -119,7 +119,8 @@ IDENTITY_VARIABLE: str = 'HARNESS_TOOLCHAIN_IDENTITY'
 OWN_RUNTIME_ENTRY: str = 'tools/own_runtime.py'
 OWN_RUNTIME_SETTINGS: tuple[str, ...] = ('GUI_FORMS_OWN_RUNTIME_SOURCE', 'GUI_FORMS_OWN_RUNTIME_PREFIX',
                                          'GUI_FORMS_LIBCXX_PREFIX')
-WINDOWS_TOOLCHAIN_FILES: tuple[str, ...] = ('cmake/llvm-windows-msvc.cmake', 'cmake/llvm-windows-msvc-own.cmake')
+WINDOWS_TOOLCHAIN_FILES: tuple[str, ...] = ('cmake/llvm-windows-msvc.cmake', 'cmake/llvm-windows-msvc-own.cmake',
+                                            'cmake/llvm-windows-msvc-rules.cmake')
 OWN_RUNTIME_RECORD: str = '.harness-own-runtime.json'
 CHUNK_BYTES: int = 1 << 20
 
