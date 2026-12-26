@@ -86,9 +86,8 @@ name: Bootstrap proof
 #   passed. ccache keys every object by its preprocessed source and
 #   compiler, so a warm cache changes the time, never the result; the
 #   bootstrap itself still starts from an empty workspace. Dispatch with
-#   cold_build for a build without it. Every product publishes its compiler
-#   cache, file_manager since 2026-11-30, so this is only the bridge until a
-#   product's lock pins a project file that names it.
+#   cold_build for a build without it. This is the bridge until a product's
+#   lock pins a project file that names a published cache.
 on:
   push:
     branches: [main]
@@ -335,9 +334,8 @@ jobs:
     # The CI budget's limit (docs/ci.md): a job over 50 minutes is a problem.
     # With the warm compiler cache (or the product's published one) and the
     # cached macOS runtime, a job took 14 to 44 minutes in the 40 runs to
-    # 2026-11-30 (file_manager on macOS the longest, without a published
-    # cache). No runtime is built here (the runtime job builds it), and
-    # file_manager publishes its compiler cache; docs/ci.md has the cold case.
+    # 2026-11-30. No runtime is built here (the runtime job builds it);
+    # docs/ci.md has the cold case.
     timeout-minutes: 50
     defaults:
       run:
@@ -473,7 +471,7 @@ jobs:
       # <command>; then set NAME to that prefix", the prefix written as
       # <workspace>/.build/toolchain/<python3 MANIFEST --directory-name>.
       # A product whose harness.lock pins a harness older than the static
-      # runtime (no harness/build_linux_runtimes.py: file_manager's, before
+      # runtime (no harness/build_linux_runtimes.py, before
       # 0df21ae) builds against the distribution's runtime as its own scripts
       # do, so it gets no prefix and the runtime steps below are skipped.
       - name: Read the Linux runtime step the first bootstrap named

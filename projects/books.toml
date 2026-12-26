@@ -3,7 +3,7 @@
 # Pocket Library (malkuth-software/books) is PlaySuite's shell with one
 # volume: a bookcase of books, set as printed pages. It builds GUI.Forms from
 # source beside itself (add_subdirectory of <workspace>/gui_forms), so it is
-# the workspace root, like File Manager: GUI.Forms then compiles under the
+# the workspace root, like Games: GUI.Forms then compiles under the
 # same workspace-relative paths as in GUI.Forms' own CI, and GUI.Forms'
 # published compiler cache (build-<commit>) can hit. harness/test_project_books.py
 # checks every derived name; changing a value starts a new history.

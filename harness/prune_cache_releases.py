@@ -2,8 +2,7 @@
 """Report, and only with --apply delete, compiler-cache pre-releases no consumer pins.
 
 harness/publish_cache.py publishes one `build-<sha>` pre-release per tested main
-revision. Downstream consumers pin exact revisions (for GUI.Forms: PlaySuite,
-File Manager), so the kept set is enumerable: every revision listed in the
+revision. Downstream consumers pin exact revisions (for GUI.Forms: PlaySuite), so the kept set is enumerable: every revision listed in the
 project's ci.pinned_cache_revisions file (GUI.Forms:
 packaging/pinned_cache_revisions.json) plus the N most recent cache releases.
 Everything else is listed as prunable. Without --apply nothing is deleted; the

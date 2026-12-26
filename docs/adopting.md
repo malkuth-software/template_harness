@@ -83,7 +83,7 @@ for a product built in it:
 ```
 
 A product can instead be the workspace root itself (`source_dir = "."`).
-File Manager is built this way. The harness, the build trees, the CI state
+Books, Games, Plan Paint and SwiftEdit are built this way. The harness, the build trees, the CI state
 and the bootstrap's notes then all sit inside the product's checkout, so
 its `.gitignore` must list them:
 
@@ -139,7 +139,7 @@ new history of caches and receipts, so choose the names once.
 
 An optional field is only needed by the tools that read it. A tool that
 needs a field your file leaves out stops with `project <name> has no
-<field>` (for example `project file_manager has no ci.cache_asset_prefix`).
+<field>` (for example `project swiftedit has no ci.cache_asset_prefix`).
 Every other tool still imports and runs.
 
 **`native_job`, two forms.** `ci_reuse.py lookup` trusts a receipt only
@@ -166,7 +166,7 @@ check the whole tree; GUI.Forms lists `harness.lock` and
 
 **Prefixes that cannot collide.** Artifacts, Actions caches and release
 assets share one namespace per repository. Two products share a repository
-when one runs the other's tools there. File Manager running GUI.Forms'
+when one runs the other's tools there. A product running GUI.Forms'
 tools is one case, and this repository building the example app is
 another. Follow these rules:
 
@@ -339,7 +339,7 @@ project file.
 
 ## 5. Migrating a product that copies or imports `gui_forms/tools`
 
-This is File Manager's case: GUI.Forms as a submodule, with commands and
+This is the case of a product with GUI.Forms as a submodule, with commands and
 imports that name `gui_forms/tools/...`. Since GUI.Forms #408, those paths
 are forwarding shims (`tools/harness_link.py` lists them):
 
@@ -362,7 +362,7 @@ submodule:
   there: `harness_link.WORKSPACE` is the submodule's parent directory.
   That directory always lies inside your checkout, so add the harness to
   your `.gitignore` (`/template_harness/`):
-  - **The product at the workspace root** (File Manager, submodule at
+  - **The product at the workspace root** (submodule at
     `./gui_forms`): `<workspace>/template_harness`. It is the same place
     your own harness checkout goes (section 3), so one checkout serves
     both.
@@ -584,8 +584,8 @@ python3 template_harness/example_app/ci_build.py --gui-forms-prefix "$(python3 t
 been built. A product therefore never builds against a stale install by
 accident.
 
-**A product that builds GUI.Forms as a submodule** (File Manager builds it
-through `gui_forms/tools/ci_build.py`) needs an override that skips that
+**A product that builds GUI.Forms as a submodule** (through
+`gui_forms/tools/ci_build.py`) needs an override that skips that
 build. Everything it would otherwise take from its submodule then comes from
 the record, which `lockstep.py prefix --json` prints. The record is also the
 file `cache/lockstep/current-<target>.json`:

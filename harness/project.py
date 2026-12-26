@@ -8,7 +8,7 @@ workspace root is HARNESS_WORKSPACE when set, else the current directory; it
 holds the product's checkout (source_dir) and the CI state (.ci/, .ccache/,
 .build/), as GitHub's workspace does today. With source_dir "." the
 product's checkout is the workspace root itself, and the harness and the CI
-state sit inside it (File Manager's layout).
+state sit inside it (Books', Games' and SwiftEdit's layout).
 
 A few fields may be left out (ci.cache_asset_prefix, ci.runtime_asset_prefix,
 ci.sdk_asset_prefix, ci.pinned_cache_revisions, ci.release_tag_prefix with

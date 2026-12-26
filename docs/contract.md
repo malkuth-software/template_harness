@@ -1,7 +1,7 @@
 # The harness contract
 
 Products build with this repository's tools instead of copies: GUI.Forms
-first, then File Manager, SwiftEdit and others. The tools, commands and
+first, then SwiftEdit and others. The tools, commands and
 names below are therefore a public contract, in the same way as a library's
 headers. `harness/test_contract.py` imports each named function and
 constant and checks that each script, command and project-file field still
@@ -53,10 +53,10 @@ caches, receipts, artifacts and toolchain releases carry them.
 
 GUI.Forms keeps its own contract for what stays there, such as
 `tools/package_programs.py`'s `WINDOWS_SYSTEM_DLLS` and
-`WINDOWS_FORBIDDEN_RUNTIME_DLL` (File Manager imports them;
+`WINDOWS_FORBIDDEN_RUNTIME_DLL` (products import them;
 `package_programs.py` imports nothing from the harness, so they import
 without one, while `tools/ci_build.py` needs it), its `tools/ci_build.py` driver, and
-`tools/sanitizer/lsan.supp`, the LeakSanitizer suppressions File Manager
+`tools/sanitizer/lsan.supp`, the LeakSanitizer suppressions a product
 passes to `sanitizer_options`: they name the system libraries GUI.Forms'
 hosts load and must never name a GUI.Forms frame, so they stay with
 GUI.Forms and its first-party check.

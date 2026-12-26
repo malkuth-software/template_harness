@@ -357,16 +357,6 @@ job, cold ones included, under the 30-minute budget):
   (macOS) and under one (Linux) in this repository's runs, so the job
   takes about 3 to 5 minutes cold and 1 to 2 warm (it installs the
   toolchain to compute the compiler identity in the key).
-- **file_manager publishes its compiler cache.** Its `native-builds.yml`
-  archives the build's working set, `file-manager-cache-<platform>.tar.gz`,
-  into the `build-<sha>` pre-release on every passing push to main, as
-  GUI.Forms does, and `projects/file_manager.toml` names
-  `cache_asset_prefix = "file-manager-cache-"`. A bootstrap restores it
-  (`restore_local.py cache`) once file_manager's lock pins a harness whose
-  project file names it; until then the plan sees that the pinned project
-  file names none (`warm_cache`) and the job keeps its warm Actions cache,
-  as before. The 44-minute file_manager macOS job was a build that
-  restored only GUI.Forms' published objects.
 
 `cold_build` stays a dispatch option for a product whose pinned project file
 names no published cache (SwiftEdit and PlaySuite, which restore
