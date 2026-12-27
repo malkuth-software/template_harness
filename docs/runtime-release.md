@@ -60,8 +60,16 @@ table for an asset it packs.
 
 The runtimes CI uses: `llvm-23.1.7-macos14` (macOS arm64),
 `llvm-23.1.7-linux-x86_64-glibc` and `llvm-23.1.7-linux-aarch64-glibc`
-(Ubuntu 24.04, glibc 2.39). Each must be built on a host of its own kind,
-with clang 23.1.7:
+(Ubuntu 24.04, glibc 2.39). The Linux ones are built on a host of their own
+kind, with clang 23.1.7. The macOS one is built on the Linux build host from
+STXlib's generated declarations, at `harness/toolchain.lock`'s
+`[macos_declarations]` commit (`harness/build_declared_macos_runtimes.py`;
+owner ruling, 2026-12-23). That commit is part of its recipe digest; the Mac
+recipe (`harness/build_macos_runtimes.py`) has a digest of its own
+(`runtime_recipe.MAC_HOST_RECIPE`), serves only the Mac-host proofs, and is
+never packed (coordinator ruling, 2026-12-23).
+The workflow's `check-macos` job then checks those exact bytes on a Mac and
+compiles nothing:
 
 1. Run the `runtime-release` workflow by hand with the tag
    (`llvm-runtimes-23.1.7-rt1`, then `rt2`, ...). It builds each runtime
@@ -70,17 +78,19 @@ with clang 23.1.7:
    directory, owner 0 and time 0). Its `runtime-release-<tag>` artifact
    holds the three assets, one `SHA256SUMS`, and the lock tables.
 
-   Or build one by hand, for example the macOS one on an arm64 Mac with
-   Homebrew's `llvm@23` first on `PATH`:
+   Or build one by hand, for example the macOS one on the Linux build host
+   with the pinned LLVM 23.1.7 on `PATH`:
 
    ```sh
-   python3 -B harness/build_macos_runtimes.py --work /tmp/llvm-runtimes \
+   stxlib=$(python3 -B harness/macos_cross.py stxlib --into /tmp/stxlib)
+   python3 -B harness/build_declared_macos_runtimes.py --stxlib "$stxlib" --work /tmp/llvm-runtimes \
      --prefix /tmp/toolchain/llvm-23.1.7-macos14 --jobs 8
-   python3 -B harness/macos_runtime_manifest.py /tmp/toolchain/llvm-23.1.7-macos14
-   python3 -B harness/audit_macos_minimum.py /tmp/toolchain/llvm-23.1.7-macos14/lib
    python3 -B harness/pinned_runtime.py pack --prefix /tmp/toolchain/llvm-23.1.7-macos14 \
-     --output /tmp/release --tag llvm-runtimes-23.1.7-rt1
+     --output /tmp/release --tag llvm-runtimes-23.1.7-rt2
    ```
+
+   and check the asset on a Mac (`harness/audit_macos_minimum.py` on its
+   `lib`), as `check-macos` does.
 
 2. Publish the assets and `SHA256SUMS` as a release of
    `malkuth-software/toolchain-cache` under that tag
@@ -90,10 +100,14 @@ with clang 23.1.7:
 
 ## Published and pending
 
-- `llvm-runtimes-23.1.7-rt1`: `llvm-23.1.7-macos14` (recipe
-  `36790e530264b286`), `llvm-23.1.7-linux-x86_64-glibc` (`7534fdc52a6f5276`)
-  and `llvm-23.1.7-linux-aarch64-glibc` (`c14e525fbb5eaffa`), glibc 2.39;
-  pinned in `harness/toolchain.lock`.
+- `llvm-runtimes-23.1.7-rt1`: `llvm-23.1.7-linux-x86_64-glibc`
+  (`7534fdc52a6f5276`) and `llvm-23.1.7-linux-aarch64-glibc`
+  (`c14e525fbb5eaffa`), glibc 2.39, pinned in `harness/toolchain.lock`. Its
+  `llvm-23.1.7-macos14` was built on a Mac (recipe `36790e530264b286`, now the
+  Mac-host recipe's) and is no longer pinned.
+- Pending: the declaration-built `llvm-23.1.7-macos14`, from `runtime-release`
+  on the Linux build host once the gf1 ld64.lld for linux-x64 is published;
+  until it is pinned, `harness-native.yml`'s `runtime` job builds it.
 
 ## The next recipe revision
 

@@ -1,0 +1,10 @@
+# The live-job test image: the real job image with run.sh replaced by the fake runner.
+FROM localhost/gf-ci-runner-cache:24.04
+COPY fake_runner.py /home/runner/actions-runner/fake_runner.py
+USER root
+RUN printf '#!/bin/sh\nexec python3 /home/runner/actions-runner/fake_runner.py "$@"\n' > /home/runner/actions-runner/run.sh \
+ && chmod 0755 /home/runner/actions-runner/run.sh \
+ && git config --system safe.directory '*'
+# (the test's git remote is a host directory, owned by root inside the container)
+USER runner
+ENV GF_JOBS_URL=http://host.containers.internal:8791/jobs

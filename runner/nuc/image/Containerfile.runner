@@ -1,0 +1,27 @@
+# The slim job image plus GitHub's runner, pinned by SHA-256. One container = one job.
+#   podman build -f Containerfile.runner -t localhost/gf-ci-runner:24.04 .
+FROM localhost/gf-ci:24.04
+ARG RUNNER_VERSION=2.339.0
+ARG RUNNER_SHA256=f0838d46be1acab720e7d01fdb60ff7b3b5b6c763c3de9d045aadfcbbb4a1599
+# Left out of the archive, after its checksum is checked: the Alpine build of
+# Node 24 (musl; this is a glibc image), Node's C headers (for native add-ons,
+# which JavaScript actions never build), npm and corepack (the runner runs
+# actions' bundled dist/*.js with node alone) and the change logs.
+RUN mkdir -p /home/runner/actions-runner && cd /home/runner/actions-runner \
+ && curl -fsSL -o r.tgz https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz \
+ && echo "${RUNNER_SHA256}  r.tgz" | sha256sum -c - \
+ && tar xzf r.tgz --exclude='./externals/node24_alpine' --exclude='./externals/node24/include' \
+      --exclude='./externals/node24/lib/node_modules' --exclude='./externals/node24/bin/npm' \
+      --exclude='./externals/node24/bin/npx' --exclude='./externals/node24/bin/corepack' \
+      --exclude='./externals/node24/CHANGELOG.md' --exclude='./externals/node24/README.md' \
+      --exclude='./externals/node24/share' \
+ && rm r.tgz
+# `node` for the jobs that call it directly (gui_forms code-integrity:
+# node tools/test_web_host_files.mjs) is the runner's own Node 24, not a
+# second copy of Node 20 (GitHub's image has Node 20 there; setup-node still
+# gives any job the version it names).
+USER root
+RUN ln -s /home/runner/actions-runner/externals/node24/bin/node /usr/local/bin/node
+USER runner
+WORKDIR /home/runner/actions-runner
+ENTRYPOINT ["./run.sh"]

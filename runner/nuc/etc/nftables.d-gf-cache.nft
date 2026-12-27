@@ -1,0 +1,8 @@
+table inet gf_cache {
+  chain input {
+    type filter hook input priority -10; policy accept;
+    # 8790: the cache server; 2222: the amd64 FreeBSD test host's ssh
+    # (../../freebsd-pi/amd64-vm.sh). Both: the host and its containers only.
+    tcp dport { 8790, 2222 } fib saddr type != local drop
+  }
+}

@@ -1,0 +1,53 @@
+#!/bin/bash
+# The CI user's podman image store lives in RAM (PLAN.md, switch-over rulings:
+# the disk is a rotational SMR drive). /srv/gf-images is a tmpfs and gfci's
+# storage.conf puts graphroot there; the images are kept on disk as one
+# compressed multi-image archive, loaded at boot instead of rebuilt.
+#
+#   gf-images load          load the archive into the store, unless every
+#                           image is already there (gf-image-load.service)
+#   gf-images save          write the archive from the store
+#   gf-images rebuild DIR   build the images from DIR (runner/nuc/image plus
+#                           live/), rewrite the archive, prune dangling images
+#
+# Environment: GF_IMAGE_ARCHIVE (default /var/lib/gf-images/images.tar.zst),
+# GF_PODMAN (a podman command line), GF_IMAGE_PREFIX (default localhost/gf-ci).
+set -euo pipefail
+archive=${GF_IMAGE_ARCHIVE:-/var/lib/gf-images/images.tar.zst}
+podman=(${GF_PODMAN:-podman})
+prefix=${GF_IMAGE_PREFIX:-localhost/gf-ci}
+tags=("$prefix:24.04" "$prefix-runner:24.04" "$prefix-runner-cache:24.04")
+
+have_all() {
+  local tag
+  for tag in "${tags[@]}"; do "${podman[@]}" image exists "$tag" || return 1; done
+}
+
+save() {
+  mkdir -p "$(dirname "$archive")"
+  # One docker-archive for the three tags: their shared layers are stored once.
+  "${podman[@]}" save -q -m "${tags[@]}" | zstd -q -T0 -6 -o "$archive.tmp" -f
+  mv -f "$archive.tmp" "$archive"
+  echo "gf-images: saved ${tags[*]} to $archive ($(du -h "$archive" | cut -f1))"
+}
+
+case "${1:-}" in
+  load)
+    if have_all; then echo "gf-images: already loaded"; exit 0; fi
+    [ -f "$archive" ] || { echo "gf-images: no archive $archive; run bootstrap.sh" >&2; exit 1; }
+    zstd -q -dc "$archive" | "${podman[@]}" load -q
+    have_all
+    echo "gf-images: loaded ${tags[*]} from $archive"
+    ;;
+  save) save ;;
+  rebuild)
+    dir=${2:?gf-images rebuild DIR}
+    cd "$dir"
+    "${podman[@]}" build -q --squash-all -f Containerfile -t "${tags[0]}" . >/dev/null
+    "${podman[@]}" build -q -f Containerfile.runner -t "${tags[1]}" . >/dev/null
+    "${podman[@]}" build -q -f Containerfile.runner-cache -t "${tags[2]}" . >/dev/null
+    save
+    "${podman[@]}" image prune -f >/dev/null
+    ;;
+  *) sed -n '2,16p' "$0" >&2; exit 2 ;;
+esac

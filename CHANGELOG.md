@@ -7,6 +7,64 @@ and new form. Provisional rows there may change without an entry.
 ## Unreleased
 
 ### Breaking changes
+- The macOS ThreadSanitizer runtime variant (`llvm-23.1.7-macos14-tsan`) is
+  declaration-built on the Linux build host:
+  `build_declared_macos_runtimes.py --sanitizer thread --runtimes DIR`, or
+  `macos_cross.py tsan` (harness-native.yml input `macos_tsan_runtime`), so a
+  Mac's TSan runs link bytes the build host made. Its recipe digest changes.
+  Removed: `build_macos_runtimes.py --sanitizer`; the Mac-host recipe builds no
+  variant.
+- The macOS hand-over is schema 2: its description holds `checks`, which the
+  packager writes with the new `handover-check` command and the worker runs
+  on the installed application, carrying their scripts under `checks/`. A
+  schema 1 worker refuses a schema 2 hand-over. Old form: schema 1, no checks.
+  Removed: the `iconutil` stand-in and the harness's `.icns` writer, and
+  `tapeout.py`'s `--trial`, `compare --compiler-cache` and the store's claims.
+- One host builds every tapeout target and every application over them; its
+  cache is the store. The tapeout configuration is schema 2, without
+  `[store]`, `[targets.*] builder` and `[toolchain] native_runtime`; a
+  schema 1 file is refused with what to remove. Removed: `tapeout.py publish`,
+  `prune --store --keep`, the shared store over ssh and rsync
+  (`tapeout_store.Store`, `split_location`), the `apple_sdk` field of an
+  entry's record, the Mac's own tools part, and the Windows-host branches.
+  Old form: each target named a builder, other hosts fetched entries from a
+  store at `host:/path`, and a Mac kept its own tools.
+- `tapeout.py prune [--keep N]` keeps the N newest entries of each part and
+  target (default 3) and nothing else decides. Old form: the cache dropped
+  its least recently used entries beyond `[cache] limit_gib`, which is gone.
+- An application's in-house script (`tapeout_app.main`) with no `--target`
+  builds every platform of the application in turn and fails at the end
+  naming those that failed; `--build` and `--output` need `--target`. Each
+  target ensures its tapeout first, building a missing one. Removed:
+  `tapeout.Options.may_build`. Old form: `--target` defaulted to the host's
+  platform and the build stopped when the tapeout was missing.
+  `docs/tapeout-setup.md` sets up the build host.
+- `tapeout.py key` is removed (it had no caller), and so are the
+  `HARNESS_MACOS_SDK` pass-through into a tapeout's build and
+  `tapeout_store.problems_of`: an entry's record is written from its files and
+  the entry renamed into place whole, so a use reads the record and not every
+  byte, and a directory without a whole record is removed and built again.
+  Each configured clone keeps `refs/tapeout/<commit>` for every commit a build
+  borrows, and `prune --apply` removes those no kept entry was built from;
+  `--keep` is at least 1. Two runs of an application's build for one target
+  from one checkout take turns at `<build folder>.lock`.
+- `tapeout.py compare` is removed: with one host building every target it
+  could only build an entry again where it was built. Two finished programs
+  are still compared with GUI.Forms' `tools/compare_builds.py`.
+- macos-arm64 is built on the Linux build host and run on a Mac (owner
+  ruling, 2026-12-23). `harness-native.yml` refuses a Mac as `runner` for
+  `macos-arm64`: pass the build host (`vars.LINUX_X64_RUNNER`, else
+  `ubuntu-24.04`) and the Mac as the new `mac_runner` (default `macos-15`).
+  The build command builds and records its tests for the Mac
+  (`harness/macos_cross.py job --ctest TREE`, or `record_ctest`) instead of
+  running them, and configures through `HARNESS_MACOS_ROOT`; the new
+  `macos-run` job runs the record there. Old form: the whole build and its
+  tests ran on `macos-15`. The macOS runtime's recipe digest is now the
+  declaration-built runtime's (`toolchain.lock` `[macos_declarations]`), so
+  `llvm-runtimes-23.1.7-rt1`'s macOS asset is no longer pinned; the Mac recipe
+  keeps a digest of its own (`runtime_recipe.MAC_HOST_RECIPE`) for the
+  Mac-host proofs. `runtime-release.yml` lost its `stxlib` input: the lock
+  names the commit.
 - Windows builds no longer use MSYS2 (owner, 2026-12-06).
   `harness/windows_toolchain.json` (schema 2) pins, for each Windows host
   architecture (`x64`, `arm64`), the official release archives of LLVM
@@ -85,6 +143,30 @@ and new form. Provisional rows there may change without an entry.
   `macos-15` image, whose default Xcode may move to 26.
 
 ### Added
+- `harness/tapeout.py`: GUI.Forms, stx and STXlib built once for a target,
+  stored under a key that names what decides the bytes and never the host,
+  and fetched by every other host (`key`, `ensure`, `publish`, `compare`,
+  `status`, `prune`). `harness/tapeout_app.py` builds an application over the
+  stored SDK and fails when a toolkit source was compiled. The local builds'
+  path; CI is unchanged (`docs/adopting.md`, "One tapeout for every
+  application"). A macOS application is compiled from the entry's own
+  declarations on any building host, with no Apple SDK. Each part and target
+  is built in one kept folder on its named builder, which git moves to a new
+  commit and Ninja rebuilds incrementally; the C++ runtime of a macOS or
+  Windows target is an entry of its own, and each entry records how many files
+  its build compiled, from Ninja's logs. The store is a directory reached with
+  ssh and rsync. An application's in-house build folder is kept too.
+- `harness-macos-package.yml` and `harness/macos_worker.py`: Apple's tools
+  sign and wrap a macOS application on a GitHub runner from a finished build.
+  `harness/macos_package.py` writes what is handed over and
+  `harness/macos_release.py` sends it through a draft release and collects
+  the packages.
+- The house rule `HS-function-object` (`claude/rules/house.json`, owner
+  2026-12-13): in STXlib's public headers (`include/stxlib/*.hpp`), every
+  free function of namespace `stxlib` and its nested namespaces other than
+  `detail` is a function object, so STXlib's names win over std's when used
+  unqualified. SushiStyle 0.2.0 reads a rule's new `paths` key, globs
+  relative to the project root that limit which files the rule checks.
 - `[bootstrap] smoke_if_supported`: arguments appended to the smoke command
   only when its script names them. GUI.Forms' project passes `--defer-gates`,
   so the bootstrap smoke build no longer runs GUI.Forms' source gates (CERT

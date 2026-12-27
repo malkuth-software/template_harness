@@ -112,7 +112,38 @@ and Linux, lld of the same release. It writes `identity`, `version`,
 
 ### `harness/build_macos_runtimes.py`
 
-`--work DIR --prefix DIR` (required), `--jobs N` (default 4).
+`--work DIR --prefix DIR` (required), `--jobs N` (default 4). On a Mac, for
+the Mac-host proofs only (`runtime_recipe.MAC_HOST_RECIPE`); no sanitized
+variant.
+
+### `harness/build_declared_macos_runtimes.py`
+
+`--stxlib DIR --prefix DIR --work DIR` (required), `--llvm-bin DIR` (default:
+one made from clang on `PATH` and `pinned_lld.py path --host linux-x64`),
+`--key TEXT` (recorded in the stamp), `--jobs N` (default 4). On Linux: STXlib's
+`tools/macos_runtimes/build_runtimes.sh` against its generated declarations,
+then the notices, `macos-cross-stamp.json` and `runtime-manifest.json`.
+`--sanitizer thread --runtimes DIR`: the ThreadSanitizer variant instead, from
+the plain declaration-built runtime at `DIR` (same STXlib commit): libc++,
+libc++abi and libunwind built again through STXlib's
+`cmake/macos-from-linux.cmake` with `runtime_recipe.DECLARED_VARIANT_OPTIONS`
+and `LLVM_USE_SANITIZER=Thread`, beside `DIR`'s builtins and sanitizer dylibs;
+the stamp records the sanitizer.
+
+### `harness/macos_cross.py`
+
+`stxlib --into DIR` (STXlib at `toolchain.lock`'s `[macos_declarations]`
+commit), `prepare --runtime DIR [--github-env]` (STXlib, the programs with the
+gf1 ld64.lld, the fixed root `/tmp/macos-nuc/src`, an empty job record in
+`.ci/mac-job`; `DIR` must be a declaration-built runtime of the same commit),
+`tsan --runtime DIR [--github-env] [--jobs N]` (after `prepare`: the
+ThreadSanitizer variant at `.build/sanitizer-runtimes/<DIR's name>-tsan`, kept
+while its stamp names its recipe digest, packed for the Mac, and
+`GUI_FORMS_TSAN_LLVM_RUNTIME`; harness-native.yml's `macos_tsan_runtime`),
+`job [--ctest TREE]... [--pack PATH]...` (appends to `HARNESS_MAC_JOB`),
+`link`, `pack --out FILE [--list FILE] [PATH...]` (no `.o`, `.a`, `.obj` or
+Ninja logs), `run --job FILE` (on the Mac; a step whose program compiles or
+builds is refused). Exit 0 done, 1 a refusal or failed step.
 
 ### `harness/build_linux_runtimes.py`
 
@@ -145,6 +176,33 @@ With `ci-commands`, give one of `--compile-commands FILE`,
 `--stx-include DIR` (repeatable), `--test-cache DIR` and `--map REGEX=LOCAL` (repeatable).
 Compiles the Windows sources with `-fsyntax-only` on a Mac; exit 0 no findings,
 1 a file on its own CI line failed (files on borrowed lines are advisory), 2 setup error ([The Windows syntax check](windows-syntax-check.md)).
+
+### `harness/tapeout.py`
+
+GUI.Forms, stx and STXlib built once for a target on the host that builds
+every target, and inherited by every application built there ([One tapeout
+for every application](adopting.md#one-tapeout-for-every-application)).
+Commands: `ensure`, `status` and
+`prune [--keep N] [--apply]`, with `--target`,
+`--part sdk|tools|runtime` and `--app DIR`. It prints its answer on standard output and progress on
+standard error, and exits with 1 on any error.
+
+### `harness/macos_release.py`
+
+`send` or `collect`, with `--dist DIR`, `--repository OWNER/NAME`, `--tag T`,
+`--start-within MINUTES` and `--finish-within MINUTES` (30 each): hands the
+macOS applications of an in-house build to the packaging runner through a
+draft release and brings the packages back. Exit 1 on an error, 3 when the
+runner has not come or not finished in time.
+
+### `harness/macos_worker.py`
+
+`assemble --archive FILE --sha256 DIGEST --output DIR [--no-install]`, on a
+Mac: checks a hand-over, signs the application with Apple's `codesign`, makes
+its zip and installer package, installs and starts it, and runs the
+packager's `handover-check` checks on it. Installing refuses to
+run outside GitHub Actions. `harness/macos_package.py` writes the hand-over;
+`tapeout_app.py` runs it.
 
 ### `harness/lockstep.py`
 

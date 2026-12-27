@@ -1,0 +1,12 @@
+# gfci user unit: load the CI images into the RAM store at boot (gf-images).
+[Unit]
+Description=GUI.Forms CI images: load from the archive into the RAM store
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/gf-images load
+TimeoutStartSec=15min
+
+[Install]
+WantedBy=default.target

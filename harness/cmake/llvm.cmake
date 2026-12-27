@@ -1,6 +1,7 @@
 # Pass to the provider AND consumer: -DCMAKE_TOOLCHAIN_FILE=.../llvm.cmake.
 # CC/CXX names intentionally match ccache's content-checked compiler identity.
-# On macOS and Linux the libc++ runtime prefix comes from <prefix>_LLVM_RUNTIME,
+# On macOS and Linux the libc++ runtime prefix comes from <prefix>_LLVM_RUNTIME
+# (a FreeBSD target uses its sysroot's own libc++, llvm-freebsd-target.cmake),
 # where <prefix> is the environment's HARNESS_ENV_PREFIX (the project file's
 # env_prefix: GUI_FORMS_LLVM_RUNTIME for GUI.Forms), else HARNESS_LLVM_RUNTIME.
 # An environment variable, not a cache entry, so try_compile sees it too.
@@ -88,7 +89,34 @@ if(NOT DEFINED CMAKE_PROJECT_INCLUDE)
     set(CMAKE_PROJECT_INCLUDE "${CMAKE_CURRENT_LIST_DIR}/llvm-check-linker.cmake")
 endif()
 
-if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
+if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
+    # A Haiku target (llvm-haiku-x64.cmake): the C++ runtime is the
+    # system's own, libstdc++ from Haiku's gcc package, which libbe and the
+    # other kits are built against; no harness runtime is read. Shared, as
+    # Haiku links it.
+    # Haiku links every program as a shared object (clang's Haiku driver
+    # passes -shared for an executable), so every object, an executable's
+    # too, is compiled -fPIC (and a position-independent target's -fPIE is
+    # -fPIC there: template_harness harness/cmake/llvm-haiku-rules.cmake).
+    set(CMAKE_C_FLAGS_INIT "-fPIC")
+    set(CMAKE_CXX_FLAGS_INIT "-fPIC -stdlib=libstdc++")
+    set(_harness_link "${_harness_use_lld}")
+    set(HARNESS_STATIC_CXX_RUNTIME OFF CACHE BOOL "The C++ runtime is linked statically (harness/cmake/llvm.cmake)" FORCE)
+    set(CMAKE_EXE_LINKER_FLAGS_INIT "${_harness_link}")
+    set(CMAKE_SHARED_LINKER_FLAGS_INIT "${_harness_link}")
+    set(CMAKE_MODULE_LINKER_FLAGS_INIT "${_harness_link}")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+    # A FreeBSD target (llvm-freebsd-target.cmake), from any host: the C++
+    # runtime is the FreeBSD system's own, libc++ over libcxxrt in the
+    # sysroot, which every FreeBSD has in /usr/lib and /lib; no harness
+    # runtime is read. Shared, as the base links it.
+    set(CMAKE_CXX_FLAGS_INIT "-stdlib=libc++")
+    set(_harness_link "${_harness_use_lld}")
+    set(HARNESS_STATIC_CXX_RUNTIME OFF CACHE BOOL "The C++ runtime is linked statically (harness/cmake/llvm.cmake)" FORCE)
+    set(CMAKE_EXE_LINKER_FLAGS_INIT "${_harness_link}")
+    set(CMAKE_SHARED_LINKER_FLAGS_INIT "${_harness_link}")
+    set(CMAKE_MODULE_LINKER_FLAGS_INIT "${_harness_link}")
+elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     # The SDK is pinned to macOS 15 (owner ruling, 2026-12-04): the newest
     # SDK (26 on a current Xcode) gives apps the macOS 26 window design.
     # llvm-macos-sdk.cmake takes the newest MacOSX15.x.sdk in the Command
@@ -195,6 +223,24 @@ elseif(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux")
     set(CMAKE_EXE_LINKER_FLAGS_INIT "${_harness_link}")
     set(CMAKE_SHARED_LINKER_FLAGS_INIT "${_harness_link}")
     set(CMAKE_MODULE_LINKER_FLAGS_INIT "${_harness_link}")
+endif()
+# LLVM 23's post-register-allocation machine sinking can move a copy into a
+# landing pad, over the exception pointer, and the catch then crashes
+# (llvm/llvm-project#224802, fixed in LLVM 24 and in our gf2 package). A
+# compiler without the fix compiles C++ without that pass; flags given on
+# the command line, or cached by an older tree, get the switch once. Windows'
+# C++ ABI has no landing pads.
+if(NOT _harness_in_try_compile AND NOT CMAKE_SYSTEM_NAME STREQUAL "Windows" AND NOT CMAKE_HOST_WIN32)
+    execute_process(COMMAND "${_harness_clangxx}" --version OUTPUT_VARIABLE _harness_clang_version ERROR_QUIET)
+    if(_harness_clang_version MATCHES "clang version 23\\." AND NOT _harness_clang_version MATCHES "^gf([2-9]|[1-9][0-9]+) ")
+        foreach(_harness_variable IN ITEMS CMAKE_CXX_FLAGS CMAKE_OBJCXX_FLAGS)
+            string(APPEND ${_harness_variable}_INIT " -mllvm -disable-postra-machine-sink")
+            if(DEFINED CACHE{${_harness_variable}} AND NOT "$CACHE{${_harness_variable}}" MATCHES "-disable-postra-machine-sink")
+                set(${_harness_variable} "$CACHE{${_harness_variable}} -mllvm -disable-postra-machine-sink" CACHE STRING
+                    "Flags without post-RA machine sinking (llvm.cmake)" FORCE)
+            endif()
+        endforeach()
+    endif()
 endif()
 # A link variable given on the command line (or cached by a tree configured
 # before lld was pinned) replaces the _INIT flags above: it gets the lld

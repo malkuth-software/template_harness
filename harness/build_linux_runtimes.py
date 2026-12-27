@@ -9,6 +9,12 @@ visibility), so it exports none of their symbols. A consumer links them
 instead of its distribution's archives: the runtime is then the same on every
 Linux. The distribution's clang only compiles them (the bootstrap compiler).
 
+--sanitizer thread builds the ThreadSanitizer variant (runtime_recipe.py:
+libc++ and libc++abi instrumented, so TSan sees libc++abi's static guards)
+into its own build directory; give it its own --prefix, outside
+.build/toolchain/, by convention
+.build/sanitizer-runtimes/llvm-<version>-linux-<arch>-<libc>-tsan.
+
 The configuration is runtime_recipe.py's (linux_options), which also names
 the runtime's recipe digest; a change to what this script installs beyond
 those options raises runtime_recipe.RECIPE_REVISION.
@@ -30,11 +36,12 @@ def run(arguments: list[str]) -> None:
     subprocess.run(arguments, check=True)
 
 
-def configure_arguments(source: Path, build: Path, prefix: Path, library: str) -> list[str]:
+def configure_arguments(source: Path, build: Path, prefix: Path, library: str,
+                        sanitizer: str | None = None) -> list[str]:
     """The runtimes build's configuration: runtime_recipe.py's options (static, position independent,
-    hermetic) with this build's paths."""
+    hermetic, and the sanitizer's for a sanitized variant) with this build's paths."""
     arguments: list[str] = ['cmake', '-S', str(source / 'runtimes'), '-B', str(build),
-                            '-DCMAKE_INSTALL_PREFIX=' + str(prefix)] + runtime_recipe.linux_options(library)
+                            '-DCMAKE_INSTALL_PREFIX=' + str(prefix)] + runtime_recipe.linux_options(library, sanitizer)
     return arguments
 
 
@@ -44,6 +51,8 @@ def main() -> None:
     parser.add_argument('--prefix', type=Path, required=True)
     parser.add_argument('--libc', choices=C_LIBRARIES, default=None)
     parser.add_argument('--jobs', type=int, default=4)
+    parser.add_argument('--sanitizer', choices=tuple(runtime_recipe.SANITIZERS), default=None,
+                        help='build the sanitized variant (runtime_recipe.py) instead of the plain runtime')
     args: argparse.Namespace = parser.parse_args()
     library: str = args.libc if args.libc is not None else c_library()
     if library != c_library():
@@ -70,8 +79,9 @@ def main() -> None:
             entries.append(source.name + '/' + component)
     if len(entries) > 5:
         run(entries)
-    build: Path = work / ('build-linux-' + library)
-    run(configure_arguments(source, build, prefix, library))
+    suffix: str = '' if args.sanitizer is None else '-' + args.sanitizer
+    build: Path = work / ('build-linux-' + library + suffix)
+    run(configure_arguments(source, build, prefix, library, args.sanitizer))
     run(['cmake', '--build', str(build), '--parallel', str(args.jobs)])
     run(['cmake', '--install', str(build)])
     licenses: Path = prefix / 'share/licenses/llvm-runtimes'

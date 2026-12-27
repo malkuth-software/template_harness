@@ -211,7 +211,7 @@ class LockstepTests(unittest.TestCase):
             (seed / 'third_party' / 'harfbuzz' / 'hb.h').write_text('// hb\n', encoding='utf-8')
             fixture: Fixture = Fixture(Path(directory))
             lines: list[str] = fixture.run('init', str(seed))
-            self.assertEqual(lines[-1], 'unseeded=freetype,libunibreak,miniaudio')
+            self.assertEqual(lines[-1], 'unseeded=freetype,libunibreak')
             self.assertTrue((fixture.layout.source / 'third_party' / 'harfbuzz' / 'hb.h').is_file())
             self.assertEqual(fixture.run('init')[1], 'commit=' + fixture.first)
             other: Fixture = Fixture(Path(directory) / 'other')

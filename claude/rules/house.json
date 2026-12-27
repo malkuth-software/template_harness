@@ -272,6 +272,26 @@
         "fail": "fixtures/HS-switch-enum-coverage.fail.cpp",
         "pass": "fixtures/HS-switch-enum-coverage.pass.cpp"
       }
+    },
+    {
+      "id": "HS-function-object",
+      "severity": "error",
+      "section": "11",
+      "house_style": {
+        "section": "11",
+        "title": "C++ spelling",
+        "entry": "Fix the language mode and permitted subset",
+        "rule": "Fix the language mode and permitted subset. In STXlib, which extends this section in docs/CODE_STYLE_APPENDIX.md A5, public functions are function objects, so STXlib's names win over std's when used unqualified.",
+    "source": "stxlib docs/CODE_STYLE_APPENDIX.md A5"
+      },
+      "tier": "clang",
+      "paths": ["include/stxlib/*.hpp"],
+      "matcher": "functionDecl(hasDeclContext(namespaceDecl(matchesName(\"^::stxlib(::|$)\"), unless(matchesName(\"::detail(::|$)\")), unless(isAnonymous()))), unless(cxxMethodDecl()), unless(isImplicit()), unless(hasAncestor(cxxRecordDecl())), unless(matchesName(\"::operator\")), unless(isTemplateInstantiation()), unless(isExternC()))",
+      "message": "a public STXlib function is a function object: `struct f_t final { R operator()(...) const; }; inline constexpr f_t f{};` (all overloads in one struct; members, operators and friends excepted). Lookup that finds an object does no argument-dependent lookup, so std's overloads never compete.",
+      "fixtures": {
+        "fail": "fixtures/HS-function-object.fail.cpp",
+        "pass": "fixtures/HS-function-object.pass.cpp"
+      }
     }
   ]
 }

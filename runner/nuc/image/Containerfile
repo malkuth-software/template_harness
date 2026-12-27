@@ -1,0 +1,139 @@
+# GUI.Forms CI job image, slim (README.md, "The job image"): ubuntu:24.04
+# (glibc 2.39, as GitHub's runners) with only what the NUC-routed jobs run. No toolchain: the job
+# mounts the toolchain volume read-only at /opt/gf-toolchain
+# (toolchain-volume.sh), and /usr/lib/llvm-23 names it.
+#
+#   podman build --squash-all -f Containerfile -t localhost/gf-ci:24.04 .
+# (--squash-all: one layer, so the ubuntu:24.04 files apt upgrades or the
+# cleanup deletes are not kept underneath.)
+
+# --- CMake 3.31, as GitHub's ubuntu-24.04 image has it: Kitware's own release,
+# pinned by SHA-256, repackaged as the Debian package "cmake" (3.31.10-0gf1),
+# so a job's `apt-get install cmake` finds it installed and apt never adds
+# Ubuntu's 3.28 beside it. Kept: cmake, ctest, cpack and the modules; left
+# out: cmake-gui, ccmake, the HTML help and man pages.
+FROM docker.io/library/ubuntu:24.04 AS cmake-deb
+ARG CMAKE_VERSION=3.31.10
+ARG CMAKE_SHA256=3cb3dd247b6a1de2d0f4b20c6fd4326c9024e894cebc9dc8699758887e566ca7
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+ && curl -fsSL -o /tmp/cmake.tgz https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/cmake-${CMAKE_VERSION}-linux-x86_64.tar.gz \
+ && echo "${CMAKE_SHA256}  /tmp/cmake.tgz" | sha256sum -c - \
+ && mkdir -p /src /pkg/usr/bin /pkg/usr/share /pkg/DEBIAN && tar -xzf /tmp/cmake.tgz -C /src --strip-components=1 \
+ && cp /src/bin/cmake /src/bin/ctest /src/bin/cpack /pkg/usr/bin/ \
+ && cp -a /src/share/cmake-3.31 /pkg/usr/share/ && rm -rf /pkg/usr/share/cmake-3.31/Help \
+ && cp -a /src/share/aclocal /pkg/usr/share/ \
+ && mkdir -p /pkg/usr/share/doc/cmake && cp "$(find /src -name Copyright.txt | head -1)" /pkg/usr/share/doc/cmake/copyright \
+ && printf '%s\n' 'Package: cmake' "Version: ${CMAKE_VERSION}-0gf1" 'Architecture: amd64' \
+      'Maintainer: GUI.Forms CI <ci@localhost>' 'Depends: libc6 (>= 2.17)' 'Provides: cmake-data' \
+      'Section: devel' 'Priority: optional' \
+      "Description: CMake ${CMAKE_VERSION}, Kitware's release binary" \
+      ' Repackaged unchanged (programs and modules) for the GUI.Forms CI image.' > /pkg/DEBIAN/control \
+ && dpkg-deb --root-owner-group -Zxz --build /pkg /cmake.deb
+
+# --- en_US.UTF-8, compiled here, so the image carries the compiled locale and
+# not the locales package with every locale's source (C.UTF-8 is glibc's own).
+FROM docker.io/library/ubuntu:24.04 AS locale
+RUN apt-get update && apt-get install -y --no-install-recommends locales \
+ && localedef --no-archive -i en_US -c -f UTF-8 -A /usr/share/locale/locale.alias en_US.UTF-8
+
+FROM docker.io/library/ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
+COPY dpkg-slim.cfg /etc/dpkg/dpkg.cfg.d/90-gf-slim
+COPY apt-slim.conf /etc/apt/apt.conf.d/90-gf-slim
+COPY make-stubs.sh /usr/local/lib/gf-slim/make-stubs.sh
+COPY --from=locale /usr/lib/locale/en_US.utf8 /usr/lib/locale/en_US.utf8
+# Packages, by why:
+#   job plumbing    ca-certificates curl git jq sudo unzip xz-utils zstd rsync gh
+#   build tools     ninja-build ccache pkgconf meson nasm python3 python-is-python3
+#                   (meson, nasm, ninja-build: workflows install them without apt-get update)
+#   C library       libc6-dev: glibc 2.39 headers and crt objects (no gcc: the volume's clang
+#                   links with lld and the volume's libgcc and libstdc++ pieces); libatomic1,
+#                   which LLVM's shared libc++ needs (GitHub's image has it with GCC)
+#   GUI.Forms       X11/xcb, Wayland, xkbcommon, ATK/AT-SPI, GLib, fontconfig/FreeType, Vorbis
+#   build deps      development packages, as in the current image
+#   test displays   xvfb xauth weston xwayland xcompmgr xdg-utils dbus at-spi2-core python3-gi
+#                   gir1.2-atspi-2.0 (gui_forms' toolkit profile, preinstalled so its
+#                   apt-get install is a no-op); dbus-x11 is the session bus provider, so
+#                   apt does not choose dbus-user-session, which brings systemd
+#   runner          libicu74 (.NET; also pulled by libxml2), libkrb5-3, liblttng-ust1t64
+#   test hosts      openssh-client: the FreeBSD test hosts (the Pi 4, the amd64 VM) run
+#                   what a job copies to them over ssh (../freebsd-pi/run-job.sh)
+# Hardware a panel elsewhere needs comes in with weston and xwayland and stays:
+# Mesa's DRI/Gallium drivers (libgl1-mesa-dri, mesa-libgallium, libllvm20),
+# libgbm1, EGL/GLX, libdrm and its per-GPU libraries, libinput with its udev
+# rules and quirks, libevdev, libmtdev, libwacom's tablet data, libseat1,
+# libudev1, xkb-data.
+#
+# Stubbed (make-stubs.sh): the libraries only weston's remote-desktop and
+# screen-sharing back ends link (VNC, RDP, PipeWire, GStreamer remoting), and
+# the GObject-introspection XML only g-ir-compiler reads. Each stub is an empty package of the archive's
+# own version, so apt counts the dependency met; what it removes is FFmpeg,
+# FreeRDP, GStreamer, PipeWire and their codecs (about 230 MB).
+# The last rm drops the service registration the base image and the packages
+# brought (dpkg-slim.cfg stops new files): systemd units and timers, wants
+# links, init scripts, cron jobs, logrotate. /tmp/.X11-unix and /tmp/.ICE-unix
+# are what systemd-tmpfiles makes on a booted system (Xwayland under weston
+# refuses to start without the first).
+# The CMake package is bind-mounted from its stage, so no layer keeps the .deb.
+RUN --mount=type=bind,from=cmake-deb,source=/cmake.deb,target=/tmp/cmake.deb \
+    apt-get update \
+ && sh /usr/local/lib/gf-slim/make-stubs.sh \
+      libneatvnc0 libfreerdp2-2t64 libfreerdp-server2-2t64 libwinpr2-2t64 \
+      libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 libpipewire-0.3-0t64 \
+      gir1.2-glib-2.0-dev gir1.2-freedesktop-dev \
+ && apt-get install -y \
+      /tmp/cmake.deb \
+      ca-certificates curl git jq sudo unzip xz-utils zstd rsync gh \
+      ninja-build ccache pkgconf meson nasm python3 python-is-python3 \
+      libc6-dev libatomic1 \
+      libx11-dev libx11-xcb-dev libxcb1-dev libxcb-present-dev libxcb-randr0-dev libxcb-xinput-dev \
+      libxcb-xfixes0-dev libxext-dev libxrandr-dev libxi-dev libxcursor-dev libxfixes-dev libxrender-dev \
+      libxkbcommon-x11-dev libxkbcommon-dev libwayland-dev wayland-protocols \
+      libatk1.0-dev libatk-bridge2.0-dev libglib2.0-dev libfontconfig-dev libfreetype-dev \
+      libogg-dev libvorbis-dev generate-ninja \
+      xvfb xauth weston xwayland xcompmgr xdg-utils dbus dbus-x11 at-spi2-core python3-gi gir1.2-atspi-2.0 \
+      libgl1-mesa-dri libegl-mesa0 libgbm1 libinput10 libinput-bin libudev1 \
+      libicu74 libkrb5-3 zlib1g liblttng-ust1t64 openssh-client \
+ && apt-get autoremove -y \
+ && apt-get clean \
+ && rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /var/cache/debconf/*-old /var/lib/dpkg/*-old \
+      /var/log/* /root/.cache \
+ && find /tmp -mindepth 1 -maxdepth 1 ! -name cmake.deb -exec rm -rf {} + \
+ && rm -rf /usr/lib/systemd/system/* /usr/lib/systemd/user/* /etc/systemd/system/* /etc/systemd/user/* \
+      /etc/init.d/* /etc/rc?.d /etc/cron.* /etc/logrotate.d /etc/logrotate.conf /etc/xdg/autostart \
+      /etc/update-motd.d /usr/share/doc/*/changelog* \
+ && mkdir -m 1777 /tmp/.X11-unix /tmp/.ICE-unix \
+ && locale -a
+# The toolchain volume: clang 23 and the binutils names, before the system's.
+# /usr/lib/llvm-23 and the -23 programs are what linux_llvm.py install makes;
+# a job's install points them at its own prefix, which is the same files when
+# HARNESS_TOOLCHAIN_CACHE is the volume's llvm/. LLVM's shared libc++,
+# libc++abi and libunwind (for programs built with plain -stdlib=libc++, as
+# STXlib's Linux legs are) are linked into the loader's default directory,
+# where ld.so finds them without ld.so.cache, as apt.llvm.org's libc++1
+# package puts them; they resolve once the volume is mounted. So does GCC 13's
+# install directory and libstdc++'s headers, which clang finds there by itself
+# (crt objects, libgcc, libstdc++ for plain clang++, as on GitHub's image),
+# with no compiler installed: the volume's gcc/ holds those pieces only. clang
+# links through `ld` on PATH, the volume's bin/ld -> ld.lld (and its own
+# clang.cfg says -fuse-ld=lld).
+RUN ln -s /opt/gf-toolchain/llvm-23 /usr/lib/llvm-23 \
+ && for program in clang clang-23 clang++ clang-cpp clang-cl clang-tidy run-clang-tidy clang-apply-replacements \
+      clang-format clang-scan-deps lld ld.lld ld64.lld lld-link wasm-ld llvm-ar llvm-ranlib llvm-lib llvm-dlltool \
+      llvm-nm llvm-objdump llvm-objcopy llvm-strip llvm-readobj llvm-readelf llvm-symbolizer llvm-config \
+      llvm-profdata llvm-cov llvm-dwarfdump llvm-cxxfilt llvm-link llvm-rc; do \
+      ln -s /usr/lib/llvm-23/bin/$program /usr/local/bin/$program-23; done \
+ && for library in libc++.so.1 libc++abi.so.1 libunwind.so.1; do \
+      ln -s /usr/lib/llvm-23/lib/x86_64-unknown-linux-gnu/$library /usr/lib/x86_64-linux-gnu/$library; done \
+ && mkdir -p /usr/lib/gcc/x86_64-linux-gnu /usr/include/c++ /usr/include/x86_64-linux-gnu/c++ \
+ && ln -s /opt/gf-toolchain/gcc/x86_64-linux-gnu/usr/lib/gcc/x86_64-linux-gnu/13 /usr/lib/gcc/x86_64-linux-gnu/13 \
+ && ln -s /opt/gf-toolchain/gcc/x86_64-linux-gnu/usr/include/c++/13 /usr/include/c++/13 \
+ && ln -s /opt/gf-toolchain/gcc/x86_64-linux-gnu/usr/include/x86_64-linux-gnu/c++/13 /usr/include/x86_64-linux-gnu/c++/13
+ENV PATH=/usr/lib/llvm-23/bin:/opt/gf-toolchain/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    GF_TOOLCHAIN=/opt/gf-toolchain
+RUN useradd -m -s /bin/bash runner && echo "runner ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/runner \
+ && mkdir -p /opt/hostedtoolcache && chown runner:runner /opt/hostedtoolcache
+# GitHub's tool-cache path, so setup-python's interpreters load without LD_LIBRARY_PATH.
+ENV RUNNER_TOOL_CACHE=/opt/hostedtoolcache AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache
+USER runner
+WORKDIR /home/runner

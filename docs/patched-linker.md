@@ -59,6 +59,14 @@ LLVM 23.1.7 itself.
 - `harness/toolchain.lock` `[lld]` records the repository, the tag, the
   asset's name and SHA-256, the path of `ld64.lld` inside the asset (empty
   when the asset is the program itself), and the program's SHA-256.
+- A host that links for macOS from elsewhere has a table of its own with the
+  same fields, `[lld_host."<host>"]`, and `pinned_lld.py --host <host>` reads
+  it. `linux-x64` is the linker of the NUC's macOS cross builds (the NUC
+  builds every macOS target in CI, owner ruling 2026-12-23). The integrator
+  builds it on the NUC with toolchain-cache's `llvm/23.1.7/lld/build.sh
+  linux-x64`, the same five patches, and publishes it under the same tag.
+  While its table holds placeholders, every cross build fails; none links
+  with a stock `ld64.lld`.
 - `harness/pinned_lld.py path` does the following:
   - downloads the asset and `SHA256SUMS` with `gh release download` when
     `gh` is installed and can. Otherwise it downloads them over plain HTTPS

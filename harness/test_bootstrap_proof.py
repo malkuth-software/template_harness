@@ -122,7 +122,7 @@ class LogTests(unittest.TestCase):
         self.assertEqual(again('windows-x64', repeated), ([], []))
 
     def test_a_project_without_caches_satisfies_both_runs(self) -> None:
-        # bootstrap.py's line for a project with no ci.cache_asset_prefix (SwiftEdit, File Manager).
+        # bootstrap.py's line for a project with no ci.cache_asset_prefix (SwiftEdit).
         skipped: str = 'Cache restore skipped (the project publishes no compiler caches: no ci.cache_asset_prefix)'
         first: tuple[str, ...] = replaced(FIRST_WINDOWS_LOG, 'Restored the cache', skipped)
         self.assertEqual(bootstrap_proof.first_failures(list(first), 'windows-x64', NOTES_BRANCH, True), [])
@@ -358,7 +358,7 @@ class MatrixTests(unittest.TestCase):
 
     def test_linux_waits_for_a_lock_whose_harness_installs_the_projects_profile(self) -> None:
         reference: project.Project = project.load(harness_testing.REFERENCE_PROJECT)
-        native: project.Project = dataclasses.replace(reference, name='file_manager', repository='owner/fm',
+        native: project.Project = dataclasses.replace(reference, name='swiftedit', repository='owner/se',
                                                       linux_packages={'native': ('cmake',)})
         linux: bootstrap_proof.Host = bootstrap_proof.HOSTS[2]
         old: str = 'a' * 40
@@ -366,12 +366,12 @@ class MatrixTests(unittest.TestCase):
         unlocked: FakeGitHub = FakeGitHub(set(), set())
         self.assertIsNone(bootstrap_proof.host_readiness(native, linux, unlocked))
         lock_text: str = '[harness]\nrepository = "malkuth-software/template_harness"\ncommit = "' + old + '"\n'
-        pinned_old: FakeGitHub = FakeGitHub(set(), set(), {'owner/fm:main:harness.lock': lock_text})
+        pinned_old: FakeGitHub = FakeGitHub(set(), set(), {'owner/se:main:harness.lock': lock_text})
         self.assertEqual(bootstrap_proof.host_readiness(native, linux, pinned_old),
                          'its harness.lock pins the harness at aaaaaaaaaaaa, whose restore_local names the toolkit '
-                         'profile for every project; file_manager needs "native", so its lock must move past '
+                         'profile for every project; swiftedit needs "native", so its lock must move past '
                          + bootstrap_proof.PROFILE_CHOICE_COMMIT[:12])
-        pinned_new: FakeGitHub = FakeGitHub(set(), set(), {'owner/fm:main:harness.lock': lock_text.replace(old, new)},
+        pinned_new: FakeGitHub = FakeGitHub(set(), set(), {'owner/se:main:harness.lock': lock_text.replace(old, new)},
                                             {new})
         self.assertIsNone(bootstrap_proof.host_readiness(native, linux, pinned_new))
         self.assertIsNone(bootstrap_proof.host_readiness(native, bootstrap_proof.HOSTS[0], pinned_old))
@@ -532,7 +532,7 @@ class RepetitionTests(unittest.TestCase):
 
     def test_the_bootstrap_inputs_are_the_bootstrap_paths(self) -> None:
         inputs: list[str] = ['bootstrap.sh', 'bootstrap.ps1', 'harness/bootstrap.py', 'harness/restore_local.py',
-                             'harness/lock.py', 'harness/windows_toolchain.json', 'projects/file_manager.toml',
+                             'harness/lock.py', 'harness/windows_toolchain.json', 'projects/swiftedit.toml',
                              '.github/workflows/bootstrap.yml', '.github/scripts/proof_step.sh',
                              'harness/install_linux_ci_packages.sh', 'harness/macos_runtime_manifest.py']
         others: list[str] = ['harness/check_state_machines.py', 'harness/test_bootstrap.py', 'docs/workflow.md',
@@ -602,7 +602,7 @@ class RepetitionTests(unittest.TestCase):
                                                  '.github/workflows/bootstrap.yml'))
 
     def test_a_failed_lookup_runs_the_job(self) -> None:
-        entry: dict[str, str] = {'project': 'file_manager', 'runner': 'macos-15', 'platform': 'macos-arm64'}
+        entry: dict[str, str] = {'project': 'swiftedit', 'runner': 'macos-15', 'platform': 'macos-arm64'}
         remaining: list[dict[str, str]]
         passed: list[str]
         with mock.patch.object(bootstrap_proof.ci_main_coverage, 'covering_receipt',
@@ -678,7 +678,7 @@ class RepetitionTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         out: Path = Path(directory.name) / 'receipt'
         github_output: Path = Path(directory.name) / 'github_output'
-        arguments: argparse.Namespace = argparse.Namespace(project='file_manager', platform='linux-x64',
+        arguments: argparse.Namespace = argparse.Namespace(project='swiftedit', platform='linux-x64',
                                                            source=Path('.'), out=out, run_id='31')
         fields: dict[str, str] = {'%T': 't' * 40, '%H': 'h' * 40}
         with mock.patch.object(bootstrap_proof.ci_tree_receipt, 'git_field', side_effect=fields.get):
@@ -687,6 +687,6 @@ class RepetitionTests(unittest.TestCase):
                     self.assertEqual(bootstrap_proof.write_receipt(arguments), 0)
         receipt: dict[str, object] = json.loads((out / 'receipt.json').read_text(encoding='utf-8'))
         self.assertEqual(receipt, bootstrap_proof.ci_tree_receipt.receipt_for(
-            'bootstrap-file_manager-linux-x64', 't' * 40, 'h' * 40, '31', 'everything'))
+            'bootstrap-swiftedit-linux-x64', 't' * 40, 'h' * 40, '31', 'everything'))
         self.assertEqual(github_output.read_text(encoding='utf-8'),
-                         'artifact=bootstrap-receipt-file_manager-linux-x64-' + 't' * 40 + '\n')
+                         'artifact=bootstrap-receipt-swiftedit-linux-x64-' + 't' * 40 + '\n')

@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.25)
+project(demo CXX)
+enable_testing()
+add_library(parts STATIC a.cpp b.cpp c.cpp)
+add_executable(demo main.cpp)
+target_link_libraries(demo PRIVATE parts)
+add_test(NAME demo COMMAND demo)

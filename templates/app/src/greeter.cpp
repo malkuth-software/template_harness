@@ -8,12 +8,12 @@
 namespace {{namespace}} {
 
 Greeter::Greeter()
-    : root(gui_forms::make_control<gui_forms::Panel>(gui_forms::StableId("{{app}}.root"))),
-      greeting(gui_forms::make_control<gui_forms::Label>(gui_forms::StableId("{{app}}.greeting"),
+    : root(gui_forms::make_control<gui_forms::Panel>(gui_forms::StableId("{{build_name}}.root"))),
+      greeting(gui_forms::make_control<gui_forms::Label>(gui_forms::StableId("{{build_name}}.greeting"),
                                                          "Type a name, then press Greet.")),
-      name(gui_forms::make_control<gui_forms::TextBox>(gui_forms::StableId("{{app}}.name"))),
-      greet(gui_forms::make_control<gui_forms::Button>(gui_forms::StableId("{{app}}.greet"), "Greet")),
-      greeted(gui_forms::make_control<gui_forms::ListBox>(gui_forms::StableId("{{app}}.greeted"))) {
+      name(gui_forms::make_control<gui_forms::TextBox>(gui_forms::StableId("{{build_name}}.name"))),
+      greet(gui_forms::make_control<gui_forms::Button>(gui_forms::StableId("{{build_name}}.greet"), "Greet")),
+      greeted(gui_forms::make_control<gui_forms::ListBox>(gui_forms::StableId("{{build_name}}.greeted"))) {
     // One column, top to bottom, in logical units of the 420 by 360 window.
     (*greeting).set_bounds({20.0, 20.0, 380.0, 28.0});
     (*name).set_bounds({20.0, 60.0, 260.0, 30.0});

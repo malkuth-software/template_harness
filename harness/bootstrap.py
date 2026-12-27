@@ -184,8 +184,8 @@ def sync_clone(plan: Plan, url: str, checkout: Path, branch: str | None, what: s
 
 
 def sync_submodules(plan: Plan, checkout: Path, settled: bool) -> None:
-    """Checks the product's submodules out at the commits it records (File Manager's gui_forms/ and
-    backend/), after a clone or a fast-forward (settled). A checkout left as it is keeps its submodules
+    """Checks the product's submodules out at the commits it records (a root product's gui_forms/, for
+    example), after a clone or a fast-forward (settled). A checkout left as it is keeps its submodules
     as they are, so local work in them is never overwritten."""
     command: list[str] = ['git', '-C', str(checkout), 'submodule', 'update', '--init', '--recursive']
     if plan.dry_run and not (checkout / '.git').exists():

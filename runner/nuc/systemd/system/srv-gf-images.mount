@@ -1,0 +1,14 @@
+[Unit]
+Description=GUI.Forms CI image store, in RAM (gfci's podman graphroot)
+# Before local-fs.target, so the CI user's manager (and its image-load unit)
+# always starts after it.
+Before=local-fs.target
+
+[Mount]
+What=tmpfs
+Where=/srv/gf-images
+Type=tmpfs
+Options=size=12G,mode=0700,uid=1001,gid=1001,noatime
+
+[Install]
+WantedBy=local-fs.target

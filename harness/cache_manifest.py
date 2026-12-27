@@ -12,6 +12,7 @@ import sys
 from typing import Any
 
 import build_environment
+import macos_runtime_manifest
 import macos_sdk
 import native_tests
 import project
@@ -80,8 +81,10 @@ def main() -> None:
         'native_options': product.native_options_for(sys.argv[1]),
         'validation': 'provider CTest passed; consumer compilation and tests remain required'}
     if sys.argv[1] == 'macos-arm64':
-        manifest['sdk_version'] = macos_sdk.pinned_sdk_version()
         runtime: Path = Path(os.environ[product.variable('LLVM_RUNTIME')])
+        # A declaration-built runtime (the Linux build host's macOS builds): no Apple SDK took part.
+        manifest['sdk_version'] = (macos_runtime_manifest.declared_sdk(runtime) if macos_runtime_manifest.declared(runtime)
+                                   else macos_sdk.pinned_sdk_version())
         manifest['runtime'] = json.loads((runtime / 'runtime-manifest.json').read_text(encoding='utf-8'))
         manifest['runtime_layout'] = '.build/toolchain/llvm-23.1.7-macos14'
     elif sys.argv[1].startswith('linux-') and product.variable('LLVM_RUNTIME') in os.environ:

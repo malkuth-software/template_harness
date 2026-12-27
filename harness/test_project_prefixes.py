@@ -97,7 +97,9 @@ class ProjectPrefixTests(unittest.TestCase):
         product: project.Project
         for product in products:
             names.append(product.name)
-        self.assertIn('gui_forms', names)
+        # The project set is exactly these files: one added or dropped
+        # changes what the collision check below covers.
+        self.assertEqual(sorted(names), ['books', 'example_app', 'games', 'gui_forms', 'plan-paint', 'swiftedit'])
         self.assertEqual(prefix_collisions(products), [])
 
     def test_a_prefix_that_begins_with_another_is_found(self) -> None:

@@ -14,7 +14,10 @@ for one target and installs it:
     <build> --target <platform> --prefix <dir> --jobs N --work <dir>
 
 fetch, for one target (default: this host; a target other than the host is
-refused until cross builds are admitted):
+refused, except macOS on the Linux build host: with GUI_FORMS_MACOS_TARGET set,
+as template_harness harness/macos_cross.py prepare sets it, the host's
+platform is macos-<arch>, and the SDK's build entry builds for it with
+STXlib's cmake/macos-from-linux.cmake; owner ruling, 2026-12-23):
 1. Reuses <cache>/gui-forms-<version>-<target>/ when its build record
    names the pinned archive digest, the target and this toolchain's
    identity; nothing is downloaded or built.
@@ -188,6 +191,12 @@ def running_platform() -> str:
     system: str = host_platform.system()
     machine: str = host_platform.machine().lower()
     arm: bool = machine in ('arm64', 'aarch64')
+    cross: str = os.environ.get('GUI_FORMS_MACOS_TARGET', '').strip().lower()
+    if cross:
+        if system != 'Linux' or cross != 'arm64':
+            raise FetchError('GUI_FORMS_MACOS_TARGET names a macOS arm64 build on the Linux build host, not '
+                             + cross + ' on ' + system)
+        return 'macos-arm64'
     if system == 'Windows':
         return 'windows-' + windows_native_arch()
     if system == 'Darwin' and arm:
@@ -355,6 +364,10 @@ def toolchain_identity() -> str:
     values.append(subprocess.check_output(['clang', '--version'], text=True))
     if host_platform.system() == 'Darwin':
         values.append(subprocess.check_output(['xcrun', '--show-sdk-version'], text=True))
+    # A macOS build on the Linux build host: the declaration-built runtime's stamp names its STXlib commit.
+    stamp: Path = Path(os.environ.get('STXMAC_RUNTIMES_PREFIX', '')) / 'macos-cross-stamp.json'
+    if os.environ.get('GUI_FORMS_MACOS_TARGET', '') and stamp.is_file():
+        values.append(stamp.read_text(encoding='utf-8'))
     result: str = hashlib.sha256('\n'.join(values).encode('utf-8')).hexdigest()
     return result
 

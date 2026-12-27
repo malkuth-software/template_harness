@@ -452,6 +452,8 @@ class OutputTests(unittest.TestCase):
         self.assertEqual(ic.const_parameter('const gf_spec*'), 'const gf_spec*')
         self.assertEqual(ic.const_parameter('gf_spec*'), 'const gf_spec*')
         self.assertEqual(ic.const_parameter('usize'), 'const usize')
+        self.assertEqual(ic.const_parameter('void**'), 'void* const*')
+        self.assertEqual(ic.const_parameter('const char**'), 'const char* const*')
 
 
 if __name__ == '__main__':

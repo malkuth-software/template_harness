@@ -11,7 +11,7 @@ schema = 1
 [project]
 name = "games"
 repository = "malkuth-software/games"
-# The product is the workspace root, as File Manager is: its CI has always
+# The product is the workspace root, as Books is: its CI has always
 # checked GUI.Forms out at <root>/gui_forms and restored GUI.Forms' compiler
 # cache (.ccache at the root, CCACHE_BASEDIR the root) beside it, so the
 # toolkit's objects hit only in this layout.

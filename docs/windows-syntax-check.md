@@ -144,12 +144,6 @@ siblings fill) to the parent of `--generated`; a test cache's `source/` to
 checkout. A CI path that matches no rule is kept as it was, and the summary
 lists it. `--map 'REGEX=LOCAL'` adds a rule that is tried first.
 
-miniaudio is fetched, not tracked: CI compiles against
-`gui_forms/third_party/miniaudio`. When the checkout has no such folder, the
-script uses the Mac build's FetchContent copy
-(`<build>/_deps/gui_forms_miniaudio-src`) if its `miniaudio.h` matches the
-SHA-256 that `cmake/Audio.cmake` pins. It never downloads one.
-
 A file on its own line that fails only because a generated or fetched header
 is missing is not a finding. When clang reports `'X' file not found`, no
 checkout tracks a file named X, and the line names an include folder that is

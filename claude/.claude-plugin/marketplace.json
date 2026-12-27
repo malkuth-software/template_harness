@@ -44,7 +44,7 @@
       "name": "sushistyle",
       "source": "./plugins/sushistyle",
       "description": "House coding rules as tested clang AST matchers. Light inline reminders after each C/C++ edit; a hard gate for CI. The clang tier runs on a build host you name, never on the machine hosting Claude.",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "license": "MIT"
     },
     {

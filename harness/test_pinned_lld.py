@@ -143,6 +143,48 @@ class LockTests(unittest.TestCase):
             program_sha256='f77a78f00b25762d5b361dd0adba1bc9dcc2a3c9ac3b595a45cd6503fa325571', release='23.1.7'))
 
 
+class HostTests(unittest.TestCase):
+    """Every host that links for macOS reads its own table and fails while it holds placeholders: the class
+    of bug is a cross build that silently links with a stock ld64.lld."""
+
+    @with_release
+    def test_p10_a_host_reads_its_own_table_and_never_the_macos_one(self, release: Release) -> None:
+        text: str = lock_text('ld64.lld', PROGRAM_SHA)
+        release.lock.write_text(text, encoding='utf-8')
+        status, _, error = release.run('path', '--host', 'linux-x64')
+        self.assertEqual(status, 1)
+        self.assertIn('no [lld_host."linux-x64"] table', error)
+        self.assertEqual(release.calls_made(), 0)
+        hosted: str = text + textwrap.dedent('''\
+            [lld_host."linux-x64"]
+            repository = "malkuth-software/toolchain-cache"
+            tag = "lld-23.1.7-gf1"
+            asset = "lld-23.1.7-gf1-linux-x64.tar.xz"
+            sha256 = "PLACEHOLDER"
+            member = "lld-23.1.7-gf1/bin/ld64.lld"
+            program_sha256 = "PLACEHOLDER"
+            release = "23.1.7"
+            ''')
+        release.lock.write_text(hosted, encoding='utf-8')
+        status, _, error = release.run('path', '--host', 'linux-x64')
+        self.assertEqual(status, 1)
+        self.assertIn('[lld_host."linux-x64"] still holds placeholders', error)
+        self.assertEqual(release.calls_made(), 0)
+        self.assertEqual(pinned_lld.load_pin(release.lock).asset, 'ld64.lld')
+
+    def test_p10_unknown_hosts_are_refused(self) -> None:
+        with self.assertRaises(pinned_lld.PinError):
+            pinned_lld.load_pin(pinned_lld.LOCK, 'windows-x64')
+
+    def test_p10_the_shipped_lock_has_a_linux_x64_table(self) -> None:
+        try:
+            pin: pinned_lld.Pin = pinned_lld.load_pin(pinned_lld.LOCK, 'linux-x64')
+        except pinned_lld.PinError as error:
+            self.assertIn('placeholders', str(error))
+            return
+        self.assertEqual(pin.asset, 'lld-23.1.7-gf1-linux-x64.tar.xz')
+
+
 @unittest.skipUnless(os.environ.get('HARNESS_NETWORK_TESTS') == '1',
                      'downloads the published release; set HARNESS_NETWORK_TESTS=1')
 class PublishedReleaseTests(unittest.TestCase):

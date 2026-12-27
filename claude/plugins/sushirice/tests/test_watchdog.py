@@ -148,7 +148,8 @@ class LiveWatchdogTests(SandboxCase):
         super().setUp()
         self.bin = tempfile.mkdtemp(prefix="sushirice-bin-")
         self.fake = os.path.join(self.bin, "fake-clang")
-        os.symlink(shutil.which("sleep") or "/bin/sleep", self.fake)
+        # Ubuntu's Rust coreutils refuse to run under another name; GNU's sleep is beside them as gnusleep.
+        os.symlink(shutil.which("gnusleep") or shutil.which("sleep") or "/bin/sleep", self.fake)
         self.builds = []
         self.outsiders = []
 

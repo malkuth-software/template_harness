@@ -116,6 +116,37 @@ class RecipeTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runtime_recipe.recipe('llvm-21.0.0-linux-x86_64-glibc')
 
+    def test_r1_a_sanitized_variant_is_its_own_recipe(self) -> None:
+        # Every plain runtime keeps the recipe (and digest) it had before variants, and every variant
+        # differs from its plain runtime only by the sanitizer and its options.
+        plain: str
+        for plain in (LINUX, 'llvm-23.1.7-linux-aarch64-musl', runtime_recipe.MACOS_DIRECTORY):
+            plain_recipe: dict[str, object] = runtime_recipe.recipe(plain)
+            self.assertNotIn('sanitizer', plain_recipe)
+            self.assertEqual(runtime_recipe.split_sanitizer(plain), (plain, None))
+            sanitizer: str
+            for sanitizer in runtime_recipe.SANITIZERS:
+                variant: str = runtime_recipe.sanitized_directory(plain, sanitizer)
+                self.assertEqual(runtime_recipe.split_sanitizer(variant), (plain, sanitizer))
+                self.assertEqual(runtime_recipe.is_macos_directory(variant),
+                                 plain == runtime_recipe.MACOS_DIRECTORY)
+                variant_recipe: dict[str, object] = runtime_recipe.recipe(variant)
+                self.assertEqual(variant_recipe['sanitizer'], sanitizer)
+                # The macOS variant is declaration-built like its plain runtime (which names no
+                # options: STXlib's script holds them) and adds the harness's own libc++ build.
+                if plain == runtime_recipe.MACOS_DIRECTORY:
+                    self.assertEqual(variant_recipe['builder'], plain_recipe['builder'])
+                    self.assertEqual(variant_recipe['stxlib'], plain_recipe['stxlib'])
+                    self.assertNotIn('options', plain_recipe)
+                    base_options: list[str] = list(runtime_recipe.DECLARED_VARIANT_OPTIONS)
+                else:
+                    base_options = list(plain_recipe['options'])  # type: ignore[arg-type]
+                self.assertEqual(variant_recipe['options'], base_options + runtime_recipe.sanitizer_options(sanitizer))
+                self.assertNotEqual(runtime_recipe.digest(variant), runtime_recipe.digest(plain))
+        self.assertIn('-DLLVM_USE_SANITIZER=Thread', runtime_recipe.sanitizer_options('thread'))
+        with self.assertRaises(ValueError):
+            runtime_recipe.sanitizer_options('memory')
+
     def test_r1_the_compiler_release_is_read_from_any_vendor(self) -> None:
         self.assertEqual(runtime_recipe.compiler_release('Homebrew clang version 23.1.7\nTarget: arm64'), '23.1.7')
         self.assertEqual(runtime_recipe.compiler_release('Ubuntu clang version 23.1.7 (++20261201)'), '23.1.7')
@@ -128,8 +159,12 @@ class RecipeTests(unittest.TestCase):
         arguments: list[str] = build_linux_runtimes.configure_arguments(Path('/s'), Path('/b'), Path('/p'), 'musl')
         self.assertEqual(arguments[6:], runtime_recipe.linux_options('musl'))
         self.assertEqual(arguments[:6], ['cmake', '-S', '/s/runtimes', '-B', '/b', '-DCMAKE_INSTALL_PREFIX=/p'])
+        sanitized: list[str] = build_linux_runtimes.configure_arguments(Path('/s'), Path('/b'), Path('/p'), 'glibc',
+                                                                        'thread')
+        self.assertEqual(sanitized[6:], runtime_recipe.linux_options('glibc', 'thread'))
         text: str = (Path(runtime_recipe.__file__).parent / 'build_macos_runtimes.py').read_text(encoding='utf-8')
         self.assertIn('runtime_recipe.macos_options()', text)
+        self.assertNotIn("add_argument('--sanitizer'", text, 'the macOS sanitized variant is declaration-built')
         self.assertNotIn("'-DLIBCXX", text, 'the macOS options live in runtime_recipe.py only')
 
 
@@ -172,9 +207,16 @@ class LockTests(unittest.TestCase):
         self.assertIn('needs c_library_version', release.run('status', '--directory', LINUX)[2])
 
     def test_r4_the_shipped_lock_pins_every_runtime_ci_uses(self) -> None:
-        # llvm-runtimes-23.1.7-rt1 holds the macOS 14 runtime and both glibc runtimes (Ubuntu 24.04).
+        # llvm-runtimes-23.1.7-rt1 holds both glibc runtimes (Ubuntu 24.04). Its macOS 14 runtime was built
+        # on a Mac, under the Mac-host recipe, and is no longer pinned (coordinator ruling, 2026-12-23):
+        # the declaration-built one is pinned once runtime-release.yml publishes it (load_pin refuses a
+        # pin of another recipe).
+        macos: pinned_runtime.RuntimePin | None = pinned_runtime.load_pin(pinned_runtime.LOCK,
+                                                                          runtime_recipe.MACOS_DIRECTORY)
+        if macos is not None:
+            self.assertEqual(macos.recipe, runtime_recipe.digest(runtime_recipe.MACOS_DIRECTORY))
         directory: str
-        for directory in (runtime_recipe.MACOS_DIRECTORY, LINUX, 'llvm-23.1.7-linux-aarch64-glibc'):
+        for directory in (LINUX, 'llvm-23.1.7-linux-aarch64-glibc'):
             pin: pinned_runtime.RuntimePin | None = pinned_runtime.load_pin(pinned_runtime.LOCK, directory)
             self.assertIsNotNone(pin, directory)
             assert pin is not None
@@ -291,6 +333,11 @@ class RuntimeKeyScriptTests(unittest.TestCase):
             # A pinned runtime (macOS since rt1) is keyed by its release asset.
             self.assertEqual(values['pinned'], 'true')
             self.assertEqual(values['key'], 'llvm-runtime-' + directory + '-' + pin.sha256[:16])
+        elif directory == runtime_recipe.MACOS_DIRECTORY:
+            # An unpinned macOS runtime on a Mac is the Mac-host proofs', under its own recipe digest.
+            self.assertEqual(values['pinned'], 'false')
+            self.assertTrue(values['key'].startswith('llvm-runtime-' + directory + '-mac-host-r'
+                                                     + runtime_recipe.digest(runtime_recipe.MAC_HOST_RECIPE)))
         else:
             self.assertEqual(values['pinned'], 'false')
             self.assertTrue(values['key'].startswith('llvm-runtime-' + directory + '-r'

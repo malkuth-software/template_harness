@@ -104,9 +104,18 @@ def entries_newer_than(directory: Path, since: float) -> int:
             folders.remove(BOOKKEEPING_DIRECTORY)
         name: str
         for name in names:
-            if name in BOOKKEEPING_NAMES or name.endswith('.lock'):
+            # ccache's locks: NAME.lock, and NAME.alive, the keep-alive file
+            # of a long-held lock, which ccache removes as it releases it.
+            if name in BOOKKEEPING_NAMES or name.endswith(('.lock', '.alive')):
                 continue
-            if os.stat(os.path.join(folder, name)).st_mtime >= since:
+            # An entry the walk listed may be gone by its stat: ccache
+            # removes files as it cleans up or replaces them. A gone entry is
+            # not fresh.
+            try:
+                modified: float = os.stat(os.path.join(folder, name)).st_mtime
+            except FileNotFoundError:
+                continue
+            if modified >= since:
                 fresh += 1
     return fresh
 

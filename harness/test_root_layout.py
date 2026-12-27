@@ -1,6 +1,6 @@
 """A product at the workspace root (source_dir ".") with only the required project-file fields.
 
-File Manager's checkout is its workspace root: gui_forms/, .build/ and
+A root product's checkout is its workspace root: gui_forms/, .build/ and
 .ccache/ sit inside it and CCACHE_BASEDIR is the checkout itself. These
 tests run the tools as separate processes for such a product, whose
 project file also leaves out every optional field (no compiler caches, no

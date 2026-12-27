@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project({{App}} LANGUAGES CXX)
+project({{App}} VERSION 0.1.0 LANGUAGES CXX)
 
 # GUI.Forms comes from an installed SDK: fetch_sdk.py unpacks the release
 # pinned in gui_forms.lock and prints its prefix, which goes in
@@ -31,6 +31,21 @@ if(TARGET GUIForms::Application)
     target_include_directories({{app}} PRIVATE src)
     target_link_libraries({{app}} PRIVATE GUIForms::Application)
     set_target_properties({{app}} PROPERTIES NO_SYSTEM_FROM_IMPORTED TRUE)
+
+    # The app's identity (GUI.Forms application identity): from the one
+    # icon file, the Windows ICON, VERSIONINFO and manifest resources, the
+    # macOS .icns and Info.plist keys, the Linux .desktop file and icon
+    # sizes, and the icon its windows show. Registers the test
+    # {{app}}_application_identity, which checks them where the build makes
+    # them. The theme, forms, default settings and translations stay baked
+    # in as GUI.Forms bakes them; only these identity resources are editable
+    # in the executable. An SDK older than the function (gui_forms.lock's
+    # release before it) builds the app without it.
+    if(COMMAND gui_forms_application_identity)
+        gui_forms_application_identity({{app}}
+            NAME "{{title}}" ID {{identifier}} VERSION ${PROJECT_VERSION} VENDOR "{{vendor}}"
+            ICON assets/app-icon.svg)
+    endif()
 
     # Controls draw only the bundled faces, so the SDK's font directory goes
     # where the host looks: Contents/Resources/fonts in a macOS bundle, and

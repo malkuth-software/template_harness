@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- {{title}}'s icon: replace with the app's own. gui_forms_application_identity
+       (CMakeLists.txt) makes every platform's icon from this one file. -->
+  <defs>
+    <linearGradient id="face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#6a9cf0"/>
+      <stop offset="1" stop-color="#3159b8"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="224" height="224" rx="48" fill="url(#face)"/>
+  <circle cx="128" cy="112" r="44" fill="#ffffff" fill-opacity="0.9"/>
+  <rect x="68" y="176" width="120" height="20" rx="10" fill="#ffffff" fill-opacity="0.75"/>
+</svg>

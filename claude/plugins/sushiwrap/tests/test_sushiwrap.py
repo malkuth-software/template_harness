@@ -424,6 +424,9 @@ class HookTests(Isolated):
     def hook_process(self, stdin, flags=("-S",)):
         env = {"PATH": os.environ.get("PATH", ""), "HOME": self.tmp, "CLAUDE_PROJECT_DIR": self.project,
                "SUSHIWRAP_CONFIG": self.config_path, "SUSHIWRAP_NOW": str(self.NOW)}
+        # A tool-cache Python (the NUC's) finds libpython through LD_LIBRARY_PATH.
+        if "LD_LIBRARY_PATH" in os.environ:
+            env["LD_LIBRARY_PATH"] = os.environ["LD_LIBRARY_PATH"]
         started = time.perf_counter()
         completed = subprocess.run([sys.executable] + list(flags) + [SCRIPT, "hook"], input=stdin.encode(),
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
