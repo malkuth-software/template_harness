@@ -41,8 +41,9 @@ runtime
     harness/toolchain.lock pins for it is fetched and checked there
     (pinned_runtime.py); else, while none is pinned, it is built there with
     harness/build_macos_runtimes.py or build_linux_runtimes.py,
-    when a clang 22.1 is on PATH (on Linux the packages printed by
-    toolchain bring it; without it the step says so and changes nothing).
+    when a clang 23.1 (the pinned 23.1.7) is on PATH (on Linux the packages
+    printed by toolchain bring it; without it the step says so and changes
+    nothing).
     windows-x64: nothing (a product builds its own runtime in its
     [bootstrap.windows-x64] prepare commands, reusing a restored one).
 env
@@ -429,7 +430,7 @@ def restore_runtime(product: project.Project, platform: str, dry_run: bool) -> P
         print('would run: ' + shlex.join(command), flush=True)
         return None
     if not has_clang_23():
-        print('The C++ runtime is not built: no clang 22.1 on PATH (install the packages above first); then '
+        print('The C++ runtime is not built: no clang 23.1 (the pinned 23.1.7) on PATH (install the packages above first); then '
               'run: ' + shlex.join(command), flush=True)
         return None
     print('Building the C++ runtime into ' + str(target) + ' (several minutes, once per workspace)', flush=True)
