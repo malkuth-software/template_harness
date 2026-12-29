@@ -304,6 +304,14 @@ def parse_etime(text):
     return days * 86400 + hours * 3600 + minutes * 60 + seconds
 
 
+def process_owner():
+    """The uid whose processes this one may signal, as `ps -o uid=` reports a process's: the
+    effective uid (ps's `uid` is the euid on Linux and macOS, and a signal's permission is
+    judged by it), read in this process's own user namespace, where ps reads it too. None on
+    Windows, which has no uid column."""
+    return None if IS_WINDOWS else os.geteuid()
+
+
 def parse_ps(text):
     """Parse `ps -A -o pid=,ppid=,pgid=,uid=,stat=,etime=,comm=` output."""
     processes = []
@@ -851,7 +859,7 @@ class Watchdog:
     """
 
     def __init__(self, config, project_root, root_pid, mode, err=sys.stderr, list_fn=None, measure_fn=None,
-                 signal_fn=None, group_signal_fn=None):
+                 signal_fn=None, group_signal_fn=None, owner_uid=None):
         settings = config["watchdog"]
         self.config = config
         self.project_root = project_root
@@ -866,7 +874,8 @@ class Watchdog:
         self.interval = float(settings.get("interval_s", 2.0))
         self.stall_s = max(float(settings.get("stall_s", 30.0)), 3 * self.interval)
         self.kill_grace_s = float(settings.get("kill_grace_s", 30.0))
-        self.uid = None if IS_WINDOWS else os.getuid()
+        # Whose processes it may act on: injected by tests, else this process's own.
+        self.uid = owner_uid if owner_uid is not None else process_owner()
         self.state = {"paused": {}, "triggered_since": None}
         self.lock = threading.Lock()
         self.stop_event = threading.Event()
@@ -1187,15 +1196,19 @@ def memory_recovered(headroom, settings):
     return free_percent is None or free_percent >= needed
 
 
-def watchdog_decide(processes, headroom, state, config, now, uid, protected_pids=()):
+def watchdog_decide(processes, headroom, state, config, now, uid, protected_pids=(), own_pid=None):
     """Pure decision step over one build's processes. Returns (actions, new_state).
+
+    uid is whose processes it may act on (process_owner()); own_pid the pid never acted on as
+    this process (os.getpid() when None). Both are given, not read here, so a test decides over
+    a table of its own wherever it runs (a container's small pids and mapped uids included).
 
     actions: list of (verb, process, reason) with verb in pause/resume/terminate.
     state: {"paused": {pid: {"name", "start", "since"}}, "triggered_since": ts or None}
     """
     settings, max_compilers = watchdog_thresholds(config, headroom.get("cores") or 1)
     excluded = set(protected_pids)
-    excluded.update((os.getpid(), 0, 1))
+    excluded.update((os.getpid() if own_pid is None else own_pid, 0, 1))
     excluded_names = settings.get("exclude_names") or []
     compilers = compiler_processes(processes, config, uid)
     # A driver (clang++) waiting on its compiler child (clang -cc1, ld) is idle: count and pause only
@@ -1279,7 +1292,7 @@ def command_guard(arguments):
     processes = list_processes()
     headroom = measure_headroom(config, processes)
     actions, _ = watchdog_decide(processes, headroom, {"paused": {}, "triggered_since": None}, config,
-                                 time.time(), None if IS_WINDOWS else os.getuid())
+                                 time.time(), process_owner())
     settings, max_compilers = watchdog_thresholds(config, headroom["cores"])
     print("sushirice guard (diagnostic, never signals): %s; watchdog max %d compilers per build" % (
         format_headroom(headroom), max_compilers))

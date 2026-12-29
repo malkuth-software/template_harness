@@ -8,9 +8,11 @@ import copy
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 # HOME isolation: logs or state written without a project root never reach the real home.
@@ -340,22 +342,40 @@ class PermissionMatrixTests(ProjectCase):
 
 # ---------------------------------------------------------------- concurrency
 
-class ConcurrencyTests(ProjectCase):
-    def test_parallel_filing_never_loses_or_overwrites(self):
-        workers, per_worker = 8, 5
-        code = ("import subprocess,sys\n"
+# A child that files `per_worker` tickets one after another. A filing refused as busy
+# (sc.BUSY_STATUS: the lock stayed held past its timeout, nothing changed) is filed again:
+# busy is a refusal the caller may retry, not a loss. Any other failure ends the child with
+# the CLI's own status, and the CLI's stdout and stderr go to the child's stderr, so no child
+# ever fails silently (the class: a wrapper that keeps only the status hides why).
+FILING_CHILD = ("import subprocess,sys\n"
                 "for n in range(%d):\n"
-                "    r=subprocess.run([sys.executable,%r,'ticket','file','--type','done','--to','orchestrator',"
+                "    while True:\n"
+                "        r=subprocess.run([sys.executable,%r,'ticket','file','--type','done','--to','orchestrator',"
                 "'--summary','item %%d'%%n],capture_output=True,text=True)\n"
-                "    sys.exit(r.returncode) if r.returncode else None\n") % (per_worker, SCRIPT)
+                "        if r.returncode != %d: break\n"
+                "    if r.returncode:\n"
+                "        sys.stderr.write('filing %%d exited %%d\\nstdout: %%s\\nstderr: %%s\\n'%%(n,r.returncode,r.stdout,r.stderr))\n"
+                "        sys.exit(r.returncode)\n")
+
+
+def filing_child(per_worker):
+    return FILING_CHILD % (per_worker, SCRIPT, sc.BUSY_STATUS)
+
+
+class ConcurrencyTests(ProjectCase):
+    def start_filers(self, workers, per_worker, **extra):
         processes = []
         for index in range(workers):
             seat = "w%d" % (index % 3)  # several processes share a seat (id suffix collides on purpose)
-            processes.append(subprocess.Popen([sys.executable, "-c", code], cwd=self.project,
-                                              env=clean_env(SUSHI_ROLE="coder", SUSHI_SEAT=seat),
-                                              stdout=subprocess.PIPE, stderr=subprocess.PIPE))
-        for process in processes:
-            _out, err = process.communicate(timeout=120)
+            processes.append(subprocess.Popen([sys.executable, "-c", filing_child(per_worker)], cwd=self.project,
+                                              env=clean_env(SUSHI_ROLE="coder", SUSHI_SEAT=seat, **extra),
+                                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True))
+        return processes
+
+    def test_parallel_filing_never_loses_or_overwrites(self):
+        workers, per_worker = 8, 5
+        for process in self.start_filers(workers, per_worker):
+            _out, err = process.communicate(timeout=900)
             self.assertEqual(process.returncode, 0, err)
         names = sorted(os.listdir(os.path.dirname(self.store_file)))
         self.assertEqual(names, ["state.json"], "lock or temp files left behind")
@@ -366,6 +386,51 @@ class ConcurrencyTests(ProjectCase):
         self.assertEqual(numbers, list(range(1, workers * per_worker + 1)))
         for ticket in tickets:
             self.assertEqual(sc.validate_ticket(ticket), [])
+
+    def test_a_failing_child_says_why(self):
+        # The negative control of the class above: a child whose filing fails (a corrupt
+        # store, which the CLI refuses with exit 1) must fail with the CLI's reason on its
+        # stderr. A wrapper keeping only the status, as this one was, exits 1 with an empty
+        # stderr and fails this test.
+        os.makedirs(os.path.dirname(self.store_file))
+        with open(self.store_file, "w") as handle:
+            handle.write("{half")
+        (process,) = self.start_filers(1, 1)
+        _out, err = process.communicate(timeout=120)
+        self.assertEqual(process.returncode, 1)
+        self.assertIn("left untouched", err)
+
+    def hold_lock(self, pid, age_s):
+        lock = self.store_file + ".lock"
+        os.makedirs(lock)
+        with open(os.path.join(lock, sc.LOCK_OWNER), "w") as handle:
+            json.dump({"pid": pid, "host": socket.gethostname()}, handle)
+        old = time.time() - age_s
+        os.utime(lock, (old, old))
+        return lock
+
+    def test_a_live_holder_is_waited_for_never_broken(self):
+        # A lock held by a live process (this one), older than the age at which an ownerless
+        # lock is broken, stays held however long the filing waits: the filing is refused as
+        # busy, with its reason, and changes nothing. Breaking it would give the lock to two.
+        lock = self.hold_lock(os.getpid(), 120)
+        result = self.cli(["ticket", "file", "--type", "done", "--to", "orchestrator", "--summary", "x"],
+                          role="coder", seat="w4", ok=False, SUSHI_LOCK_TIMEOUT_S="0.3")
+        self.assertEqual(result.returncode, sc.BUSY_STATUS, result.stderr)
+        self.assertIn("busy", result.stderr)
+        self.assertIn(str(os.getpid()), result.stderr)
+        self.assertTrue(os.path.isdir(lock))
+        self.assertFalse(os.path.exists(self.store_file))
+
+    def test_a_dead_holder_is_broken(self):
+        # The control: the same lock, its holder gone, is broken and the filing goes through.
+        child = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True,
+                               text=True, check=True)
+        lock = self.hold_lock(int(child.stdout.strip()), 1)
+        self.cli(["ticket", "file", "--type", "done", "--to", "orchestrator", "--summary", "x"], role="coder",
+                 seat="w4", SUSHI_LOCK_TIMEOUT_S="20")
+        self.assertFalse(os.path.exists(lock))
+        self.assertEqual(sorted(os.listdir(os.path.dirname(self.store_file))), ["state.json"])
 
     def test_stale_lock_is_broken(self):
         lock = self.store_file + ".lock"

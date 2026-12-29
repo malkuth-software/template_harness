@@ -19,10 +19,17 @@ from helpers import SandboxCase, sushirice
 
 CALM = {"cores": 4, "load": 1.0, "free_percent": 60, "pressure": "normal", "compilers": 0}
 
+# The owner every decision test injects, with the process table: never the uid this test runs
+# as, which a container's user namespace or a root run changes (a run as uid 0 made the table's
+# root process "ours"). Not 0, and its neighbours stand for other users.
+OWN_UID = 4242
+# And the pid it gives as this process's own: outside every table here.
+OWN_PID = 999999
 
-def proc(pid, age, name="fake-clang", uid=None, stat="R", ppid=1, pgid=None):
+
+def proc(pid, age, name="fake-clang", uid=OWN_UID, stat="R", ppid=1, pgid=None):
     return {"pid": pid, "ppid": ppid, "pgid": pgid if pgid is not None else pid,
-            "uid": os.getuid() if uid is None else uid, "stat": stat, "age_s": age, "name": name, "path": "/t/" + name}
+            "uid": uid, "stat": stat, "age_s": age, "name": name, "path": "/t/" + name}
 
 
 def rules(**watchdog):
@@ -55,7 +62,8 @@ class TerminateRaceTests(unittest.TestCase):
 
         watchdog = sushirice.Watchdog(rules(), project, 1000, "enforce", err=io.StringIO(), list_fn=list_fn,
                                       measure_fn=lambda processes: CALM,
-                                      group_signal_fn=lambda group, signum: sent.append(("group", group, signum)))
+                                      group_signal_fn=lambda group, signum: sent.append(("group", group, signum)),
+                                      owner_uid=OWN_UID)
         watchdog.kill_fn = lambda pid, signum: sent.append(("pid", pid, signum))
         watchdog.terminate_group("test", time.time())
         job_signals = [signum for kind, pid, signum in sent if kind == "pid" and pid == 2000]
@@ -69,29 +77,66 @@ class TerminateRaceTests(unittest.TestCase):
 @unittest.skipIf(os.name == "nt", "POSIX only")
 class DecideTests(unittest.TestCase):
     def setUp(self):
-        self.uid = os.getuid()
+        self.uid = OWN_UID
         self.empty = {"paused": {}, "triggered_since": None}
+
+    def decide(self, *args, **options):
+        # The table's pids are small, as a container's are: this process's own pid is given,
+        # outside them, never read (os.getpid() may be one of them there).
+        options.setdefault("own_pid", OWN_PID)
+        return sushirice.watchdog_decide(*args, **options)
 
     def verbs(self, actions):
         return [(verb, process["pid"]) for verb, process, _ in actions]
 
     def test_pauses_newest_over_count(self):
         processes = [proc(101, 50), proc(102, 5), proc(103, 1), proc(104, 30)]
-        actions, state = sushirice.watchdog_decide(processes, CALM, self.empty, rules(), 1000, self.uid)
+        actions, state = self.decide(processes, CALM, self.empty, rules(), 1000, self.uid)
         self.assertEqual(self.verbs(actions), [("pause", 103), ("pause", 102)])
         self.assertEqual(state["triggered_since"], 1000)
 
     def test_never_other_users(self):
         processes = [proc(201, 50), proc(202, 1, uid=self.uid + 1), proc(203, 2, uid=0), proc(205, 4)]
-        actions, _ = sushirice.watchdog_decide(processes, CALM, self.empty, rules(max_compilers=1), 1000, self.uid)
+        actions, _ = self.decide(processes, CALM, self.empty, rules(max_compilers=1), 1000, self.uid)
         self.assertEqual(self.verbs(actions), [("pause", 205)])
+
+    def test_owner_is_the_one_given(self):
+        # The class: whose processes are acted on comes from the injected owner and table, not
+        # from the environment the test runs in. The same table decided for another owner acts
+        # on nothing (none is theirs); for root, only on the root process; for the owner, on
+        # its newest over the count. If the decision read the running uid, at least one of
+        # the three would differ from what is asserted here, wherever this runs.
+        processes = [proc(201, 50), proc(202, 1, uid=OWN_UID + 1), proc(203, 2, uid=0), proc(204, 3, uid=0),
+                     proc(205, 4)]
+        config = rules(max_compilers=1)
+        mine, _ = self.decide(processes, CALM, self.empty, config, 1000, OWN_UID)
+        theirs, _ = self.decide(processes, CALM, self.empty, config, 1000, OWN_UID + 7)
+        root, _ = self.decide(processes, CALM, self.empty, config, 1000, 0)
+        self.assertEqual(self.verbs(mine), [("pause", 205)])
+        self.assertEqual(self.verbs(theirs), [])
+        self.assertEqual(self.verbs(root), [("pause", 203)])
+
+    def test_own_pid_is_the_one_given(self):
+        # The same class for the pid never acted on as this process: given, not read. With
+        # 205 as this process's pid it is left alone, and its one sibling is within the count;
+        # with the test's own (outside the table) 205 is paused.
+        processes = [proc(201, 50), proc(205, 4)]
+        config = rules(max_compilers=1)
+        as_205, _ = self.decide(processes, CALM, self.empty, config, 1000, OWN_UID, own_pid=205)
+        outside, _ = self.decide(processes, CALM, self.empty, config, 1000, OWN_UID)
+        self.assertEqual(self.verbs(as_205), [])
+        self.assertEqual(self.verbs(outside), [("pause", 205)])
+
+    def test_owner_is_the_effective_uid(self):
+        # ps's uid column is the effective uid; the watchdog's own owner must be the same.
+        self.assertEqual(sushirice.process_owner(), os.geteuid())
 
     def test_memory_pause_keeps_min_running(self):
         config = rules(max_compilers=10, pause_step=5)
-        actions, _ = sushirice.watchdog_decide([proc(301, 50), proc(302, 5)], dict(CALM, free_percent=3),
+        actions, _ = self.decide([proc(301, 50), proc(302, 5)], dict(CALM, free_percent=3),
                                                self.empty, config, 1000, self.uid)
         self.assertEqual(self.verbs(actions), [("pause", 302)])
-        actions, _ = sushirice.watchdog_decide([proc(301, 50)], dict(CALM, pressure="critical"), self.empty,
+        actions, _ = self.decide([proc(301, 50)], dict(CALM, pressure="critical"), self.empty,
                                                config, 1000, self.uid)
         self.assertEqual(actions, [])
 
@@ -100,9 +145,9 @@ class DecideTests(unittest.TestCase):
         state = {"paused": {"402": {"name": "fake-clang", "start": 950, "since": 990},
                             "403": {"name": "fake-clang", "start": 960, "since": 990}}, "triggered_since": 980}
         config = rules(max_compilers=10, resume_step=1)
-        actions, _ = sushirice.watchdog_decide(processes, dict(CALM, free_percent=15), state, config, 1000, self.uid)
+        actions, _ = self.decide(processes, dict(CALM, free_percent=15), state, config, 1000, self.uid)
         self.assertEqual(actions, [])  # above trigger, below resume line
-        actions, after = sushirice.watchdog_decide(processes, CALM, state, config, 1000, self.uid)
+        actions, after = self.decide(processes, CALM, state, config, 1000, self.uid)
         self.assertEqual(self.verbs(actions), [("resume", 402)])
         self.assertEqual(list(after["paused"]), ["403"])
 
@@ -112,12 +157,12 @@ class DecideTests(unittest.TestCase):
         state = {"paused": {"502": {"name": "fake-clang", "start": 950, "since": 1000}}, "triggered_since": 1000}
         bad = dict(CALM, free_percent=2)
         config = rules(max_compilers=10, terminate_after_s=60)
-        actions, state2 = sushirice.watchdog_decide(processes(1030), bad, state, config, 1030, self.uid)
+        actions, state2 = self.decide(processes(1030), bad, state, config, 1030, self.uid)
         self.assertNotIn("terminate", [v for v, _, _ in actions])
-        actions, _ = sushirice.watchdog_decide(processes(1061), bad, state2, config, 1061, self.uid)
+        actions, _ = self.decide(processes(1061), bad, state2, config, 1061, self.uid)
         self.assertIn(("terminate", 502), self.verbs(actions))
         config["watchdog"]["terminate_after_s"] = None
-        actions, _ = sushirice.watchdog_decide(processes(5000), bad, state2, config, 5000, self.uid)
+        actions, _ = self.decide(processes(5000), bad, state2, config, 5000, self.uid)
         self.assertNotIn("terminate", [v for v, _, _ in actions])
 
     def test_drivers_waiting_on_children_are_not_counted(self):
@@ -127,12 +172,12 @@ class DecideTests(unittest.TestCase):
             driver = 700 + job * 10
             processes.append(proc(driver, 30 - job * 5, ppid=1))
             processes.append(proc(driver + 1, 29 - job * 5, ppid=driver))
-        actions, _ = sushirice.watchdog_decide(processes, CALM, self.empty, rules(max_compilers=2), 1000, self.uid)
+        actions, _ = self.decide(processes, CALM, self.empty, rules(max_compilers=2), 1000, self.uid)
         self.assertEqual(self.verbs(actions), [("pause", 721)])  # newest leaf, never a driver
 
     def test_pid_reuse_is_forgotten(self):
         state = {"paused": {"601": {"name": "fake-clang", "start": 100.0, "since": 900}}, "triggered_since": None}
-        actions, new_state = sushirice.watchdog_decide([proc(601, 2)], CALM, state, rules(), 1000, self.uid)
+        actions, new_state = self.decide([proc(601, 2)], CALM, state, rules(), 1000, self.uid)
         self.assertEqual((actions, new_state["paused"]), ([], {}))
 
     def test_tree_of(self):

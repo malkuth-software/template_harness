@@ -39,6 +39,7 @@ import re
 import secrets
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -672,34 +673,143 @@ def history_entry(seat, role, action, status, detail=None):
 # ---------------------------------------------------------------- ticket store
 
 class LockTimeout(CommsError):
-    pass
+    """The ticket lock stayed held past the timeout: busy, nothing changed (exit BUSY_STATUS)."""
+
+
+# A refusal because the store was busy, not a failure: the caller may file
+# again. Distinct from 1 so a script can tell the two apart (EX_TEMPFAIL).
+BUSY_STATUS = 75
+
+LOCK_OWNER = "owner.json"
+
+
+def pid_alive(pid):
+    if pid is None or pid <= 0:
+        return False
+    if os.name == "nt":
+        # os.kill(pid, 0) on Windows sends CTRL_C_EVENT; never use it as a probe there.
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        code = ctypes.c_ulong()
+        ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        kernel32.CloseHandle(handle)
+        return bool(ok) and code.value == 259  # STILL_ACTIVE
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def lock_owner(path):
+    try:
+        with open(os.path.join(path, LOCK_OWNER), encoding="utf-8") as handle:
+            owner = json.load(handle)
+    except (OSError, ValueError):
+        return None
+    return owner if isinstance(owner, dict) and isinstance(owner.get("pid"), int) else None
+
+
+def lock_is_stale(path, stale_after, hung_after):
+    """Whether the lock directory's holder is gone.
+
+    A holder on this host is stale only when its pid is dead, or when it has held the lock
+    past hung_after (a transaction takes milliseconds: that long is a hang or a reused pid).
+    A live holder is never broken for being slow, so a loaded machine cannot give the lock
+    to two. A directory with no owner yet (a holder between its mkdir and its owner file, or
+    an older version's lock) and a holder on another host are judged by age, stale_after.
+    """
+    try:
+        age = time.time() - os.stat(path).st_mtime
+    except OSError:
+        return False
+    owner = lock_owner(path)
+    if owner is None or (owner.get("host") and owner.get("host") != socket.gethostname()):
+        return age > stale_after
+    return not pid_alive(owner["pid"]) or age > hung_after
+
+
+def remove_lock(path):
+    try:
+        os.remove(os.path.join(path, LOCK_OWNER))
+    except OSError:
+        pass
+    try:
+        os.rmdir(path)
+    except OSError:
+        pass
+
+
+def break_if_stale(path, stale_after, hung_after):
+    """Breaks a stale lock under a second lock, `<path>.break`, so two waiters that both found
+    it stale cannot both remove it: the second, after the first, judges again and finds the
+    fresh lock a third took meanwhile live. A breaker holds `.break` for a moment only, so a
+    `.break` older than stale_after was left by one that died, and goes."""
+    breaker = path + ".break"
+    try:
+        os.mkdir(breaker)
+    except FileExistsError:
+        try:
+            if time.time() - os.stat(breaker).st_mtime > stale_after:
+                os.rmdir(breaker)
+        except OSError:
+            pass
+        return
+    except OSError:
+        return
+    try:
+        if os.path.isdir(path) and lock_is_stale(path, stale_after, hung_after):
+            remove_lock(path)
+    finally:
+        try:
+            os.rmdir(breaker)
+        except OSError:
+            pass
+
+
+def lock_timeout(default):
+    """SUSHI_LOCK_TIMEOUT_S, seconds, overrides the lock's timeout (tests and slow hosts)."""
+    text = os.environ.get("SUSHI_LOCK_TIMEOUT_S")
+    try:
+        return float(text) if text else default
+    except ValueError:
+        return default
 
 
 @contextlib.contextmanager
-def dir_lock(path, timeout=20.0, stale_after=60.0):
-    """Mutual exclusion with an atomic mkdir. A lock older than stale_after is broken."""
+def dir_lock(path, timeout=20.0, stale_after=60.0, hung_after=3600.0):
+    """Mutual exclusion with an atomic mkdir; the holder's pid and host in owner.json inside.
+    Only a dead holder's lock (or a hung one's, past hung_after) is broken (lock_is_stale)."""
+    timeout = lock_timeout(timeout)
     deadline = time.time() + timeout
     while True:
         try:
             os.mkdir(path)
             break
         except FileExistsError:
-            try:
-                if time.time() - os.stat(path).st_mtime > stale_after:
-                    os.rmdir(path)
-                    continue
-            except OSError:
-                pass
+            break_if_stale(path, stale_after, hung_after)
             if time.time() > deadline:
-                raise LockTimeout("could not take the ticket lock %s within %.0fs" % (path, timeout))
+                owner = lock_owner(path) or {}
+                raise LockTimeout("busy: the ticket lock %s stayed held past %.0fs (holder pid %s); nothing "
+                                  "was changed, file again" % (path, timeout, owner.get("pid", "unknown")))
             time.sleep(0.005 + random.random() * 0.02)
+    try:
+        with open(os.path.join(path, LOCK_OWNER), "w", encoding="utf-8") as handle:
+            json.dump({"pid": os.getpid(), "host": socket.gethostname()}, handle)
+    except OSError:
+        remove_lock(path)
+        raise
     try:
         yield
     finally:
-        try:
-            os.rmdir(path)
-        except OSError:
-            pass
+        remove_lock(path)
 
 
 class TicketStore:
@@ -2008,6 +2118,9 @@ def main(argv=None):
             print("store:    %s" % store_path(project_root, config))
             print("state:    %s" % os.path.join(project_root or "~", ".sushi", "state", "sushicomms"))
             return 0
+    except LockTimeout as error:
+        print("sushicomms: %s" % error, file=sys.stderr)
+        return BUSY_STATUS
     except CommsError as error:
         print("sushicomms: %s" % error, file=sys.stderr)
         return 1
