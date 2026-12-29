@@ -170,6 +170,24 @@ class SharedTreeGuard(RepoTestCase):
         self.assertEqual(self.shared("ssh host 'cd %s && git stash'" % self.repo), [])
 
 
+class StateNeverCreatesSushiInASharedTree(RepoTestCase):
+    """The class: every FranSushi writer takes its state from sushitree.sushi_base, so none creates
+    .sushi/ in a shared working tree (after which the others would treat it as an ordinary project)."""
+
+    def test_log_and_state_go_home_in_a_shared_tree(self):
+        self.mark_shared(self.repo)
+        wasabi.log(self.repo, "a finding")
+        wasabi.sushi_dir(self.repo, "state", "wasabi")
+        self.assertFalse(os.path.exists(os.path.join(self.repo, ".sushi")))
+        home_log = os.path.join(os.environ["HOME"], ".sushi", "logs", "wasabi.log")
+        self.assertTrue(os.path.isfile(home_log))
+
+    def test_negative_control_an_ordinary_project_keeps_its_own(self):
+        # The observation sees a .sushi/ when one is made: an unmarked project gets its own.
+        wasabi.log(self.repo, "a finding")
+        self.assertTrue(os.path.isfile(os.path.join(self.repo, ".sushi", "logs", "wasabi.log")))
+
+
 class SharedTreeMarkers(RepoTestCase):
     def shared(self, command, cwd=None):
         return self.actions(command, cwd, guard="shared_tree")

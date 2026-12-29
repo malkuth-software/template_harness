@@ -175,5 +175,30 @@ class PathMapForms(unittest.TestCase):
         self.assertIsNone(sushistyle.map_remote_path("/elsewhere/c.cpp", path_map))
 
 
+class StateNeverCreatesSushiInASharedTree(unittest.TestCase):
+    """The class: SushiStyle takes its state and log directories from sushitree.sushi_base, so its first
+    reminder or log line never creates .sushi/ in a shared working tree."""
+
+    def make_project(self, shared):
+        project = tempfile.mkdtemp(prefix="sushistyle-project-")
+        self.addCleanup(shutil.rmtree, project, True)
+        os.makedirs(os.path.join(project, ".git"))
+        if shared:
+            open(os.path.join(project, ".git", "sushi-shared-tree"), "w").close()
+        return project
+
+    def test_state_and_log_go_home_in_a_shared_tree(self):
+        project = self.make_project(shared=True)
+        sushistyle.save_state(project, {"reminded": 1})
+        sushistyle.log(project, "a finding")
+        self.assertFalse(os.path.exists(os.path.join(project, ".sushi")))
+        self.assertTrue(os.path.isfile(os.path.join(ISOLATED_HOME, ".sushi", "logs", "sushistyle.log")))
+
+    def test_negative_control_an_ordinary_project_keeps_its_own(self):
+        project = self.make_project(shared=False)
+        sushistyle.log(project, "a finding")
+        self.assertTrue(os.path.isfile(os.path.join(project, ".sushi", "logs", "sushistyle.log")))
+
+
 if __name__ == "__main__":
     unittest.main()

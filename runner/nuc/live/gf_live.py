@@ -47,8 +47,7 @@ STATE = os.environ.get("GF_LIVE_STATE", "/home/runner/.gf-live")
 SHIM_DIR = os.path.dirname(os.path.realpath(__file__)) + "/bin"
 JOBS_URL = os.environ.get("GF_JOBS_URL", "http://host.containers.internal:8790/jobs").rstrip("/")
 TAIL_LINES = 80
-# Paths whose change makes the configure phase run again (LIVE_JOBS.md 4.6);
-# a step adds its own with GF_LIVE_INPUTS (space-separated globs).
+# Paths whose change makes the configure phase run again (LIVE_JOBS.md 4.6).
 CONFIGURE_INPUTS = ("CMakeLists.txt", "*/CMakeLists.txt", "*.cmake", "*.cmake.in", "CMakePresets.json",
                     "CMakeUserPresets.json", "*.lock", "*/*.lock")
 # The small class publish accepts: SushiBuild's (one local slip per file, at
@@ -660,24 +659,20 @@ def matches(path: str, globs) -> bool:
 def plan_for(paths: list[str], steps: list[dict], failed: str):
     """The phase map (LIVE_JOBS.md 4.5-4.6): which steps rerun, and whether configure does.
 
-    Steps rerun from the earliest captured step whose declared inputs
-    (GF_LIVE_INPUTS) a changed path matches, through the failed step; the
-    failed step always reruns. Configure reruns only when a CMake input (or a
-    lock file) changed; compile is ninja's and ccache's to keep incremental;
-    tests always run."""
+    Every captured work step reruns, from the first through the failed step,
+    whatever the change: a result that stands for the new head is made of the
+    job's own step list, so a compile before the failed step is never taken
+    from the old head. Ninja and ccache keep that incremental. Configure
+    reruns only when a CMake input (or a lock file) changed. The steps after
+    the failed one are the hold's to judge (cmd_hold: complete_if_green only
+    when no work step comes after it)."""
     idx = [i for i, s in enumerate(steps) if s["action"] == failed]
     if not idx:
         return {"steps": [], "configure": True, "reason": "failed step not captured"}
     last = idx[-1]
-    first = last
-    for i, s in enumerate(steps[:last]):
-        globs = (s["env"].get("GF_LIVE_INPUTS") or "").split()
-        if globs and any(matches(p, globs) for p in paths):
-            first = i
-            break
     configure = any(matches(p, CONFIGURE_INPUTS) for p in paths)
-    return {"steps": steps[first:last + 1], "configure": configure,
-            "first": steps[first]["action"], "changed": paths[:200]}
+    return {"steps": steps[:last + 1], "configure": configure,
+            "first": steps[0]["action"], "changed": paths[:200]}
 
 
 def rerun_step(step: dict, skip_configure: bool) -> int:
