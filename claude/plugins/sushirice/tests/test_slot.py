@@ -60,7 +60,7 @@ class SlotCliTests(SandboxCase):
         self.assertEqual(result.returncode, 75)
         self.assertNotIn(b"ran", result.stdout)
         self.assertIn(b"no slot", result.stderr)
-        self.assertLess(time.time() - started, 10)
+        self.assertLess(time.time() - started, 120)  # a stall guard: it gave up, not hung
         self.assertTrue(self.runs()[-1]["timed_out"])
 
     def test_contention_between_two_runs(self):

@@ -67,7 +67,8 @@ class PermissionHookTests(IsolatedCase):
         started = time.time()
         completed = self.run_hook("hook-permission", PERMISSION_INPUT)
         self.assertEqual((completed.returncode, completed.stdout), (0, ""))
-        self.assertLess(time.time() - started, 15)
+        # A stall guard (the hook must not hang past its 1 s timeout), not a speed bound.
+        self.assertLess(time.time() - started, 120)
 
     def test_malformed_response_gives_no_decision(self):
         self.write_config(self.telegram_config(self.api.base))

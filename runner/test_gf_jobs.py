@@ -73,9 +73,14 @@ class TestHoldClass(JobsCase):
     def test_failed_job_holds_lists_and_releases(self):
         self.start("nuc-1-a")
         self.fail_phase("nuc-1-a", [{"kind": "compile", "file": "a.cpp", "line": 3, "message": "x"}])
+        before = time.time()
         st, got = self.call("POST", "/nuc-1-a/hold", {"failed_step": "build"}, job="nuc-1-a")
+        after = time.time()
         self.assertTrue(got["granted"])
-        self.assertAlmostEqual(got["deadline"] - time.time(), 20 * 60, delta=5)
+        # 20 minutes from when the hold was granted: between the request's start and end,
+        # however long it took (a +-5 s window around the check's own time was a time bound).
+        self.assertGreaterEqual(got["deadline"], before + 20 * 60 - 1)
+        self.assertLessEqual(got["deadline"], after + 20 * 60 + 1)
         st, listing = self.call("GET", "")
         (j,) = listing["jobs"]
         self.assertEqual((j["id"], j["state"], j["errors"], j["failed_step"]), ("nuc-1-a", "holding", 1, "build"))
