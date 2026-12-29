@@ -50,7 +50,6 @@ import argparse
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
-from functools import lru_cache
 import json
 from pathlib import Path
 import re
@@ -58,7 +57,7 @@ import sys
 
 import check_state_machines as hunt
 import clang_ast
-from clang_ast import Node
+from clang_ast import Node, on_disk
 import project
 
 LOOPS: tuple[str, ...] = ("ForStmt", "WhileStmt", "DoStmt", "CXXForRangeStmt")
@@ -381,20 +380,6 @@ def describe(reads: Reads, variables: set[str], fields: set[str]) -> str:
 
 
 # --- walking a translation unit -------------------------------------------------
-
-@lru_cache(maxsize=None)
-def on_disk(path: str) -> bool:
-    """Whether a path names a source file on disk. A compiler's pseudo-files (<built-in>,
-    <command line>, <scratch space>, whether bare or joined to a directory) and files that
-    are gone name none: nothing in them can be read for text or lines."""
-    if not path:
-        return False
-    name: str = Path(path).name
-    if name.startswith("<") and name.endswith(">"):
-        return False
-    result: bool = Path(path).is_file()
-    return result
-
 
 class UnitAnalysis:
     """Finds the branches in loops of one unit's kept declarations."""

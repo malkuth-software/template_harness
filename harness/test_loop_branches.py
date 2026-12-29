@@ -145,6 +145,20 @@ class PseudoFileTests(unittest.TestCase):
             self.assertEqual(len(analysis.loop_stack), 1)
             self.assertEqual(analysis.files, {real.as_posix()})
 
+    def test_source_text_of_pseudo_files_is_empty(self) -> None:
+        # Every reader of node text (the AST converter's literals included) goes through
+        # SourceText: a pseudo-file joined to the build directory reads as empty, never opened.
+        with tempfile.TemporaryDirectory() as directory:
+            root: Path = Path(directory).resolve()
+            real: Path = root / "real.cpp"
+            real.write_text("int x = 42;\n", encoding="utf-8")
+            source: branches.clang_ast.SourceText = branches.clang_ast.SourceText()
+            name: str
+            for name in ("<built-in>", "<command line>", "<scratch space>", "gone.cpp"):
+                self.assertEqual(source.text((root / name).as_posix(), 0, 4), "")
+            # The control: a real file's text is read.
+            self.assertEqual(source.text(real.as_posix(), 8, 10), "42")
+
 
 class DecisionTests(unittest.TestCase):
     def test_decisions_match_by_path_function_and_condition(self) -> None:
