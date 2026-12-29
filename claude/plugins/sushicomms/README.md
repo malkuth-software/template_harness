@@ -59,7 +59,11 @@ and edits of the store.
   store every 5 s (one `stat`; the store is read only when it changed) and
   prints one line per newly met batch-complete state. It exits when its parent session goes away.
 - **Files it writes**: the store (default `<project>/.sushi/state/sushicomms/state.json`, plus a
-  short-lived `state.json.lock` directory beside it); other state in
+  short-lived `state.json.lock` directory beside it, holding the holder's pid and host, and
+  for a moment `state.json.lock.break` while a waiter breaks a dead holder's lock). Only a dead
+  holder's lock is broken, or one held past an hour; a live, slow holder is waited for. A
+  filing that waits past 20 s (`SUSHI_LOCK_TIMEOUT_S` overrides) changes nothing and exits 75,
+  busy, with the reason on stderr; any other refusal exits 1. Other state in
   `<project>/.sushi/state/sushicomms/` (reminder dedupe, announced batch states); a log at `<project>/.sushi/logs/sushicomms.log`.
   `export-queue --out FILE` and `registry init` write only where you tell them to.
 - **Commands it runs**: `git rev-parse` (read-only) when `handoff` is called without `--head`.

@@ -57,7 +57,7 @@ import sys
 
 import check_state_machines as hunt
 import clang_ast
-from clang_ast import Node
+from clang_ast import Node, on_disk
 import project
 
 LOOPS: tuple[str, ...] = ("ForStmt", "WhileStmt", "DoStmt", "CXXForRangeStmt")
@@ -405,6 +405,9 @@ class UnitAnalysis:
         clang_ast.walk(top, self.visit)
 
     def visit(self, node: Node, parents: list[Node]) -> None:
+        if node.file and not on_disk(node.file):
+            # A node of a pseudo-file (a built-in macro's expansion): no text, no line, no finding.
+            return
         if node.file:
             self.files.add(node.file)
         # Leave loops the walk has moved past.
@@ -459,7 +462,9 @@ class UnitAnalysis:
         cls: str
         reason: str
         cls, reason = classify(condition, loop, then)
-        text: str = " ".join(self.source.node_text(condition).split())[:200]
+        text: str = ""
+        if not condition.file or on_disk(condition.file):
+            text = " ".join(self.source.node_text(condition).split())[:200]
         function: str = enclosing_function(parents)
         line: int = self.source.line(node.file, node.begin)
         self.findings.append(Finding(self.relative(node.file), line, node.begin, function, loop.line, loop.kind,
@@ -563,6 +568,10 @@ def unit_jobs(entries: list[dict], root: Path, paths: list[str]) -> list[UnitJob
     entry: dict
     for entry in entries:
         source: Path = hunt.normalized(entry["file"], entry["directory"])
+        if not on_disk(str(source)):
+            # A compile-database entry for a pseudo-file (<built-in>, <command line>) or a file
+            # that is gone: no unit to read.
+            continue
         relative: str = hunt.first_party(source, root)
         if not relative or relative in seen:
             continue

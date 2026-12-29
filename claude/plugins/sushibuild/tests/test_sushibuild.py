@@ -460,11 +460,16 @@ class DetachTests(ProjectCase):
         return log
 
     def test_detach_then_wait_running_then_done(self):
-        command = "echo starting; sleep 2; cat %s; exit 1" % shlex.quote(self.small_log())
+        # The build waits for a gate file this test makes only after `run --detach` has
+        # returned and the build was seen running: detach returning before the build ends is
+        # shown by order, not by a time bound (a 1.8 s bound on a 2 s sleep failed by chance
+        # under load).
+        gate = os.path.join(self.root, "go")
+        command = "echo starting; while [ ! -e %s ]; do sleep 0.05; done; cat %s; exit 1" % (
+            shlex.quote(gate), shlex.quote(self.small_log()))
         run_json(["begin", "--command", command], self.root)
-        started = time.time()
         code, out = run_json(["run", "--detach"], self.root)
-        self.assertLess(time.time() - started, 1.8)
+        self.assertFalse(os.path.exists(gate))
         self.assertTrue(out["detached"])
         self.assertEqual(out["build"], 1)
         run = load_json(self.state("run.json"))
@@ -475,7 +480,9 @@ class DetachTests(ProjectCase):
         code, out = run_json(["run"], self.root)  # no second build while one runs
         self.assertEqual(code, 2)
         self.assertIn("detached build is still running", out["error"])
-        code, out = run_json(["wait", "--max", "20"], self.root)
+        with open(gate, "w"):
+            pass
+        code, out = run_json(["wait", "--max", "120"], self.root)  # a stall guard, not a bound
         self.assertEqual(out["status"], "done")
         self.assertEqual(out["exit"], 1)
         self.assertEqual(out["prelim"], "small")
@@ -502,7 +509,7 @@ class DetachTests(ProjectCase):
         self.assertEqual(out["status"], "done")
         self.assertTrue(out["timed_out"])
         self.assertEqual(out["prelim"], "big")
-        deadline = time.time() + 5
+        deadline = time.time() + 60  # a stall guard: gone at once, or the test is hung
         alive = True
         while time.time() < deadline and alive:
             try:

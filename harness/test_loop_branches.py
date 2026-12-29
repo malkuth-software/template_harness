@@ -111,6 +111,55 @@ class LibclangClassTests(ClassChecks, unittest.TestCase):
     reader = "libclang"
 
 
+class PseudoFileTests(unittest.TestCase):
+    """Entries and nodes that name no file on disk are skipped, never opened; real ones are kept."""
+
+    def test_unit_jobs_skip_pseudo_and_missing_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root: Path = Path(directory).resolve()
+            first: str = branches.hunt.FIRST_PARTY[0]
+            (root / first).mkdir()
+            (root / first / "real.cpp").write_text("int f() { return 0; }\n", encoding="utf-8")
+            entries: list[dict] = [
+                {"directory": str(root), "file": "<built-in>", "command": "clang++ -c <built-in>"},
+                {"directory": str(root / first), "file": "<command line>", "command": "clang++"},
+                {"directory": str(root), "file": first + "/missing.cpp", "command": "clang++ -c missing.cpp"},
+                {"directory": str(root), "file": first + "/real.cpp", "command": "clang++ -c real.cpp"},
+            ]
+            jobs: list[branches.UnitJob] = branches.unit_jobs(entries, root, [])
+        self.assertEqual([job.entry["file"] for job in jobs], [first + "/real.cpp"])
+
+    def test_nodes_of_pseudo_files_are_not_read(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root: Path = Path(directory).resolve()
+            real: Path = root / "real.cpp"
+            real.write_text("for (;;) {}\n", encoding="utf-8")
+            analysis: branches.UnitAnalysis = branches.UnitAnalysis(root, branches.clang_ast.SourceText())
+            name: str
+            for name in ("<built-in>", "<command line>", "<scratch space>", "gone.cpp"):
+                loop: branches.Node = branches.Node("ForStmt", (root / name).as_posix(), 0, 3, False)
+                analysis.visit(loop, [])
+            self.assertEqual((analysis.loop_stack, analysis.files, analysis.findings), ([], set(), []))
+            # The control: a loop in a real file is taken.
+            analysis.visit(branches.Node("ForStmt", real.as_posix(), 0, 3, False), [])
+            self.assertEqual(len(analysis.loop_stack), 1)
+            self.assertEqual(analysis.files, {real.as_posix()})
+
+    def test_source_text_of_pseudo_files_is_empty(self) -> None:
+        # Every reader of node text (the AST converter's literals included) goes through
+        # SourceText: a pseudo-file joined to the build directory reads as empty, never opened.
+        with tempfile.TemporaryDirectory() as directory:
+            root: Path = Path(directory).resolve()
+            real: Path = root / "real.cpp"
+            real.write_text("int x = 42;\n", encoding="utf-8")
+            source: branches.clang_ast.SourceText = branches.clang_ast.SourceText()
+            name: str
+            for name in ("<built-in>", "<command line>", "<scratch space>", "gone.cpp"):
+                self.assertEqual(source.text((root / name).as_posix(), 0, 4), "")
+            # The control: a real file's text is read.
+            self.assertEqual(source.text(real.as_posix(), 8, 10), "42")
+
+
 class DecisionTests(unittest.TestCase):
     def test_decisions_match_by_path_function_and_condition(self) -> None:
         decisions: list[branches.Decision] = [branches.Decision("src/a.cpp", "f", "x > 0", "keep", "the point")]

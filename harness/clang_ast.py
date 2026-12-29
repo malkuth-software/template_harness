@@ -67,6 +67,7 @@ Where the two backends can differ, and why:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 import os
 from pathlib import Path
 import re
@@ -368,6 +369,21 @@ def assign_positional_roles(node: Node) -> None:
         node.roles[names[index]] = node.children[index]
 
 
+@lru_cache(maxsize=None)
+def on_disk(path: str) -> bool:
+    """Whether a path names a source file on disk. A compiler's pseudo-files (<built-in>,
+    <command line>, <scratch space>, whether bare or joined to a directory) and files that
+    are gone name none: nothing in them can be read for text or lines."""
+    if not path:
+        return False
+    name: str = Path(path).name
+    if name.startswith("<") and name.endswith(">"):
+        return False
+    result: bool = Path(path).is_file()
+    return result
+
+
+
 class SourceText:
     """Source files read as bytes once, for slicing by node offsets and finding lines."""
 
@@ -377,7 +393,9 @@ class SourceText:
 
     def bytes_of(self, path: str) -> bytes:
         if path not in self.data:
-            self.data[path] = Path(path).read_bytes()
+            # A pseudo-file (<built-in>, a macro's expansion) or a file that is gone
+            # has no text: its nodes read as empty.
+            self.data[path] = Path(path).read_bytes() if on_disk(path) else b""
         return self.data[path]
 
     def text(self, path: str, begin: int, end: int) -> str:
