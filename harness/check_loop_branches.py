@@ -50,6 +50,7 @@ import argparse
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 import json
 from pathlib import Path
 import re
@@ -381,6 +382,20 @@ def describe(reads: Reads, variables: set[str], fields: set[str]) -> str:
 
 # --- walking a translation unit -------------------------------------------------
 
+@lru_cache(maxsize=None)
+def on_disk(path: str) -> bool:
+    """Whether a path names a source file on disk. A compiler's pseudo-files (<built-in>,
+    <command line>, <scratch space>, whether bare or joined to a directory) and files that
+    are gone name none: nothing in them can be read for text or lines."""
+    if not path:
+        return False
+    name: str = Path(path).name
+    if name.startswith("<") and name.endswith(">"):
+        return False
+    result: bool = Path(path).is_file()
+    return result
+
+
 class UnitAnalysis:
     """Finds the branches in loops of one unit's kept declarations."""
 
@@ -405,6 +420,9 @@ class UnitAnalysis:
         clang_ast.walk(top, self.visit)
 
     def visit(self, node: Node, parents: list[Node]) -> None:
+        if node.file and not on_disk(node.file):
+            # A node of a pseudo-file (a built-in macro's expansion): no text, no line, no finding.
+            return
         if node.file:
             self.files.add(node.file)
         # Leave loops the walk has moved past.
@@ -459,7 +477,9 @@ class UnitAnalysis:
         cls: str
         reason: str
         cls, reason = classify(condition, loop, then)
-        text: str = " ".join(self.source.node_text(condition).split())[:200]
+        text: str = ""
+        if not condition.file or on_disk(condition.file):
+            text = " ".join(self.source.node_text(condition).split())[:200]
         function: str = enclosing_function(parents)
         line: int = self.source.line(node.file, node.begin)
         self.findings.append(Finding(self.relative(node.file), line, node.begin, function, loop.line, loop.kind,
@@ -563,6 +583,10 @@ def unit_jobs(entries: list[dict], root: Path, paths: list[str]) -> list[UnitJob
     entry: dict
     for entry in entries:
         source: Path = hunt.normalized(entry["file"], entry["directory"])
+        if not on_disk(str(source)):
+            # A compile-database entry for a pseudo-file (<built-in>, <command line>) or a file
+            # that is gone: no unit to read.
+            continue
         relative: str = hunt.first_party(source, root)
         if not relative or relative in seen:
             continue
