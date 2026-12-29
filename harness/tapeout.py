@@ -113,7 +113,7 @@ MACOS_FOLDERS: tuple[str, ...] = ('src/hosted/macos/api/include', 'src/hosted/ma
 RUNTIME_SOURCES: dict[str, dict[str, tuple[str, ...]]] = {
     'macos': {'gui_forms': ('tools/cross_runtime.py', 'tools/own_runtime.py'),
               'stxlib': ('cmake/macos-from-linux.cmake', 'cmake/macos-from-linux-rules.cmake', 'src/hosted/macos/api',
-                         'tools/macos_runtimes')},
+                         'tools/macos_api', 'tools/macos_runtimes')},
     'windows': {'gui_forms': ('cmake/llvm-windows-msvc-own.cmake', 'cmake/llvm-windows-msvc-rules.cmake',
                               'cmake/llvm-windows-msvc.cmake', 'tools/cross_runtime.py', 'tools/own_runtime.py'),
                 'stxlib': ('include', 'src', 'tools/windows_libcxx')}}
