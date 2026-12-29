@@ -1,5 +1,5 @@
 # The GUI.Forms SDK {{title}} builds against (owner decision 4: a
-# pinned v0.2.N release). GUI.Forms releases its SDK as source, for any
+# pinned release, of the v1.0.N line built with libc++ 23). GUI.Forms releases its SDK as source, for any
 # target: gui-forms-sdk-<version>-source.tar.gz, holding
 # gui-forms-sdk-<version>/ (the release tree, its pinned third-party sources
 # and SDK_MANIFEST.json), with its digest in the release's SHA256SUMS.txt.
@@ -16,10 +16,10 @@ schema = 2
 
 [release]
 repository = "malkuth-software/gui_forms"
-tag = "v0.2.1308"
+tag = "v1.0.1832"
 # The source archive's name; pin substitutes the release's version.
 source_asset = "gui-forms-sdk-{version}-source.tar.gz"
 
 [source]
-name = "gui-forms-sdk-0.2.1308-source.tar.gz"
-sha256 = "5901371ff1dca728c89d1a05ee555a4dfcabf281d628546e0fe7a2fac3f85170"
+name = "gui-forms-sdk-1.0.1832-source.tar.gz"
+sha256 = "146d61a1d6c334988e886173aaad489d16a5232cb399bd7035e0e5ac2c0cd0e2"
