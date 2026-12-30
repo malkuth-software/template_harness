@@ -47,6 +47,19 @@ class CrlfGuard(RepoTestCase):
         self.assertEqual(self.crlf("git add new"), ["deny"])
         self.assertEqual(self.crlf("git add src"), [])  # nothing changed there
 
+    def test_new_crlf_files_count_whatever_their_paths_hold(self):
+        # The class: a reply read by splitting a line in which a field is a path. Paths with no, one, two
+        # and three spaces must all be counted, so a name never decides whether the guard runs.
+        for spaces in range(4):
+            with self.subTest(spaces=spaces):
+                folder = "new" + " x" * spaces
+                for k in range(22):
+                    self.write(self.repo, "%s/n%02d.txt" % (folder, k), CRLF)
+                self.assertEqual(self.crlf("git add ."), ["deny"])
+                for k in range(22):
+                    os.remove(os.path.join(self.repo, folder, "n%02d.txt" % k))
+                os.rmdir(os.path.join(self.repo, folder))
+
     def test_ignored_files_not_counted(self):
         self.write(self.repo, ".gitignore", "gen/\n")
         for k in range(25):

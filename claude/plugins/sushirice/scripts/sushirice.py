@@ -197,16 +197,7 @@ def sushitree():
 def base_dir(project_root):
     """The directory whose .sushi/ holds state and logs: the project root, or the home directory when
     there is none or when the project is a shared working tree without a .sushi/ (sushitree.py)."""
-    home = os.path.expanduser("~")
-    if not project_root:
-        return home
-    if os.path.isdir(os.path.join(project_root, ".sushi")):
-        return project_root
-    try:
-        sushitree().check_sushi_creation(project_root, os.path.join(project_root, ".sushi"))
-    except sushitree().SharedTreeError:
-        return home
-    return project_root
+    return os.path.dirname(sushitree().sushi_base(project_root))
 
 
 def state_dir(project_root, create=True):

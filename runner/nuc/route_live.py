@@ -15,8 +15,11 @@ A routed job is one whose runs-on names vars.LINUX_X64_RUNNER. In each, it:
   - adds `steps.gf-live.outputs.adopted != 'true'` to every other step's
     condition, so an adopted job skips its own work;
   - adds the failure-only hold as the last step, with the step order: the ids
-    of all steps, and of the unconditional ones (the work a green rerun of
-    the failed step must cover for its result to be the whole job's).
+    of all steps, and of the work steps (GF_LIVE_ORDER): every step but those
+    that run only for a failure, a cancel or always() alone (work_condition).
+    A held job's green rerun stands for the whole job only when no work step
+    comes after the failed one, so a gate under a matrix or outcome condition
+    is work, as an unconditional step is.
 
 Editing is textual, keyed on the block structure GitHub's workflows use
 (two-space indents, `- ` step items), so comments and layout stay as they
@@ -138,6 +141,18 @@ def condition_text(lines: list[str], at: int, last: int) -> str:
     return (m.group(1) if m else body).strip()
 
 
+def work_condition(condition: str) -> bool:
+    """Whether a step under `condition` is work a green job would have run: everything but a step that runs
+    only after a failure or a cancel (failure(), cancelled() first) or is guarded by always() alone, none of
+    which is a gate of a green result."""
+    text = re.sub(r"\s+", " ", condition).strip()
+    if text == "always()":
+        return False
+    if re.match(r"^(failure|cancelled)\(\)(\s*&&|$)", text):
+        return False
+    return True
+
+
 def route_job(lines: list[str], start: int, end: int):
     """The job's lines with the live steps, or None if it is not routed or already done."""
     block = lines[start:end]
@@ -170,6 +185,8 @@ def route_job(lines: list[str], start: int, end: int):
             guard = [pad + "  if: " + GUARD + "\n"]
         else:
             old = condition_text(lines, *cond)
+            if work_condition(old):
+                ids_work.append(sid)
             guard = [pad + "  if: >-\n", pad + "    %s && (%s)\n" % (GUARD, old)]
         # Normalise the dash line to a plain key line, drop the old condition,
         # then put the id and the guarded condition first and the dash back.

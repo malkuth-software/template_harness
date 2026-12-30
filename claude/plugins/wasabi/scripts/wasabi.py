@@ -1341,12 +1341,20 @@ def blob_crlf(call, root, specs, deadline):
         end = out.find(b"\n", pos)
         if end < 0:
             break
-        header = out[pos:end].decode("utf-8", "replace")
+        header = out[pos:end]
         pos = end + 1
-        parts = header.split()
-        if len(parts) != 3 or parts[1] in ("missing", "ambiguous"):
+        # Read by position, never by splitting the whole line: a name that git cannot resolve is answered
+        # as `<name> missing` (or `ambiguous`), and the name may hold spaces. Any other answer is
+        # `<object id> <type> <size>`, none of which holds a space.
+        name = spec.encode("utf-8", "surrogateescape")
+        if header in (name + b" missing", name + b" ambiguous"):
             answer[spec] = None
             continue
+        parts = header.decode("ascii", "replace").split(" ")
+        if len(parts) != 3 or not parts[2].isdigit():
+            # A reply this reader does not know: the positions after it are unknown, so the rest stay
+            # unread (missing), and the guard's caller sees them as unchecked.
+            break
         size = int(parts[2])
         content = out[pos:pos + size]
         pos += size + 1
@@ -2098,8 +2106,26 @@ def build_output(findings):
 
 # ======================================================================== state and logs
 
+_SUSHITREE = None
+
+
+def sushitree():
+    """This plugin's copy of sushitree.py, loaded by path on first use."""
+    global _SUSHITREE
+    if _SUSHITREE is None:
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sushitree.py")
+        spec = importlib.util.spec_from_file_location("wasabi_sushitree", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _SUSHITREE = module
+    return _SUSHITREE
+
+
 def sushi_dir(project_root, *parts):
-    directory = os.path.join(project_root or os.path.expanduser("~"), ".sushi", *parts)
+    """A directory under this project's .sushi (sushitree.sushi_base): ~/.sushi in a shared working tree
+    that has none, so a finding never creates .sushi/ there."""
+    directory = os.path.join(sushitree().sushi_base(project_root), *parts)
     os.makedirs(directory, exist_ok=True)
     return directory
 

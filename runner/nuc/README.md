@@ -86,8 +86,8 @@ for 20 minutes, in-place fixes may be published only for the small class).
      publish refuses anything outside the small class: more than 3 fixes, a fix touching more than one file or more than 40 lines, or one that adds, deletes or renames a file.
 2. **Larger fixes:**
    - Write them locally from the registry's errors and push to the PR as usual.
-   - The push starts a new run (the held job's run has already ended; its container outlives it). The new run's first step asks the registry for a held job of the same key (repository, PR, workflow, job, matrix leg). The registry has that job adopt the new head: it applies the change, maps the changed paths to phases (configure reruns only for CMake inputs and lock files; a step declares more with `GF_LIVE_INPUTS`), and reruns the failed step.
-   - If the failed step was the job's last unconditional step, the result is the whole job's: the new run reports it as its own check and builds nothing (green), or fails with the held job's errors (red, and the job keeps holding).
+   - The push starts a new run (the held job's run has already ended; its container outlives it). The new run's first step asks the registry for a held job of the same key (repository, PR, workflow, job, matrix leg). The registry has that job adopt the new head: it applies the change and reruns every step of the job up to and including the failed one (ninja and ccache keep the compile incremental; configure reruns only for CMake inputs and lock files).
+   - If no work step comes after the failed step, the result is the whole job's. Work steps are every step except those that run only for a failure or a cancel, or under `always()` alone, so a gate under a matrix or outcome condition is a work step. In that case the new run reports it as its own check and builds nothing (green), or fails with the held job's errors (red, and the job keeps holding).
    - Otherwise, or if the change does not apply, the new run builds as usual on a warm ccache, and the held job is released.
    - `gf-job adopt ID SHA` does the same by hand.
 
@@ -128,7 +128,7 @@ Short means minutes on one core and a few GB. A job that compiles is long.
             GF_LIVE_STEPS: ${{ toJSON(steps) }}
             GF_LIVE_MATRIX: ${{ toJSON(matrix) }}
             GF_LIVE_ALL: <every step id, in order>
-            GF_LIVE_ORDER: <the ids of the unconditional steps>
+            GF_LIVE_ORDER: <the ids of the work steps: all but failure-, cancel- and bare always() steps>
           run: gf-hold
   ```
 
