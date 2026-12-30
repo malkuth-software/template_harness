@@ -68,6 +68,9 @@ run another linker. Remove it; the toolchain file already sets the linker.
 configure without the static runtime archives. Load `.ci/local-build-env.sh`,
 which names the restored runtime, or build it:
 `python3 template_harness/harness/restore_local.py runtime --platform linux-x64`.
+The variable is read at every configure, and Ninja configures again whenever
+a CMake file changes, so set it for every `cmake --build` of the tree, not
+only for the first configure.
 
 **"The harness builds macOS against the macOS 15 SDK and found no MacOSX15*.sdk ..."**
 from `llvm.cmake`. Install the Command Line Tools for macOS 15 (they keep
