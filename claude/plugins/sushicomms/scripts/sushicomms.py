@@ -199,18 +199,8 @@ def ensure_dir(directory):
 
 
 def sushi_base(project_root):
-    """<project>/.sushi, or ~/.sushi when the project's .sushi/ may not be created (a shared tree)."""
-    home = os.path.join(os.path.expanduser("~"), ".sushi")
-    if not project_root:
-        return home
-    base = os.path.join(project_root, ".sushi")
-    if os.path.isdir(base):
-        return base
-    try:
-        sushitree().check_sushi_creation(project_root, base)
-    except sushitree().SharedTreeError:
-        return home
-    return base
+    """<project>/.sushi, or ~/.sushi when the project's .sushi/ may not be created (sushitree.sushi_base)."""
+    return sushitree().sushi_base(project_root)
 
 
 def resolve_project(explicit=None):

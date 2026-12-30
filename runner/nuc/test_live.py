@@ -90,21 +90,29 @@ class TestShimClass(unittest.TestCase):
 
 
 class TestPhaseMapClass(unittest.TestCase):
-    steps = [{"action": "setup", "env": {"GF_LIVE_INPUTS": "tools/gen/*"}},
-             {"action": "build", "env": {}}, {"action": "test", "env": {}}]
+    steps = [{"action": "setup", "env": {}}, {"action": "build", "env": {}}, {"action": "test", "env": {}}]
 
-    def test_source_change_reruns_failed_step_without_configure(self):
+    def test_source_change_reruns_every_step_through_the_failed_one_without_configure(self):
         plan = gf_live.plan_for(["src/a.cpp"], self.steps, "build")
-        self.assertEqual(([s["action"] for s in plan["steps"]], plan["configure"]), (["build"], False))
+        self.assertEqual(([s["action"] for s in plan["steps"]], plan["configure"]), (["setup", "build"], False))
+
+    def test_every_earlier_step_reruns_whatever_changed(self):
+        # The class: a result for a new head is made of the job's own steps. Whatever the change (none,
+        # sources, data, a script a step reads), every captured step up to the failed one reruns, so a
+        # compile is never taken from the old head. The negative control: a step after the failed one is
+        # not the plan's (the hold judges it), so the plan is not "everything" by accident.
+        for paths in ([], ["src/a.cpp"], ["tests/data/x.bin"], ["tools/run_tests.py"], ["CMakeLists.txt"]):
+            with self.subTest(paths=paths):
+                plan = gf_live.plan_for(paths, self.steps, "test")
+                self.assertEqual([s["action"] for s in plan["steps"]], ["setup", "build", "test"])
+                plan = gf_live.plan_for(paths, self.steps, "build")
+                self.assertNotIn("test", [s["action"] for s in plan["steps"]])
 
     def test_cmake_change_reruns_configure(self):
         self.assertTrue(gf_live.plan_for(["src/CMakeLists.txt"], self.steps, "build")["configure"])
         self.assertTrue(gf_live.plan_for(["cmake/llvm.cmake"], self.steps, "build")["configure"])
         self.assertTrue(gf_live.plan_for(["toolchain.lock"], self.steps, "build")["configure"])
 
-    def test_declared_inputs_of_an_earlier_step(self):
-        plan = gf_live.plan_for(["tools/gen/x.py"], self.steps, "build")
-        self.assertEqual([s["action"] for s in plan["steps"]], ["setup", "build"])
 
 
 class TestSmallClass(unittest.TestCase):
@@ -262,8 +270,24 @@ class TestRouteClass(unittest.TestCase):
         self.assertEqual(steps[4]["with"], {"name": "logs"})
         env = steps[-1]["env"]
         self.assertEqual(env["GF_LIVE_ALL"], "gf-s1 build gf-s3 gf-s4")
-        self.assertEqual(env["GF_LIVE_ORDER"], "gf-s1 build")
+        # Gates under a matrix condition and under always() with more are work; nothing else is.
+        self.assertEqual(env["GF_LIVE_ORDER"], "gf-s1 build gf-s3 gf-s4")
         self.assertIn("# the build", new)
+
+    def test_only_failure_cancel_and_bare_always_steps_are_not_work(self):
+        # The class: a step a green job would have run counts as work after the failed one, so a held
+        # job's green rerun never stands for gates it skipped. The negative control: steps that run only
+        # for a failure or a cancel, or under always() alone, are not work.
+        work = ["matrix.leg == 'asan'", "!cancelled() && steps.build.outcome == 'success'",
+                "success()", "always() && steps.build.outcome == 'success'", "github.event_name == 'push'"]
+        not_work = ["failure()", "failure() && runner.environment == 'self-hosted'", "cancelled()", "always()",
+                    " always() "]
+        for condition in work:
+            with self.subTest(condition=condition):
+                self.assertTrue(route_live.work_condition(condition))
+        for condition in not_work:
+            with self.subTest(condition=condition):
+                self.assertFalse(route_live.work_condition(condition))
 
     def test_idempotent(self):
         once, _ = route_live.route(WORKFLOW)

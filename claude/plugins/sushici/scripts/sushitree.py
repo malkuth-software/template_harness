@@ -10,8 +10,8 @@ mark-shared and its shared_tree config): a `sushi-shared-tree` marker in
 the repository's git dir, a `.sushi/shared-tree` file, or the tree listed
 in `shared_tree.trees` / `shared_tree.paths` of ~/.sushi/wasabi.json or the
 tree's own .sushi/wasabi.json ($WASABI_CONFIG replaces both). FranSushi
-CLIs don't create `.sushi/` in such a tree: state belongs in the worker's
-own workspace.
+CLIs and hooks don't create `.sushi/` in such a tree: state belongs in the
+worker's own workspace (sushi_base answers where it goes).
 
 Standard library only, Python 3.9+, no subprocesses (hooks call it).
 """
@@ -117,6 +117,26 @@ def check_sushi_creation(root, path):
         raise SharedTreeError(
             "not creating %s: %s is a shared working tree (%s). Run from your own workspace, or pass "
             "--project <your workspace>." % (sushi, root, reason))
+
+
+def sushi_base(project_root):
+    """Where this project's .sushi is: <project>/.sushi, or ~/.sushi when there is no project or when the
+    project is a shared working tree whose .sushi/ may not be created here.
+
+    The one owner of that answer: every FranSushi writer (CLIs and hooks alike) takes its state and log
+    directories under it, so the shared-tree rule holds for all of them, not for the ones that
+    remembered it."""
+    home = os.path.join(os.path.expanduser("~"), ".sushi")
+    if not project_root:
+        return home
+    base = os.path.join(project_root, ".sushi")
+    if os.path.isdir(base):
+        return base
+    try:
+        check_sushi_creation(project_root, base)
+    except SharedTreeError:
+        return home
+    return base
 
 
 def make_dirs(root, path):

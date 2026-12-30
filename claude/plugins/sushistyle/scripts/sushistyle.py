@@ -369,8 +369,25 @@ def run_clang_tier(path, source_text, rules, config, project_root, gate):
 
 # ---------------------------------------------------------------- state
 
+_SUSHITREE = None
+
+
+def sushitree():
+    """This plugin's copy of sushitree.py, loaded by path on first use."""
+    global _SUSHITREE
+    if _SUSHITREE is None:
+        import importlib.util
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sushitree.py")
+        spec = importlib.util.spec_from_file_location("sushistyle_sushitree", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _SUSHITREE = module
+    return _SUSHITREE
+
+
 def state_path(project_root):
-    directory = os.path.join(project_root or os.path.expanduser("~"), ".sushi", "state")
+    """Under this project's .sushi (sushitree.sushi_base): ~/.sushi in a shared working tree that has none."""
+    directory = os.path.join(sushitree().sushi_base(project_root), "state")
     os.makedirs(directory, exist_ok=True)
     return os.path.join(directory, "sushistyle_reminded.json")
 
@@ -395,7 +412,7 @@ def save_state(project_root, state):
 
 
 def log(project_root, message):
-    directory = os.path.join(project_root or os.path.expanduser("~"), ".sushi", "logs")
+    directory = os.path.join(sushitree().sushi_base(project_root), "logs")
     os.makedirs(directory, exist_ok=True)
     with open(os.path.join(directory, "sushistyle.log"), "a", encoding="utf-8") as handle:
         handle.write("%s %s\n" % (time.strftime("%Y-%m-%dT%H:%M:%S"), message))
