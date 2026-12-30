@@ -37,7 +37,7 @@ class HookEndToEnd(RepoTestCase):
         self.assertEqual(out["hookEventName"], "PreToolUse")
         self.assertEqual(out["permissionDecision"], "deny")
         self.assertIn("shared working tree", out["permissionDecisionReason"])
-        log = os.path.join(self.repo, ".sushi", "logs", "wasabi.log")
+        log = os.path.join(os.environ["HOME"], ".sushi", "logs", "wasabi.log")  # a shared tree logs home
         self.assertIn("deny shared_tree", read_text(log))
 
     def test_deny_wins_over_ask_and_warn(self):

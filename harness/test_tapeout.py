@@ -181,6 +181,7 @@ class Workspace(Scratch):
         self.harness: str = commit_files(sources / 'template_harness', {'harness/x': ''})
         self.stxlib: str = commit_files(sources / 'stxlib', {
             'x.hpp': '1', 'src/hosted/macos/api/facts.json': '', 'tools/macos_runtimes/build_runtimes.sh': '',
+            'tools/macos_api/link_by_name.py': '',
             'cmake/macos-from-linux.cmake': '', 'cmake/macos-from-linux-rules.cmake': '', 'include/y.hpp': '',
             'tools/windows_libcxx/build_libcxx.sh': '', 'tests/z.cpp': ''})
         self.stx: str = commit_files(sources / 'stx', {'stxlib.lock': self.lock('stxlib', self.stxlib)})
