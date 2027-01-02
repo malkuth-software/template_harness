@@ -66,6 +66,9 @@ prefix=${RUNNER_NAME:-$(scutil --get LocalHostName 2>/dev/null || hostname -s)}
 # one setup-python gives, not the Command Line Tools' older one.
 python_bin=$(ls -d "$toolcache"/Python/3.12.*/arm64/bin 2>/dev/null | tail -1 || true)
 [ -n "$python_bin" ] || { echo "slot $role: no Python 3.12 in $toolcache (bootstrap.sh)" >&2; exit 1; }
+# The tool cache's CMake next, for the jobs that run the NUC's ctest trees.
+cmake_bin=$(ls -d "$toolcache"/cmake/*/CMake.app/Contents/bin 2>/dev/null | tail -1 || true)
+[ -n "$cmake_bin" ] || { echo "slot $role: no CMake in $toolcache (bootstrap.sh)" >&2; exit 1; }
 
 uid=$(id -u "$account")
 group=$(id -gn "$account")
@@ -135,7 +138,7 @@ while :; do
   # setup-python finds the tool cache's Python by RUNNER_TOOL_CACHE and
   # AGENT_TOOLSDIRECTORY, and a job's plain python3 is the cache's 3.12.
   printf '%s\n' "RUNNER_TOOL_CACHE=$toolcache" "AGENT_TOOLSDIRECTORY=$toolcache" \
-    "PATH=$python_bin:/usr/bin:/bin:/usr/sbin:/sbin" "LANG=en_US.UTF-8" > "$job/runner/.env"
+    "PATH=$python_bin:$cmake_bin:/usr/bin:/bin:/usr/sbin:/sbin" "LANG=en_US.UTF-8" > "$job/runner/.env"
   chown -R "$account:$group" "$job/runner"
   # The runner's own tool directory is <runner>/_work/_tool, whatever its
   # environment says: link it to the read-only tool cache, so setup-python
@@ -148,7 +151,7 @@ while :; do
     export ACTIONS_RUNNER_HOOK_JOB_STARTED="$lib/gf-mac-job-lock.sh"
     export TMPDIR="$job/tmp/"
     export RUNNER_TOOL_CACHE="$toolcache" AGENT_TOOLSDIRECTORY="$toolcache"
-    export PATH="$python_bin:/usr/bin:/bin:/usr/sbin:/sbin" LANG=en_US.UTF-8
+    export PATH="$python_bin:$cmake_bin:/usr/bin:/bin:/usr/sbin:/sbin" LANG=en_US.UTF-8
     cd "$job/runner"
     exec /usr/bin/sudo -u "$account" -H \
       --preserve-env=ACTIONS_RUNNER_INPUT_JITCONFIG,ACTIONS_RUNNER_HOOK_JOB_STARTED,TMPDIR,RUNNER_TOOL_CACHE,AGENT_TOOLSDIRECTORY,PATH,LANG \

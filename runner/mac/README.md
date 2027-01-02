@@ -42,6 +42,8 @@ which no job can read, and nothing of a job outlives the job.
   `python3` is 3.12 too. setup-python installs a version it does not find with sudo, which no
   job account has, so a job that asks for another version fails; add that version to
   bootstrap.sh.
+  The cache holds Kitware's CMake too (`CMAKE_VERSION`, the build host's version, pinned by
+  SHA-256), next on the jobs' `PATH`, for jobs that run `ctest` on trees the build host built.
 - **The network:** the runner makes only outbound connections and opens no port. The
   application firewall is the operator's choice; the bootstrap leaves it as it is.
 

@@ -27,7 +27,8 @@
 #     read-only; gf-mac-runner-slot in /usr/local/bin;
 #   - the tool cache /usr/local/gf-toolcache (read-only), holding the Python the
 #     jobs' setup-python asks for, pinned by version and SHA-256: setup-python
-#     installs a missing version with sudo, which no job account has;
+#     installs a missing version with sudo, which no job account has; and
+#     CMake, pinned the same way, for the jobs that run the NUC's ctest trees;
 #   - the fence job.sb, the sandbox profile every job runs under;
 #   - the launchd daemons gf-mac-runner.package and gf-mac-runner.census, one
 #     slot per role, sharing one job at a time;
@@ -48,6 +49,10 @@ RUNNER_SHA256=663c02b9a236af59c56083952e19e0e8a92db6118f6dd6bb57f65bb40085d1a0
 PYTHON_VERSION=3.12.10
 PYTHON_RELEASE=3.12.10-14343898437
 PYTHON_SHA256=4b313adc4862a77522d3a4761461015548fe065866f417e9d0a5ee3aa8a981eb
+# Kitware's universal macOS build, the version the NUC builds with: the jobs
+# that run what the NUC built call its ctest.
+CMAKE_VERSION=4.2.3
+CMAKE_SHA256=c2302d3e9c48daabee5ea7c4db4b2b93b989bcc89dae8b760880e00120641b5b
 
 state="/Library/Application Support/gf-runner"
 lib=/usr/local/lib/gf-runner
@@ -305,6 +310,20 @@ if [ ! -f "$toolcache/Python/$PYTHON_VERSION/arm64.complete" ]; then
   (cd "$download/python" && AGENT_TOOLSDIRECTORY="$toolcache" RUNNER_TOOL_CACHE="$toolcache" bash ./setup.sh)
   rm -rf "$download"
   [ -f "$toolcache/Python/$PYTHON_VERSION/arm64.complete" ] || die "Python $PYTHON_VERSION did not install into $toolcache"
+fi
+say "tool cache $toolcache (CMake $CMAKE_VERSION)"
+cmake_dir=$toolcache/cmake/$CMAKE_VERSION
+if [ ! -x "$cmake_dir/CMake.app/Contents/bin/ctest" ]; then
+  download=$(mktemp -d)
+  curl -fsSL -o "$download/cmake.tar.gz" \
+    "https://github.com/Kitware/CMake/releases/download/v$CMAKE_VERSION/cmake-$CMAKE_VERSION-macos-universal.tar.gz"
+  echo "$CMAKE_SHA256  $download/cmake.tar.gz" | shasum -a 256 -s -c - || die "CMake: SHA-256 mismatch"
+  tar -xzf "$download/cmake.tar.gz" -C "$download"
+  rm -rf "$cmake_dir"
+  install -d -m 0755 "$toolcache/cmake"
+  mv "$download/cmake-$CMAKE_VERSION-macos-universal" "$cmake_dir"
+  rm -rf "$download"
+  "$cmake_dir/CMake.app/Contents/bin/ctest" --version >/dev/null || die "CMake $CMAKE_VERSION does not run from $cmake_dir"
 fi
 # Nothing a job account can write: one job must not change what the next one runs.
 framework=/Library/Frameworks/Python.framework/Versions/${PYTHON_VERSION%.*}
