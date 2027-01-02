@@ -37,3 +37,4 @@ while [ ! -e "$held" ]; do
   sleep 2
 done
 echo "gf-mac-job-lock.sh: held"
+echo "gf-mac-job-lock.sh: tool cache ${RUNNER_TOOL_CACHE:-unset}, python3 $(command -v python3)"

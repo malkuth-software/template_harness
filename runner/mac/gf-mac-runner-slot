@@ -137,6 +137,11 @@ while :; do
   printf '%s\n' "RUNNER_TOOL_CACHE=$toolcache" "AGENT_TOOLSDIRECTORY=$toolcache" \
     "PATH=$python_bin:/usr/bin:/bin:/usr/sbin:/sbin" "LANG=en_US.UTF-8" > "$job/runner/.env"
   chown -R "$account:$group" "$job/runner"
+  # The runner's own tool directory is <runner>/_work/_tool, whatever its
+  # environment says: link it to the read-only tool cache, so setup-python
+  # finds the cache's Python there and can write nothing into it.
+  install -d -o "$account" -g "$group" -m 0700 "$job/runner/_work"
+  ln -sfn "$toolcache" "$job/runner/_work/_tool"
   current=$name
   (
     export ACTIONS_RUNNER_INPUT_JITCONFIG="$jit"
