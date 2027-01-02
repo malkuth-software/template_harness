@@ -20,14 +20,17 @@ rm -f "$held" "$err"
 # /usr/bin/python3, which is a stub that starts the developer tools' Python.
 python=$(command -v python3) || { echo "::error::gf-mac-job-lock.sh: no python3 on PATH"; exit 1; }
 echo "gf-mac-job-lock.sh: waiting for the job lock (one job at a time on this Mac)"
-nohup "$python" -I -c '
+# No nohup: on macOS it refuses to run without a terminal. The holder ignores
+# SIGHUP itself and reads nothing.
+"$python" -I -c '
 import fcntl, signal, sys
+signal.signal(signal.SIGHUP, signal.SIG_IGN)
 lock = open(sys.argv[1], "rb")
 fcntl.flock(lock, fcntl.LOCK_EX)
 open(sys.argv[2], "w").close()
 while True:
     signal.pause()
-' "$lock" "$held" >/dev/null 2>"$err" &
+' "$lock" "$held" </dev/null >/dev/null 2>"$err" &
 holder=$!
 while [ ! -e "$held" ]; do
   kill -0 "$holder" 2>/dev/null || { echo "::error::gf-mac-job-lock.sh: the lock holder exited before taking $lock"; cat "$err" 2>/dev/null; exit 1; }
