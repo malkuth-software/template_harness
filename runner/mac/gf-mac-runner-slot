@@ -1,0 +1,155 @@
+#!/bin/bash
+# One runner slot of the macOS appliance: mint a just-in-time runner config
+# with the GitHub App, run exactly one job as the role's account, wipe what
+# the job left, repeat. macOS has no containers, so a standard account with
+# no login stands in for the NUC's per-job container (../nuc/gf-runner-slot).
+#
+#   gf-mac-runner-slot package     the package role, as gfpkg
+#   gf-mac-runner-slot census      the census role, as gfcensus
+#
+# Started by launchd as root (gf-mac-runner.plist, one daemon per role).
+# /Library/Application Support/gf-runner/app.env (root, 0600): APP_ID,
+# INSTALLATION_ID, ORG, RUNNER_NAME, and per role LABELS_<ROLE> and
+# RUNNER_GROUP_ID_<ROLE> (app.env.example).
+# /Library/Application Support/gf-runner/app.pem: the App key (root, 0400).
+# Neither is readable by a job account, and the App key never enters a job.
+#
+# One registration carries one role's labels, and the account a runner runs
+# as is fixed before GitHub gives it a job, so each role has its own slot.
+# The two slots share one job at a time through the job lock: every job's
+# job-started hook (gf-mac-job-lock) waits for it and holds it until the job
+# ends (README.md, "One job at a time").
+#
+# Each job:
+#   1. mint NAME = <RUNNER_NAME>-<role>-<timestamp>, with the role's labels and
+#      runner group;
+#   2. the role's work folder ~/job, empty, with the runner cloned into it
+#      (cp -c: an APFS clone of the pinned runner, no copy);
+#   3. run.sh as the role's account; the jit config goes in the environment
+#      (ACTIONS_RUNNER_INPUT_JITCONFIG), never in an argument, since every
+#      account can read every process's arguments;
+#   4. afterwards: every process of the account is killed, the work folder,
+#      the rest of the home, the account's per-user temporary and cache
+#      folders and its files in /tmp and /var/tmp are deleted, and the
+#      registration is dropped when the runner never started a job (no
+#      Worker log in its _diag).
+#
+# Test hooks (never set by launchd): GF_SLOT_MINT names a command that prints
+# an encoded jit config, GF_SLOT_ONCE=1 runs one job and exits.
+set -euo pipefail
+role=${1:?usage: gf-mac-runner-slot package|census}
+case "$role" in
+  package) account=gfpkg ;;
+  census) account=gfcensus ;;
+  *) echo "gf-mac-runner-slot: unknown role $role (package or census)" >&2; exit 2 ;;
+esac
+state=${GF_RUNNER_DIR:-/Library/Application Support/gf-runner}
+lib=${GF_RUNNER_LIB:-/usr/local/lib/gf-runner}
+toolcache=${GF_TOOL_CACHE:-/usr/local/gf-toolcache}
+export GF_RUNNER_PEM="$state/app.pem"
+[ -n "${GF_SLOT_MINT:-}" ] || . "$state/app.env"
+. "$lib/gf-jit.sh"
+upper=$(printf %s "$role" | tr '[:lower:]' '[:upper:]')
+labels_name=LABELS_$upper
+group_name=RUNNER_GROUP_ID_$upper
+if [ -z "${GF_SLOT_MINT:-}" ]; then
+  LABELS=${!labels_name:-}
+  RUNNER_GROUP_ID=${!group_name:-}
+  if [ -z "$LABELS" ] || [ -z "$RUNNER_GROUP_ID" ]; then
+    echo "slot $role: set $labels_name and $group_name in $state/app.env" >&2
+    exit 1
+  fi
+fi
+prefix=${RUNNER_NAME:-$(scutil --get LocalHostName 2>/dev/null || hostname -s)}
+# The tool cache's Python 3.12 first on PATH: a job's plain python3 is then the
+# one setup-python gives, not the Command Line Tools' older one.
+python_bin=$(ls -d "$toolcache"/Python/3.12.*/arm64/bin 2>/dev/null | tail -1 || true)
+[ -n "$python_bin" ] || { echo "slot $role: no Python 3.12 in $toolcache (bootstrap.sh)" >&2; exit 1; }
+
+uid=$(id -u "$account")
+group=$(id -gn "$account")
+home=$(dscl . -read "/Users/$account" NFSHomeDirectory | sed 's/^NFSHomeDirectory: //')
+# Everything below deletes under these paths as root: refuse any that is not
+# exactly what bootstrap.sh made.
+[ "$home" = "/Users/$account" ] || { echo "slot $role: $account's home is $home, not /Users/$account" >&2; exit 1; }
+job=$home/job
+# The account's per-user folders under /var/folders (confstr), read once.
+user_tmp=$(sudo -u "$account" /usr/bin/getconf DARWIN_USER_TEMP_DIR)
+user_cache=$(sudo -u "$account" /usr/bin/getconf DARWIN_USER_CACHE_DIR)
+for dir in "$user_tmp" "$user_cache"; do
+  case "$dir" in
+    /var/folders/?*/?*/[TC]/ | /private/var/folders/?*/?*/[TC]/) ;;
+    *) echo "slot $role: unexpected per-user folder $dir" >&2; exit 1 ;;
+  esac
+done
+
+# clean: nothing of the account's survives; run before the first job and after each.
+clean() {
+  local tries=0
+  launchctl bootout "user/$uid" >/dev/null 2>&1 || true
+  while pgrep -u "$uid" >/dev/null 2>&1; do
+    pkill -KILL -u "$uid" >/dev/null 2>&1 || true
+    tries=$((tries + 1))
+    [ "$tries" -lt 30 ] || { echo "slot $role: processes of $account survive pkill" >&2; break; }
+    sleep 1
+  done
+  rm -rf "$job"
+  # The whole home: the job may write caches and settings anywhere in it.
+  find "$home" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+  find "$user_tmp" "$user_cache" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true
+  find /private/tmp /private/var/tmp -xdev -mindepth 1 -maxdepth 1 -user "$uid" -exec rm -rf {} + 2>/dev/null || true
+}
+# job_started: the runner's worker ran, so GitHub gave it a job.
+job_started() { compgen -G "$job/runner/_diag/Worker_*.log" >/dev/null; }
+
+current=""
+runner_pid=""
+stop() {
+  [ -z "$runner_pid" ] || kill -TERM "$runner_pid" 2>/dev/null || true
+  if [ -n "$current" ] && ! job_started; then drop_runner "$current"; fi
+  clean
+  exit 0
+}
+trap stop TERM INT
+
+[ -x "$lib/actions-runner/run.sh" ] || { echo "slot $role: no runner at $lib/actions-runner (bootstrap.sh)" >&2; exit 1; }
+clean
+while :; do
+  name="$prefix-$role-$(date +%Y%m%d%H%M%S)"
+  jit=$(mint "$name") || jit=""
+  if [ -z "$jit" ] || [ "$jit" = null ]; then
+    echo "slot $role: could not mint a runner registration; retrying in 60 s"
+    sleep 60
+    continue
+  fi
+  install -d -o "$account" -g "$group" -m 0700 "$job" "$job/tmp"
+  cp -cR "$lib/actions-runner/" "$job/runner"
+  chown -R "$account:$group" "$job/runner"
+  current=$name
+  (
+    export ACTIONS_RUNNER_INPUT_JITCONFIG="$jit"
+    export ACTIONS_RUNNER_HOOK_JOB_STARTED="$lib/gf-mac-job-lock"
+    export TMPDIR="$job/tmp/"
+    export RUNNER_TOOL_CACHE="$toolcache" AGENT_TOOLSDIRECTORY="$toolcache"
+    export PATH="$python_bin:/usr/bin:/bin:/usr/sbin:/sbin" LANG=en_US.UTF-8
+    cd "$job/runner"
+    exec /usr/bin/sudo -u "$account" -H \
+      --preserve-env=ACTIONS_RUNNER_INPUT_JITCONFIG,ACTIONS_RUNNER_HOOK_JOB_STARTED,TMPDIR,RUNNER_TOOL_CACHE,AGENT_TOOLSDIRECTORY,PATH,LANG \
+      -- "$job/runner/run.sh"
+  ) &
+  runner_pid=$!
+  unset jit
+  rc=0
+  wait "$runner_pid" || rc=$?
+  runner_pid=""
+  started=no
+  if job_started; then started=yes; fi
+  echo "slot $role: $name ended (rc $rc, job started: $started)"
+  clean
+  if [ "$started" = no ]; then
+    drop_runner "$name"
+    sleep 30
+  fi
+  current=""
+  [ -z "${GF_SLOT_ONCE:-}" ] || break
+done
