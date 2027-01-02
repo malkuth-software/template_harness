@@ -17,8 +17,11 @@
 (deny file-read* file-write* (subpath "/Volumes"))
 
 ;; The two directories themselves, so that a path through them resolves and
-;; getcwd works; their entries stay closed (file-read-data is a listing).
+;; getcwd works. /Users may be listed too (the account names, nothing in a
+;; home): the runner refuses to start unless it can list every directory
+;; above its own. /Volumes stays unlisted.
 (allow file-read-metadata (literal "/Users") (literal "/Volumes"))
+(allow file-read-data (literal "/Users"))
 
 ;; The job's own home: its work folder, runner, temporary folder and caches.
 (allow file-read* file-write* (subpath (param "HOME")))
