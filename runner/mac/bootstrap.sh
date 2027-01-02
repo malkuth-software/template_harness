@@ -326,8 +326,18 @@ fence_holds() {
     [ -d "$path" ] && [ ! -L "$path" ] || continue
     if fenced /bin/ls "$path"; then echo "  fence: $acct can list $path"; ok=no; fi
   done
+  # The job lock, as the job-started hook takes it: the tool cache's Python
+  # under the fence, locking the read-only lock file, then letting it go.
+  local err
+  if ! err=$(sudo -u "$acct" /usr/bin/sandbox-exec -D HOME="$home" -f "$lib/job.sb" \
+      "$job_python" -I -c 'import fcntl, sys; fcntl.flock(open(sys.argv[1], "rb"), fcntl.LOCK_EX)' \
+      "$lib/job.lock" 2>&1); then
+    echo "  fence: $acct cannot take the job lock: $err"; ok=no
+  fi
   [ "$ok" = yes ]
 }
+job_python=$toolcache/Python/$PYTHON_VERSION/arm64/bin/python3
+[ -x "$job_python" ] || die "no $job_python (the tool cache step above)"
 say "hardening findings (reported; the fence closes them to jobs)"
 findings && echo "  none" || true
 say "the fence"

@@ -14,19 +14,23 @@
 set -eu
 lock=${GF_JOB_LOCK:-/usr/local/lib/gf-runner/job.lock}
 held="${RUNNER_TEMP:?the runner sets RUNNER_TEMP}/.gf-job-lock-held"
-rm -f "$held"
+err="${RUNNER_TEMP}/.gf-job-lock.err"
+rm -f "$held" "$err"
+# The tool cache's Python (first on the job's PATH, put there by the slot), not
+# /usr/bin/python3, which is a stub that starts the developer tools' Python.
+python=$(command -v python3) || { echo "::error::gf-mac-job-lock.sh: no python3 on PATH"; exit 1; }
 echo "gf-mac-job-lock.sh: waiting for the job lock (one job at a time on this Mac)"
-nohup /usr/bin/python3 -I -c '
+nohup "$python" -I -c '
 import fcntl, signal, sys
 lock = open(sys.argv[1], "rb")
 fcntl.flock(lock, fcntl.LOCK_EX)
 open(sys.argv[2], "w").close()
 while True:
     signal.pause()
-' "$lock" "$held" >/dev/null 2>&1 &
+' "$lock" "$held" >/dev/null 2>"$err" &
 holder=$!
 while [ ! -e "$held" ]; do
-  kill -0 "$holder" 2>/dev/null || { echo "::error::gf-mac-job-lock.sh: the lock holder exited before taking $lock"; exit 1; }
+  kill -0 "$holder" 2>/dev/null || { echo "::error::gf-mac-job-lock.sh: the lock holder exited before taking $lock"; cat "$err" 2>/dev/null; exit 1; }
   sleep 2
 done
 echo "gf-mac-job-lock.sh: held"
