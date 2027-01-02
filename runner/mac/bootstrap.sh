@@ -310,6 +310,12 @@ fi
 framework=/Library/Frameworks/Python.framework/Versions/${PYTHON_VERSION%.*}
 chown -R root:wheel "$toolcache"
 chmod -R go-w "$toolcache"
+# setup-python fixes the tool cache on macOS at GitHub's own runner path,
+# /Users/runner/hostedtoolcache, whatever the runner says. Give it that path
+# as a root-owned link to the read-only tool cache; /Users/runner is a plain
+# folder, not an account, and the fence lets jobs read only this in it.
+install -d -o root -g wheel -m 0755 /Users/runner
+[ "$(readlink /Users/runner/hostedtoolcache 2>/dev/null)" = "$toolcache" ] || ln -sfn "$toolcache" /Users/runner/hostedtoolcache
 [ ! -d "$framework" ] || { chown -R root:wheel "$framework"; chmod -R go-w "$framework"; }
 
 # The fence (job.sb): every job runs under it, so a volume with ownership off
@@ -322,6 +328,8 @@ fence_holds() {
   fenced /bin/ls "$home" || { echo "  fence: $acct cannot list its own home"; ok=no; }
   for path in /Users/* /Volumes/*; do
     [ "$path" != "$home" ] || continue
+    # /Users/runner holds only setup-python's link to the tool cache (above).
+    [ "$path" != /Users/runner ] || continue
     # /Volumes/<boot volume> links to /, which the job may read like any account.
     [ -d "$path" ] && [ ! -L "$path" ] || continue
     if fenced /bin/ls "$path"; then echo "  fence: $acct can list $path"; ok=no; fi

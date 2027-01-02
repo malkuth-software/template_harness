@@ -23,5 +23,9 @@
 (allow file-read-metadata (literal "/Users") (literal "/Volumes"))
 (allow file-read-data (literal "/Users"))
 
+;; setup-python's fixed macOS tool cache: /Users/runner/hostedtoolcache, a
+;; root-owned link to the read-only tool cache (bootstrap.sh). Read only.
+(allow file-read* (literal "/Users/runner") (subpath "/Users/runner/hostedtoolcache"))
+
 ;; The job's own home: its work folder, runner, temporary folder and caches.
 (allow file-read* file-write* (subpath (param "HOME")))
