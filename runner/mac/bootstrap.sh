@@ -30,7 +30,6 @@
 #     installs a missing version with sudo, which no job account has;
 #   - the launchd daemons gf-mac-runner.package and gf-mac-runner.census, one
 #     slot per role, sharing one job at a time;
-#   - the application firewall, on, with stealth mode.
 #
 # It enables a slot only when app.env and app.pem exist, app.env names that
 # role's labels and runner group, and --check finds nothing. Running it again is
@@ -79,8 +78,9 @@ account_of() { case "$1" in package) echo gfpkg ;; census) echo gfcensus ;; esac
 #   - a volume mounted with ownership disabled ("Owners: Disabled", mount flag
 #     noowners): every account sees every file on it as its own;
 #   - a home under /Users readable or searchable by group or others (every
-#     local account is in staff);
-#   - the application firewall off (the runner needs no inbound connection).
+#     local account is in staff).
+# The application firewall is the operator's choice: the runner makes only
+# outbound connections and opens no port.
 
 # noowner_volumes: the mount points with ownership disabled, one a line.
 noowner_volumes() {
@@ -98,9 +98,6 @@ open_homes() {
     [ $((0$mode & 077)) -eq 0 ] || printf '%s %s\n' "$mode" "$dir"
   done
 }
-socketfilterfw=/usr/libexec/ApplicationFirewall/socketfilterfw
-firewall_on() { "$socketfilterfw" --getglobalstate 2>/dev/null | grep -qiE 'enabled|state = [12]'; }
-stealth_on() { "$socketfilterfw" --getstealthmode 2>/dev/null | grep -qiE 'enabled|is on'; }
 
 findings() {
   local count=0 line
@@ -112,16 +109,9 @@ findings() {
     [ -n "$line" ] || continue
     echo "  home readable by other accounts: ${line#* } (mode ${line%% *})"; count=$((count + 1))
   done < <(open_homes)
-  if ! firewall_on; then echo "  the application firewall is off"; count=$((count + 1)); fi
-  if ! stealth_on; then echo "  stealth mode is off"; count=$((count + 1)); fi
   return $((count > 0))
 }
 
-firewall() {
-  firewall_on || "$socketfilterfw" --setglobalstate on >/dev/null
-  stealth_on || "$socketfilterfw" --setstealthmode on >/dev/null
-  firewall_on && stealth_on || die "the application firewall or its stealth mode did not turn on"
-}
 
 harden() {
   local volumes homes vol dir answer top unknown
@@ -141,8 +131,7 @@ harden() {
     say "homes to chmod 700 (other accounts lose read access to them, ~/Public included):"
     printf '%s\n' "$homes" | sed 's/^[0-7]* /  /'
   fi
-  firewall_on && stealth_on || say "the application firewall and stealth mode: to turn on"
-  if [ -z "$volumes" ] && [ -z "$homes" ] && firewall_on && stealth_on; then
+  if [ -z "$volumes" ] && [ -z "$homes" ]; then
     say "nothing to harden"; return 0
   fi
   if [ "$assume_yes" != yes ]; then
@@ -173,8 +162,6 @@ harden() {
     printf '%s\n' "$homes" | sed 's/^[0-7]* //' | while IFS= read -r dir; do chmod 700 "$dir"; done
     say "homes set to 700"
   fi
-  firewall
-  say "firewall on, stealth mode on"
   if findings; then say "hardened: --check finds nothing"; else die "findings remain (above)"; fi
 }
 
@@ -319,9 +306,6 @@ framework=/Library/Frameworks/Python.framework/Versions/${PYTHON_VERSION%.*}
 chown -R root:wheel "$toolcache"
 chmod -R go-w "$toolcache"
 [ ! -d "$framework" ] || { chown -R root:wheel "$framework"; chmod -R go-w "$framework"; }
-
-say "the application firewall, with stealth mode"
-firewall
 
 say "runner slots"
 hardened=yes

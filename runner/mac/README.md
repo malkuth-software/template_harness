@@ -42,8 +42,8 @@ which no job can read, and nothing of a job outlives the job.
   `python3` is 3.12 too. setup-python installs a version it does not find with sudo, which no
   job account has, so a job that asks for another version fails; add that version to
   bootstrap.sh.
-- **The network:** the application firewall on, with stealth mode. The runner makes only
-  outbound connections, and no port is opened for it.
+- **The network:** the runner makes only outbound connections and opens no port. The
+  application firewall is the operator's choice; the bootstrap leaves it as it is.
 
 ## One job at a time
 
@@ -73,7 +73,6 @@ share a lock:
 |---|---|---|
 | a volume with ownership disabled (`diskutil info`: "Owners: Disabled", mount flag `noowners`) | every account sees every file on it as its own | `diskutil enableOwnership`, then `chmod 700` on the volume's root directory (given to `--owner`, default the user running sudo, if it is not theirs) |
 | a home under `/Users` readable by group or others | every local account is in `staff`, so a 750 home is readable by the job accounts | `chmod 700` |
-| the application firewall, or its stealth mode, off | | on |
 
 Before it changes anything, `--harden` lists each volume's top-level entries and the homes it
 will close, and asks (`--yes` skips the question). Files written while a volume's ownership
@@ -90,7 +89,7 @@ and changes no file's owner. The install enables no slot while `--check` finds a
 2. Clone template_harness and run `sudo bash runner/mac/bootstrap.sh --check`, then
    `--harden` if it reports anything.
 3. Run `sudo bash runner/mac/bootstrap.sh`. It creates the accounts, the directories, the
-   runner, the tool cache, the daemons and the firewall settings, and stops before the slots.
+   runner, the tool cache and the daemons, and stops before the slots.
 4. Supply the two secrets, then run the bootstrap again to enable the slots:
    - `/Library/Application Support/gf-runner/app.env`, from `app.env.example` (root:wheel, 0600);
    - `/Library/Application Support/gf-runner/app.pem`, a private key of the GitHub App
