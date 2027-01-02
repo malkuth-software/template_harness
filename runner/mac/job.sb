@@ -1,0 +1,24 @@
+;; The fence around every job of the macOS appliance (gf-mac-runner-slot runs
+;; the runner, and with it every step of the job, under this profile through
+;; sandbox-exec). It changes nothing on the machine: no file, permission or
+;; setting of another account. A job may read the system, the developer
+;; tools, Homebrew and the network as any standard account can, but no
+;; account's home but its own and no other volume.
+;;
+;; Parameters (sandbox-exec -D):
+;;   HOME   the job account's home, /Users/gfpkg or /Users/gfcensus
+;;
+;; A later rule overrides an earlier one for the paths it names.
+(version 1)
+(allow default)
+
+;; Every home and every mounted volume: nothing read, listed or written.
+(deny file-read* file-write* (subpath "/Users"))
+(deny file-read* file-write* (subpath "/Volumes"))
+
+;; The two directories themselves, so that a path through them resolves and
+;; getcwd works; their entries stay closed (file-read-data is a listing).
+(allow file-read-metadata (literal "/Users") (literal "/Volumes"))
+
+;; The job's own home: its work folder, runner, temporary folder and caches.
+(allow file-read* file-write* (subpath (param "HOME")))

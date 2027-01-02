@@ -25,7 +25,8 @@
 #      runner group;
 #   2. the role's work folder ~/job, empty, with the runner cloned into it
 #      (cp -c: an APFS clone of the pinned runner, no copy);
-#   3. run.sh as the role's account; the jit config goes in the environment
+#   3. run.sh as the role's account, under the fence (job.sb: no other
+#      account's home and no other volume); the jit config goes in the environment
 #      (ACTIONS_RUNNER_INPUT_JITCONFIG), never in an argument, since every
 #      account can read every process's arguments;
 #   4. afterwards: every process of the account is killed, the work folder,
@@ -113,6 +114,11 @@ stop() {
 trap stop TERM INT
 
 [ -x "$lib/actions-runner/run.sh" ] || { echo "slot $role: no runner at $lib/actions-runner (bootstrap.sh)" >&2; exit 1; }
+# The fence (job.sb): the runner and every step of its job run under it. No
+# job starts if it is missing or does not start.
+[ -f "$lib/job.sb" ] || { echo "slot $role: no fence at $lib/job.sb (bootstrap.sh)" >&2; exit 1; }
+/usr/bin/sudo -u "$account" /usr/bin/sandbox-exec -D HOME="$home" -f "$lib/job.sb" /usr/bin/true \
+  || { echo "slot $role: the fence does not start" >&2; exit 1; }
 clean
 while :; do
   name="$prefix-$role-$(date +%Y%m%d%H%M%S)"
@@ -135,7 +141,7 @@ while :; do
     cd "$job/runner"
     exec /usr/bin/sudo -u "$account" -H \
       --preserve-env=ACTIONS_RUNNER_INPUT_JITCONFIG,ACTIONS_RUNNER_HOOK_JOB_STARTED,TMPDIR,RUNNER_TOOL_CACHE,AGENT_TOOLSDIRECTORY,PATH,LANG \
-      -- "$job/runner/run.sh"
+      -- /usr/bin/sandbox-exec -D HOME="$home" -f "$lib/job.sb" "$job/runner/run.sh"
   ) &
   runner_pid=$!
   unset jit

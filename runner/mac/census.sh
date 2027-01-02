@@ -109,8 +109,9 @@ else
   source_args=("$stxlib")
 fi
 
-# The census, as the census account, with its home, temporary folder and
-# caches inside the work folder.
+# The census, as the census account, under the appliance's fence (job.sb,
+# with the account's home as its one open home), with its home, temporary folder
+# and caches inside the work folder.
 cat > "$work/census-steps.sh" <<'STEPS'
 set -eu
 work=$1; ref=$2; remote=${3:-}
@@ -134,7 +135,7 @@ echo "census: $stxlib at $ref, as $account in $work"
 rc=0
 /usr/bin/sudo -u "$account" -H /usr/bin/env -i HOME="$work/home" TMPDIR="$work/tmp/" LANG=en_US.UTF-8 \
   PATH="$python_bin:/usr/bin:/bin:/usr/sbin:/sbin" STXMAC_LLVM_BIN="$llvm_bin" \
-  /bin/bash "$work/census-steps.sh" "$work" "$ref" ${source_args[@]+"${source_args[@]}"} > "$work/census.log" 2>&1 || rc=$?
+  /usr/bin/sandbox-exec -D HOME="$home" -f "$lib/job.sb" /bin/bash "$work/census-steps.sh" "$work" "$ref" ${source_args[@]+"${source_args[@]}"} > "$work/census.log" 2>&1 || rc=$?
 # Only the steps and the tools' own status lines: a compiler diagnostic can quote SDK text.
 grep -E '^(== |scan: |generate: |differs: |not generated: |facts_check: |Ran |OK|FAILED)' "$work/census.log" || true
 if [ -n "$log" ]; then

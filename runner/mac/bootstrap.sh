@@ -28,11 +28,13 @@
 #   - the tool cache /usr/local/gf-toolcache (read-only), holding the Python the
 #     jobs' setup-python asks for, pinned by version and SHA-256: setup-python
 #     installs a missing version with sudo, which no job account has;
+#   - the fence job.sb, the sandbox profile every job runs under;
 #   - the launchd daemons gf-mac-runner.package and gf-mac-runner.census, one
 #     slot per role, sharing one job at a time;
 #
 # It enables a slot only when app.env and app.pem exist, app.env names that
-# role's labels and runner group, and --check finds nothing. Running it again is
+# role's labels and runner group, and the fence (job.sb) holds as that role's
+# account. --check's findings are reported; the fence closes them to the jobs. Running it again is
 # safe: every step checks before it changes anything.
 set -euo pipefail
 
@@ -267,6 +269,7 @@ install -d -o root -g wheel -m 0755 "$lib"
 [ -d /usr/local/bin ] || install -d -o root -g wheel -m 0755 /usr/local/bin
 install -o root -g wheel -m 0644 "$harness/runner/gf-jit.sh" "$lib/gf-jit.sh"
 install -o root -g wheel -m 0755 "$here/gf-mac-job-lock" "$lib/gf-mac-job-lock"
+install -o root -g wheel -m 0444 "$here/job.sb" "$lib/job.sb"
 install -o root -g wheel -m 0755 "$here/gf-mac-runner-slot" /usr/local/bin/gf-mac-runner-slot
 [ -f "$lib/job.lock" ] || install -o root -g wheel -m 0444 /dev/null "$lib/job.lock"
 
@@ -307,9 +310,31 @@ chown -R root:wheel "$toolcache"
 chmod -R go-w "$toolcache"
 [ ! -d "$framework" ] || { chown -R root:wheel "$framework"; chmod -R go-w "$framework"; }
 
+# The fence (job.sb): every job runs under it, so a volume with ownership off
+# or a home other accounts can read is closed to the job without changing the
+# machine. Proved here, as each job account: its own home opens, and every
+# other home and every volume is refused.
+fence_holds() {
+  local acct=$1 home=/Users/$1 path ok=yes
+  fenced() { sudo -u "$acct" /usr/bin/sandbox-exec -D HOME="$home" -f "$lib/job.sb" "$@" >/dev/null 2>&1; }
+  fenced /bin/ls "$home" || { echo "  fence: $acct cannot list its own home"; ok=no; }
+  for path in /Users/* /Volumes/*; do
+    [ "$path" != "$home" ] || continue
+    # /Volumes/<boot volume> links to /, which the job may read like any account.
+    [ -d "$path" ] && [ ! -L "$path" ] || continue
+    if fenced /bin/ls "$path"; then echo "  fence: $acct can list $path"; ok=no; fi
+  done
+  [ "$ok" = yes ]
+}
+say "hardening findings (reported; the fence closes them to jobs)"
+findings && echo "  none" || true
+say "the fence"
+fence=yes
+for role in $roles; do
+  if fence_holds "$(account_of "$role")"; then echo "  $(account_of "$role"): every other home and every volume refused"; else fence=no; fi
+done
+
 say "runner slots"
-hardened=yes
-if ! findings; then hardened=no; fi
 secrets=no
 [ -f "$state/app.env" ] && [ -f "$state/app.pem" ] && secrets=yes
 for role in $roles; do
@@ -331,8 +356,8 @@ for role in $roles; do
     echo "  $role: NOT enabled: put app.env and app.pem in $state (README.md), then run this again"
   elif [ "$configured" = no ]; then
     echo "  $role: NOT enabled: app.env names no LABELS_$upper and RUNNER_GROUP_ID_$upper"
-  elif [ "$hardened" = no ]; then
-    echo "  $role: NOT enabled: the findings above let a job read other accounts' files (--harden)"
+  elif [ "$fence" = no ]; then
+    echo "  $role: NOT enabled: the fence does not hold (above)"
   elif [ "$role" = census ] && [ "$census_tools" = no ]; then
     echo "  $role: NOT enabled: LLVM 23 or Rosetta 2 is missing (above)"
   else

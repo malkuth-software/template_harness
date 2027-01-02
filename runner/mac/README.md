@@ -64,10 +64,23 @@ share a lock:
   that can queue behind a census needs a timeout that covers the census.
 - `census.sh` takes the same lock.
 
-## Hardening
+## The fence
 
-`bootstrap.sh --check` reports what would let a job account read another account's files, and
-`--harden` fixes it:
+Every job runs under `job.sb`, a sandbox profile that `gf-mac-runner-slot` applies to the
+runner through `sandbox-exec`, so every step of the job inherits it. A job reads the system,
+the developer tools, Homebrew and the network as any standard account can. It cannot read,
+list or write any home but its own account's, or anything under `/Volumes`. The profile
+changes nothing on the machine: no other account's files, permissions or settings.
+
+The bootstrap proves the fence as each job account before it enables a slot: the account's
+own home opens, and every other home and every mounted volume is refused. The slot checks
+that the fence starts before each job. `census.sh` runs the census under the same profile.
+
+## Hardening (optional)
+
+The fence closes other accounts' files to the jobs on any Mac. `bootstrap.sh --check` still
+reports what would expose them to any other account on the machine, and `--harden` fixes it
+for operators who want that too:
 
 | Finding | Why it matters | `--harden` |
 |---|---|---|
@@ -77,7 +90,7 @@ share a lock:
 Before it changes anything, `--harden` lists each volume's top-level entries and the homes it
 will close, and asks (`--yes` skips the question). Files written while a volume's ownership
 was off can belong to `_unknown` (uid 99) once it is on: `--harden` lists the first of them
-and changes no file's owner. The install enables no slot while `--check` finds anything.
+and changes no file's owner. The install reports the findings and does not wait on them.
 
 ## A new machine
 
@@ -86,8 +99,8 @@ and changes no file's owner. The install enables no slot while `--check` finds a
      (`MacOSX15*.sdk`), which the census reads (`tools/macos_api/PIN.json` in STXlib);
    - for the census: Homebrew and `brew install llvm@23`, and Rosetta 2
      (`softwareupdate --install-rosetta`), which runs the x86_64 facts programs.
-2. Clone template_harness and run `sudo bash runner/mac/bootstrap.sh --check`, then
-   `--harden` if it reports anything.
+2. Clone template_harness. Optionally run `sudo bash runner/mac/bootstrap.sh --check`, and
+   `--harden` if you want its findings fixed for every account, not only the jobs.
 3. Run `sudo bash runner/mac/bootstrap.sh`. It creates the accounts, the directories, the
    runner, the tool cache and the daemons, and stops before the slots.
 4. Supply the two secrets, then run the bootstrap again to enable the slots:
@@ -136,6 +149,7 @@ cross-built facts programs included, and opens the pull request.
 | File | Role |
 |---|---|
 | `bootstrap.sh` | install, `--check`, `--harden` |
+| `job.sb` | the fence: the sandbox profile every job runs under |
 | `gf-mac-runner-slot` | one slot's loop: mint, run one job as the role's account, wipe |
 | `gf-mac-job-lock` | the job-started hook: one job at a time |
 | `gf-mac-runner.plist` | the launchd daemon, installed once per role |
