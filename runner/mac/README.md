@@ -52,7 +52,7 @@ GitHub gives it a job. One slot cannot serve both roles: a registration with bot
 could give a package job to the census account. So each role has its own slot, and the two
 share a lock:
 
-- The slot sets `ACTIONS_RUNNER_HOOK_JOB_STARTED` to `gf-mac-job-lock`. When a job starts,
+- The slot sets `ACTIONS_RUNNER_HOOK_JOB_STARTED` to `gf-mac-job-lock.sh`. When a job starts,
   the hook waits for an exclusive `flock` on `/usr/local/lib/gf-runner/job.lock`, then leaves a
   holder process that keeps it for the rest of the job.
 - The lock file is root-owned and read-only: `flock` needs only a read descriptor, so the two
@@ -151,7 +151,7 @@ cross-built facts programs included, and opens the pull request.
 | `bootstrap.sh` | install, `--check`, `--harden` |
 | `job.sb` | the fence: the sandbox profile every job runs under |
 | `gf-mac-runner-slot` | one slot's loop: mint, run one job as the role's account, wipe |
-| `gf-mac-job-lock` | the job-started hook: one job at a time |
+| `gf-mac-job-lock.sh` | the job-started hook: one job at a time |
 | `gf-mac-runner.plist` | the launchd daemon, installed once per role |
 | `app.env.example` | the App's identity and each role's labels and runner group |
 | `census.sh` | a census by hand |

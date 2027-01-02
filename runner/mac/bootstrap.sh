@@ -22,7 +22,7 @@
 #   - /Library/Application Support/gf-runner/ (root:wheel, 0700) for app.env
 #     (0600) and app.pem (0400), which the operator supplies;
 #   - /usr/local/lib/gf-runner/: gf-jit.sh (../gf-jit.sh, shared with the NUC),
-#     the job-started hook gf-mac-job-lock, the job lock file (read-only), and
+#     the job-started hook gf-mac-job-lock.sh, the job lock file (read-only), and
 #     GitHub's actions-runner for osx-arm64, pinned by version and SHA-256,
 #     read-only; gf-mac-runner-slot in /usr/local/bin;
 #   - the tool cache /usr/local/gf-toolcache (read-only), holding the Python the
@@ -268,7 +268,9 @@ say "runner tools $lib"
 install -d -o root -g wheel -m 0755 "$lib"
 [ -d /usr/local/bin ] || install -d -o root -g wheel -m 0755 /usr/local/bin
 install -o root -g wheel -m 0644 "$harness/runner/gf-jit.sh" "$lib/gf-jit.sh"
-install -o root -g wheel -m 0755 "$here/gf-mac-job-lock" "$lib/gf-mac-job-lock"
+install -o root -g wheel -m 0755 "$here/gf-mac-job-lock.sh" "$lib/gf-mac-job-lock.sh"
+# The runner takes a job-started hook only by a .sh, .ps1 or .js name.
+rm -f "$lib/gf-mac-job-lock"
 install -o root -g wheel -m 0444 "$here/job.sb" "$lib/job.sb"
 install -o root -g wheel -m 0755 "$here/gf-mac-runner-slot" /usr/local/bin/gf-mac-runner-slot
 [ -f "$lib/job.lock" ] || install -o root -g wheel -m 0444 /dev/null "$lib/job.lock"

@@ -15,7 +15,7 @@ set -eu
 lock=${GF_JOB_LOCK:-/usr/local/lib/gf-runner/job.lock}
 held="${RUNNER_TEMP:?the runner sets RUNNER_TEMP}/.gf-job-lock-held"
 rm -f "$held"
-echo "gf-mac-job-lock: waiting for the job lock (one job at a time on this Mac)"
+echo "gf-mac-job-lock.sh: waiting for the job lock (one job at a time on this Mac)"
 nohup /usr/bin/python3 -I -c '
 import fcntl, signal, sys
 lock = open(sys.argv[1], "rb")
@@ -26,7 +26,7 @@ while True:
 ' "$lock" "$held" >/dev/null 2>&1 &
 holder=$!
 while [ ! -e "$held" ]; do
-  kill -0 "$holder" 2>/dev/null || { echo "::error::gf-mac-job-lock: the lock holder exited before taking $lock"; exit 1; }
+  kill -0 "$holder" 2>/dev/null || { echo "::error::gf-mac-job-lock.sh: the lock holder exited before taking $lock"; exit 1; }
   sleep 2
 done
-echo "gf-mac-job-lock: held"
+echo "gf-mac-job-lock.sh: held"

@@ -17,7 +17,7 @@
 # One registration carries one role's labels, and the account a runner runs
 # as is fixed before GitHub gives it a job, so each role has its own slot.
 # The two slots share one job at a time through the job lock: every job's
-# job-started hook (gf-mac-job-lock) waits for it and holds it until the job
+# job-started hook (gf-mac-job-lock.sh) waits for it and holds it until the job
 # ends (README.md, "One job at a time").
 #
 # Each job:
@@ -134,7 +134,7 @@ while :; do
   current=$name
   (
     export ACTIONS_RUNNER_INPUT_JITCONFIG="$jit"
-    export ACTIONS_RUNNER_HOOK_JOB_STARTED="$lib/gf-mac-job-lock"
+    export ACTIONS_RUNNER_HOOK_JOB_STARTED="$lib/gf-mac-job-lock.sh"
     export TMPDIR="$job/tmp/"
     export RUNNER_TOOL_CACHE="$toolcache" AGENT_TOOLSDIRECTORY="$toolcache"
     export PATH="$python_bin:/usr/bin:/bin:/usr/sbin:/sbin" LANG=en_US.UTF-8

@@ -84,7 +84,7 @@ finish() {
 }
 trap finish EXIT
 
-# The appliance's job lock (gf-mac-job-lock), held until this script ends.
+# The appliance's job lock (gf-mac-job-lock.sh), held until this script ends.
 held=$(mktemp -u "/private/var/run/gf-census-lock.XXXXXX")
 echo "census: waiting for the job lock"
 /usr/bin/python3 -I -c '
