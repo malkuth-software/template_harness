@@ -138,9 +138,9 @@ cross-built facts programs included, and opens the pull request.
 ## Keeping it current
 
 - GitHub refuses runners that are too old. Bump `RUNNER_VERSION` and `RUNNER_SHA256` in
-  `bootstrap.sh` from the actions/runner release page (the `osx-arm64` line), run it, and
-  restart the slots when idle: `sudo launchctl kickstart -k system/gf-mac-runner.package`
-  (and `.census`).
+  `bootstrap.sh` from the actions/runner release page (the `osx-arm64` line) and run it. It
+  restarts the running slots itself once no job runs (it waits for the job lock), so they
+  take the new runner, slot script and tool cache.
 - macOS and Command Line Tools updates: install them when no job runs. An update that
   replaces the macOS 15 SDK changes what the census reads; STXlib's generation record
   (`src/hosted/macos/api/GENERATION.json`) names the SDK each census used.

@@ -354,11 +354,19 @@ fence_holds() {
     if fenced /bin/ls "$path"; then echo "  fence: $acct can list $path"; ok=no; fi
   done
   # The job lock, as the job-started hook takes it: the tool cache's Python
-  # under the fence, locking the read-only lock file, then letting it go.
+  # under the fence, locking the read-only lock file, then letting it go. It
+  # does not wait: a running job holds the lock, and the fence let the call
+  # through all the same.
   local err
   if ! err=$(sudo -u "$acct" /usr/bin/sandbox-exec -D HOME="$home" -f "$lib/job.sb" \
-      "$job_python" -I -c 'import fcntl, sys; fcntl.flock(open(sys.argv[1], "rb"), fcntl.LOCK_EX)' \
-      "$lib/job.lock" 2>&1); then
+      "$job_python" -I -c '
+import fcntl, sys
+lock = open(sys.argv[1], "rb")
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    pass
+' "$lib/job.lock" 2>&1); then
     echo "  fence: $acct cannot take the job lock: $err"; ok=no
   fi
   [ "$ok" = yes ]
@@ -375,6 +383,7 @@ done
 
 say "runner slots"
 secrets=no
+running=""
 [ -f "$state/app.env" ] && [ -f "$state/app.pem" ] && secrets=yes
 for role in $roles; do
   plist=/Library/LaunchDaemons/gf-mac-runner.$role.plist
@@ -390,7 +399,8 @@ for role in $roles; do
       [ -n "${!labels:-}" ] && [ -n "${!group:-}" ] && echo yes || echo no)
   fi
   if launchctl print "system/gf-mac-runner.$role" >/dev/null 2>&1; then
-    echo "  $role: running (restart it when idle to take a new version: sudo launchctl kickstart -k system/gf-mac-runner.$role)"
+    echo "  $role: running"
+    running="$running system/gf-mac-runner.$role"
   elif [ "$secrets" = no ]; then
     echo "  $role: NOT enabled: put app.env and app.pem in $state (README.md), then run this again"
   elif [ "$configured" = no ]; then
@@ -404,3 +414,24 @@ for role in $roles; do
     echo "  $role: enabled, as $(account_of "$role")"
   fi
 done
+
+# Running slots take this install's slot script, runner and tool cache only
+# when they start again. Restart them between jobs: take the job lock, which a
+# running job holds until it ends, restart every running slot while holding
+# it, and let go. A runner still waiting for a job is dropped and minted anew.
+if [ -n "$running" ]; then
+  say "restarting the running slots once no job runs"
+  # shellcheck disable=SC2086 # $running is a list of launchd labels
+  "$job_python" -I -c '
+import fcntl, subprocess, sys
+lock = open(sys.argv[1], "rb")
+try:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    print("  a job is running; waiting for it to end", flush=True)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+for label in sys.argv[2:]:
+    subprocess.run(["/bin/launchctl", "kickstart", "-k", label], check=True)
+    print("  restarted " + label, flush=True)
+' "$lib/job.lock" $running
+fi
